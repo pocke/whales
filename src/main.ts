@@ -1,4 +1,5 @@
 import './ui/style.css';
+import { createAudio } from './audio/audio';
 import { loadLanguage, saveLanguage } from './i18n/language';
 import { createDesktopInput } from './input/desktop';
 import { createPictureBook } from './render/pictureBook';
@@ -25,21 +26,25 @@ const requested = query.get('species');
 const player = individualOf(isSpeciesId(requested) ? requested : DEFAULT_SPECIES, Number(query.get('seed') ?? 1));
 const camera = createCamera(world.whale);
 let screen = INITIAL_SCREEN;
+const audio = createAudio();
 
 const dispatch = (event: ScreenEvent) => {
   screen = nextScreen(screen, event);
   if (screen.name !== 'playing') input.releaseAll();
+  audio.setMuffled(screen.name === 'menu');
   ui.show(screen);
 };
 
 const ui = createUi({
   requestPlay() {
+    audio.unlock();
     if (screen.pending) return;
     dispatch('request');
     if (input.canLockPointer) void input.requestLock();
     else dispatch('granted');
   },
   playUnlocked() {
+    audio.unlock();
     dispatch('request');
     dispatch('granted');
   },
@@ -112,6 +117,17 @@ function start() {
       ui.tick(dt);
       needsRender = true;
     }
+    const { whale, origin } = world;
+    const { x, y, z } = camera.position;
+    audio.update({
+      speed: whale.speed,
+      altitude: whale.position.y - seaLevel(),
+      // TODO: 雲と時刻を作ったら、雲の中の濃さと世界の時刻を渡す
+      cloud: 0,
+      underwater: false,
+      hour: 12,
+      listener: { position: { x: x + origin.x, y, z: z + origin.z }, yaw: camera.yaw + camera.lookYaw },
+    });
     if (needsRender) {
       view.update(world, camera.position);
       renderer.render(view.scene, camera);
