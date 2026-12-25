@@ -28,10 +28,14 @@ async function play(page: Page, query: string) {
   );
 }
 
+// 写実の雲は地図が焼き上がるまで描かれず、シェーダーの誤りもそれまで出ない
+const cloudsDrawn = (page: Page) => expect(page.locator('body')).toHaveAttribute('data-clouds', 'drawn');
+
 for (const [number, style] of STYLES.entries()) {
   test(`draws the sky and clouds in the ${style} style, by day and by night`, async ({ page }) => {
     await play(page, `?style=${number}`);
     await play(page, `?style=${number}&debug&time=0`);
+    if (style === 'realistic') await cloudsDrawn(page);
   });
 }
 
@@ -46,6 +50,7 @@ test('draws the realistic clouds with a logarithmic depth buffer', async ({ page
     });
   });
   await play(page, '?style=3');
+  await cloudsDrawn(page);
   await expect(page.locator('body')).toHaveAttribute('data-depth', 'logarithmic');
 });
 

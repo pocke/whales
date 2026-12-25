@@ -54,14 +54,19 @@ vec3 applyFog(vec3 color, vec3 worldPosition) {
   return mix(color, cloudFogColor, cameraCloud * (1. - exp(-l * .012)));
 }
 
-/** 雲が落とす影の濃さ (0〜1)。直接光に 1 - cloudShadow(p) をかけて使う */
-float cloudShadow(vec3 worldPosition) {
+/** 光源の向きにある雲の濃さ (0〜1)。影の濃さは掛けていない */
+float cloudCover(vec3 worldPosition) {
   // 雲の代表の高さ (1000m) まで光源の向きにたどる
   float height = 1000. - worldPosition.y;
   vec2 p = worldPosition.xz + sunDir.xz * (max(height, 0.) / max(sunDir.y, .25));
   float shade = textureLod(cloudShadowMap, (p - cloudShadowFrame.xy) * cloudShadowFrame.z, 0.).r;
   // 雲が薄れるのと同じ距離で消す。地図 (SHADOW.size) はその先まで焼いてあるので、焼き直しで影が現れない
   float fade = 1. - smoothstep(9000., 11500., distance(worldPosition.xz, cameraPosition.xz));
-  return shade * cloudShadowFrame.w * fade * smoothstep(0., 300., height);
+  return shade * fade * smoothstep(0., 300., height);
+}
+
+/** 雲が落とす影の濃さ (0〜1)。直接光に 1 - cloudShadow(p) をかけて使う。雲は光を少し通すので cloudCover より薄い */
+float cloudShadow(vec3 worldPosition) {
+  return cloudCover(worldPosition) * cloudShadowFrame.w;
 }
 `;

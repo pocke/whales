@@ -23,6 +23,8 @@ export function createLighting(style: StyleId = 'pictureBook') {
   return lighting;
 }
 
+const ambientShare = new THREE.Color();
+
 export function applyDaylight(
   lighting: {
     sunDir: { value: THREE.Vector3 };
@@ -39,7 +41,7 @@ export function applyDaylight(
   lighting.cloudFogColor.value
     .copy(lighting.sunColor.value)
     .multiplyScalar(0.55)
-    .add(lighting.ambientColor.value.clone().multiplyScalar(0.9));
+    .add(ambientShare.copy(lighting.ambientColor.value).multiplyScalar(0.9));
 }
 
 export const shader = (parameters: THREE.ShaderMaterialParameters) =>

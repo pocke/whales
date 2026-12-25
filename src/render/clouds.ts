@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CLOUD_FADE, createRebuildCheck } from '../sim/cloudMaps';
-import { cloudsNear, cloudSpaceOffset, placedPuff, PUFF_SQUASH, puffScale, type CloudField } from '../sim/clouds';
+import { asFloats } from '../sim/cloudBake';
+import { cloudSpaceOffset } from '../sim/clouds';
 import type { World } from '../sim/world';
+import { cloudBaker } from './cloudBaker';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
 import { noiseTexture } from './noiseTexture';
@@ -124,12 +126,15 @@ void main() {
   color += sunColor * backlight * backlight * backlight * backlight * .22;
 
   float alpha = smoothstep(4., 55., range) * vPresence;
+#if STYLE != 1
+  float facing = abs(dot(normalize(vNormal), V));
 #if STYLE == 0
-  float facing = abs(dot(normalize(vNormal), V));
-  alpha *= smoothstep(0., .6, facing + (noise.a - .6) * .35);
-#elif STYLE == 2
-  float facing = abs(dot(normalize(vNormal), V));
-  alpha *= smoothstep(0., .85, facing + (noise.a - .6) * 1.1);
+  float edge = smoothstep(0., .6, facing + (noise.a - .6) * .35);
+#else
+  float edge = smoothstep(0., .85, facing + (noise.a - .6) * 1.1);
+#endif
+  // 球のふちを一律に透かすと、雲の内側のくぼみから向こうの色が筋になって見える。透かすのは雲全体の輪郭の近くだけにする
+  alpha *= max(edge, smoothstep(.1, .55, dot(shape, V)) * smoothstep(0., .35, facing));
 #endif
   if (alpha < .02) discard;
   outColor = vec4(applyFog(color, vWorld), alpha);
@@ -158,40 +163,6 @@ function createLayer(lighting: Lighting, style: StyleId, detail: number, lumpine
   return { mesh, cloud, height, capacity };
 }
 
-interface PlacedPuff {
-  x: number;
-  y: number;
-  z: number;
-  radius: number;
-  yaw: number;
-  cloudX: number;
-  cloudZ: number;
-  base: number;
-  cloudRadius: number;
-  height: number;
-  distance: number;
-}
-
-function puffsAround(field: CloudField, x: number, y: number, z: number): PlacedPuff[] {
-  const puffs: PlacedPuff[] = [];
-  for (const { cloud, strength } of cloudsNear(field, x, z, VIEW_RADIUS)) {
-    const top = Math.max(...cloud.puffs.map((p) => p.y + p.radius * PUFF_SQUASH));
-    for (const puff of cloud.puffs) {
-      const placed = placedPuff(cloud, puff, strength);
-      puffs.push({
-        ...placed,
-        cloudX: cloud.x,
-        cloudZ: cloud.z,
-        base: cloud.base,
-        cloudRadius: cloud.radius * puffScale(strength),
-        height: Math.max(1, (top - cloud.base) * puffScale(strength)),
-        distance: Math.hypot(placed.x - x, placed.y - y, placed.z - z),
-      });
-    }
-  }
-  return puffs.sort((a, b) => b.distance - a.distance);
-}
-
 function createMeshClouds(lighting: Lighting, style: StyleId): CloudsView {
   const flat = style === 'lowPoly';
   const lumpiness = flat ? 0.08 : 0.17;
@@ -202,36 +173,44 @@ function createMeshClouds(lighting: Lighting, style: StyleId): CloudsView {
   near.mesh.renderOrder = 2;
   const object = new THREE.Group().add(far.mesh, near.mesh);
 
-  const matrix = new THREE.Matrix4();
-  const rotation = new THREE.Quaternion();
-  const position = new THREE.Vector3();
-  const size = new THREE.Vector3();
-  const up = new THREE.Vector3(0, 1, 0);
   const anchor = { x: 0, z: 0 };
   // 消えかけの雲があると毎フレーム中身が変わるので、間隔を空ける
   const outdated = createRebuildCheck(SORT_STEP, 0.1);
+  let baking = false;
   let world: World;
 
-  function fill(layer: typeof near, puffs: PlacedPuff[]) {
-    // あふれるときは奥の球から捨てる
-    const shown = puffs.slice(Math.max(0, puffs.length - layer.capacity));
-    shown.forEach((puff, i) => {
-      rotation.setFromAxisAngle(up, puff.yaw);
-      position.set(puff.x - anchor.x, puff.y, puff.z - anchor.z);
-      size.set(puff.radius, puff.radius * PUFF_SQUASH, puff.radius);
-      layer.mesh.setMatrixAt(i, matrix.compose(position, rotation, size));
-      layer.cloud.setXYZW(i, puff.cloudX - anchor.x, puff.base, puff.cloudZ - anchor.z, puff.cloudRadius);
-      layer.height.setX(i, puff.height);
-    });
-    layer.mesh.count = shown.length;
-    // 使っている分だけを送る
-    for (const attribute of [layer.mesh.instanceMatrix, layer.cloud, layer.height]) {
+  function fill(layer: typeof near, [matrices, clouds, heights]: Float32Array<ArrayBuffer>[]) {
+    const count = heights!.length;
+    layer.mesh.count = count;
+    for (const [attribute, values] of [
+      [layer.mesh.instanceMatrix, matrices!],
+      [layer.cloud, clouds!],
+      [layer.height, heights!],
+    ] as const) {
+      attribute.array.set(values);
+      // 使っている分だけを送る
       attribute.clearUpdateRanges();
-      attribute.addUpdateRange(0, shown.length * attribute.itemSize);
+      attribute.addUpdateRange(0, values.length);
+      attribute.needsUpdate = true;
     }
-    layer.mesh.instanceMatrix.needsUpdate = true;
-    layer.cloud.needsUpdate = true;
-    layer.height.needsUpdate = true;
+  }
+
+  function sort(x: number, y: number, z: number) {
+    if (baking || !outdated(x, z, world.clouds.revision, performance.now() / 1000)) return;
+    baking = true;
+    const view = { x, y, z, radius: VIEW_RADIUS, nearRadius: NEAR_RADIUS, nearCapacity: near.capacity, farCapacity: far.capacity };
+    cloudBaker.bake(
+      { kind: 'puffs', field: world.clouds, view },
+      (maps) => {
+        baking = false;
+        anchor.x = x;
+        anchor.z = z;
+        const floats = maps.map(asFloats);
+        fill(near, floats.slice(0, 3));
+        fill(far, floats.slice(3));
+      },
+      () => (baking = false),
+    );
   }
 
   return {
@@ -245,13 +224,7 @@ function createMeshClouds(lighting: Lighting, style: StyleId): CloudsView {
       const x = camera.position.x + offset.x;
       const y = camera.position.y;
       const z = camera.position.z + offset.z;
-      if (outdated(x, z, world.clouds.revision, performance.now() / 1000)) {
-        anchor.x = x;
-        anchor.z = z;
-        const puffs = puffsAround(world.clouds, x, y, z);
-        fill(far, puffs.filter((p) => p.distance >= NEAR_RADIUS));
-        fill(near, puffs.filter((p) => p.distance < NEAR_RADIUS));
-      }
+      sort(x, y, z);
       object.position.set(anchor.x - offset.x, 0, anchor.z - offset.z);
       object.updateMatrixWorld();
     },

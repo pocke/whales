@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { createRebuildCheck, REBUILD_DISTANCE, SHADOW, shadowMap, snapShadowCenter } from '../sim/cloudMaps';
+import { createRebuildCheck, REBUILD_DISTANCE, SHADOW, snapShadowCenter } from '../sim/cloudMaps';
 import type { CloudField } from '../sim/clouds';
+import { cloudBaker } from './cloudBaker';
 
 const { size, texels } = SHADOW;
 
@@ -9,17 +10,25 @@ function create(field: CloudField) {
   texture.magFilter = texture.minFilter = THREE.LinearFilter;
   const outdated = createRebuildCheck(REBUILD_DISTANCE);
   const center = { x: 0, z: 0 };
+  let baking = false;
   return {
     texture,
     center,
     size,
-    /** x と z は雲の座標系 */
     update(x: number, z: number) {
-      if (!outdated(x, z, field.revision, performance.now() / 1000)) return;
-      center.x = snapShadowCenter(x);
-      center.z = snapShadowCenter(z);
-      texture.image.data = shadowMap(field, center.x, center.z, size, texels);
-      texture.needsUpdate = true;
+      if (baking || !outdated(x, z, field.revision, performance.now() / 1000)) return;
+      baking = true;
+      const at = { x: snapShadowCenter(x), z: snapShadowCenter(z) };
+      cloudBaker.bake(
+        { kind: 'shadow', field, ...at, size, texels },
+        ([map]) => {
+          baking = false;
+          texture.image.data = map!;
+          texture.needsUpdate = true;
+          Object.assign(center, at);
+        },
+        () => (baking = false),
+      );
     },
   };
 }

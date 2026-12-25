@@ -4,6 +4,7 @@ import { loadLanguage, saveLanguage } from './i18n/language';
 import { createDesktopInput } from './input/desktop';
 import { watchInputMode } from './input/mode';
 import { createTouchInput, mergeInputs } from './input/touch';
+import { cloudBaker } from './render/cloudBaker';
 import { createPictureBook } from './render/pictureBook';
 import { createRenderer } from './render/renderer';
 import { createTerrainSource } from './render/terrainSource';
@@ -16,7 +17,7 @@ import { wrapAngle } from './sim/math';
 import { createTerrain, SEA_LEVEL } from './sim/terrain';
 import { findStart, overrideStart, placeAt } from './sim/terrainStart';
 import { setHour } from './sim/time';
-import { createWorld, stepWorld } from './sim/world';
+import { cloudDensityAt, createWorld, stepWorld } from './sim/world';
 import { createDebugPanel } from './ui/debug';
 import { parseOptions } from './ui/debugOptions';
 import { INITIAL_SCREEN, isMuffled, nextScreen, type ScreenEvent } from './ui/screen';
@@ -195,6 +196,7 @@ function start() {
   addEventListener('resize', resize);
   resize();
   terrainSource.onChange = () => (needsRender = true);
+  cloudBaker.onBaked(() => (needsRender = true));
   terrainSource.onError = () => ui.fail('terrainError');
 
   meshes.onLoad(() => (needsRender = true));
@@ -248,10 +250,9 @@ function start() {
     audio.update({
       speed: whale.speed,
       altitude: whale.position.y - SEA_LEVEL,
-      // TODO: 雲と時刻を作ったら、雲の中の濃さと世界の時刻を渡す
-      cloud: 0,
+      cloud: cloudDensityAt(world, whale.position),
       underwater: false,
-      hour: 12,
+      hour: world.clock.hour,
       listener: { position: { x: x + origin.x, y, z: z + origin.z }, yaw: camera.yaw + camera.lookYaw },
     });
     if (needsRender) settling = view.settleFrames;
