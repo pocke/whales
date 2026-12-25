@@ -1,10 +1,12 @@
 import * as THREE from 'three';
+import type { Chorus } from '../sim/chorus';
 import type { Herd, Npc } from '../sim/herd';
 import type { World } from '../sim/world';
 import type { Individual } from '../whale/individual';
 import type { WhaleMeshes } from '../whale/loadMesh';
 import { createClouds } from './clouds';
 import { createLighting } from './material';
+import { createRings } from './rings';
 import { createRiftClip } from './riftClip';
 import { createSky } from './sky';
 import { createSpouts } from './spouts';
@@ -18,6 +20,7 @@ export function createPictureBook(
   meshes: WhaleMeshes,
   terrainSource: TerrainSource,
   style: StyleId,
+  chorus: Chorus,
   hidesPlayer: () => boolean = () => false,
 ) {
   const scene = new THREE.Scene();
@@ -25,11 +28,12 @@ export function createPictureBook(
   const lighting = { ...createLighting(style), ...clip };
   const whales = createWhaleView(lighting, style, meshes);
   const spouts = createSpouts(lighting, style);
+  const rings = createRings(lighting, style);
   const terrain = createTerrainView(lighting, style, terrainSource);
   const sky = createSky(lighting, style);
   const clouds = createClouds(lighting, style);
   /** 裂け目の面で切って描く物。裂け目の奥にある分は、窓の外からも見える */
-  const clipped = new THREE.Group().add(whales.object, spouts.object);
+  const clipped = new THREE.Group().add(whales.object, spouts.object, rings.object);
   scene.add(sky.mesh, terrain.object, clouds.object, clipped);
 
   const own = createInstance(player());
@@ -48,7 +52,7 @@ export function createPictureBook(
     composite: clouds.composite,
     restart: clouds.restart,
     warmUp: clouds.warmUp,
-    warmUpTargets: () => whales.warmUpTargets().add(spouts.warmUpTarget()),
+    warmUpTargets: () => whales.warmUpTargets().add(spouts.warmUpTarget(), rings.warmUpTarget()),
     preload: () => whales.preload(),
     update(state: World, herd: Herd, camera: THREE.Camera) {
       own.individual = player();
@@ -64,6 +68,7 @@ export function createPictureBook(
       list.length = count;
       whales.draw(list, camera.position, camera);
       spouts.draw(herd.spouts, herd.time, state.origin);
+      rings.draw(chorus.rings, herd.time, state.origin, camera.position);
       terrain.update(state);
       sky.update(state);
       clouds.update(state);

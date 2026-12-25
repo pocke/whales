@@ -4,7 +4,7 @@ import { build } from 'vite';
 
 // ゲームの画面から選べない画風があるので、描画の部品を直接まとめて読み込む
 for (const depth of ['reversed', 'logarithmic']) {
-  test(`compiles the whale and spout shaders of every style with a ${depth} depth buffer`, async ({ page }) => {
+  test(`compiles the whale, spout and ring shaders of every style with a ${depth} depth buffer`, async ({ page }) => {
     if (depth === 'logarithmic') {
       await page.addInitScript(`{
         const prototype = WebGL2RenderingContext.prototype;
@@ -32,7 +32,7 @@ for (const depth of ['reversed', 'logarithmic']) {
     await page.route('**/blank', (route) => route.fulfill({ contentType: 'text/html', body: '<body></body>' }));
     await page.goto('./blank');
     await page.addScriptTag({ content: chunks[0].code });
-    await expect(page.locator('body')).toHaveAttribute('data-compiled', '32');
+    await expect(page.locator('body')).toHaveAttribute('data-compiled', '36');
     expect(errors).toEqual([]);
   });
 }

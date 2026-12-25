@@ -19,13 +19,14 @@ import { fillSettings } from './settingsView';
 import type { createSettings } from '../settings/settings';
 import type { Choice } from '../whale/choice';
 
-type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | 'P' | 'O' | '1 – 4' | 'Esc';
+type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | 'F' | 'P' | 'O' | '1 – 4' | 'Esc';
 
 const CONTROLS: [MessageKey | KeyName, MessageKey][] = [
   ['W / S', 'speed'],
   ['A / D', 'turn'],
   ['mouseKey', 'look'],
   ['Space / Shift', 'lift'],
+  ['F', 'call'],
   ['wheelKey', 'zoom'],
   ['rightDragKey', 'freeLook'],
   ['P', 'photoMode'],
@@ -40,6 +41,7 @@ const TOUCH_CONTROLS: [MessageKey, MessageKey][] = [
   ['rightButtonsKey', 'lift'],
   ['twoFingerKey', 'freeLook'],
   ['pinchKey', 'zoom'],
+  ['callButtonKey', 'call'],
   ['menuButtonKey', 'pause'],
   ['topButtonsKey', 'photoAndCruise'],
 ];
@@ -50,6 +52,7 @@ export interface UiActions {
   requestPlay(): void;
   playUnlocked(): void;
   openMenu(): void;
+  call(): void;
   isPointerLocked(): boolean;
   toTitle(): void;
   chooseLanguage(language: Language): void;
@@ -98,6 +101,7 @@ export function createUi(actions: UiActions) {
         (document.activeElement as HTMLElement | null)?.blur();
       },
     },
+    { id: 'call', label: 'call', icon: ICONS.call, press: () => actions.call() },
   ];
   fillButtons(element('toolbar'), toolbar.filter((spec) => spec !== undefined), actions.bindHold);
   fillButtons(element('pad-left'), SPEED_BUTTONS, actions.bindHold);

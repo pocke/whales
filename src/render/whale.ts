@@ -116,13 +116,11 @@ void main() {
   vFinEdge = max(max(f.x * flipperOut, f.y * clamp(abs(p.z) / (.13 * L), 0., 1.)), f.z * dorsalUp);
 
   if (f.w > .5) p += tuskAxis * dot(p - tuskRoot, tuskAxis) * (iShape.w - 1.);
-#if SPECIES == 2
   float pivot = ${HEAD_PIVOT} * L;
   if (p.x > pivot) {
     p.yz *= mix(1., iShape.z, smoothstep(pivot, pivot + .12 * L, p.x));
     p.x = pivot + (p.x - pivot) * iShape.z;
   }
-#endif
   float rise = dorsalUp * parts.y * f.z;
   p.y += rise * (iShape.x - 1.);
   p.x -= rise * dorsalUp * iShape.y;
@@ -207,6 +205,16 @@ void main() {
 #else
   color *= .93 + .14 * noise3(q * 17. + vTraits.x * 37.);
   color *= 1. - .6 * clamp(k.line, 0., .8);
+#endif
+
+  float calf = step(vTraits.w, -.5);
+#if SPECIES == 3
+  // シャチの子の白い所は、橙がかった色をしている
+  color *= mix(vec3(1.), vec3(1., .74, .46), calf * clamp(k.light, 0., 1.));
+#elif SPECIES == 4
+  color = mix(color, midColor * vec3(.82, .9, 1.05), calf * .5);
+#else
+  color = mix(color, midColor, calf * .4 * (1. - clamp(k.light, 0., 1.)));
 #endif
 
   vec2 at = vec2(.5 - q.x, q.y) - EYE;
