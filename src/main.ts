@@ -3,7 +3,7 @@ import { loadLanguage, saveLanguage } from './i18n/language';
 import { createDesktopInput } from './input/desktop';
 import { createPictureBook } from './render/pictureBook';
 import { createRenderer } from './render/renderer';
-import { createCamera, stepCamera } from './sim/camera';
+import { cameraScaleFor, createCamera, stepCamera } from './sim/camera';
 import { MAX_DT } from './sim/flight';
 import { applyPlayerInput, IDLE_INPUT } from './sim/input';
 import { createWorld, stepWorld } from './sim/world';
@@ -11,7 +11,7 @@ import { INITIAL_SCREEN, nextScreen, type ScreenEvent } from './ui/screen';
 import { createUi } from './ui/ui';
 import { individualOf } from './whale/individual';
 import { createWhaleMeshes } from './whale/loadMesh';
-import { DEFAULT_SPECIES, isSpeciesId } from './whale/species';
+import { DEFAULT_SPECIES, isSpeciesId, SPECIES } from './whale/species';
 
 // TODO: 地形を作ったら、地形の高さを返す関数に差し替える
 const seaLevel = () => 0;
@@ -23,7 +23,7 @@ const world = createWorld();
 const query = new URLSearchParams(location.search);
 const requested = query.get('species');
 const player = individualOf(isSpeciesId(requested) ? requested : DEFAULT_SPECIES, Number(query.get('seed') ?? 1));
-const camera = createCamera(world.whale);
+const camera = createCamera(world.whale, cameraScaleFor(SPECIES[player.species].length));
 let screen = INITIAL_SCREEN;
 
 const dispatch = (event: ScreenEvent) => {
