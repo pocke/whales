@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { START_HOUR } from '../sim/time';
 import { daylight } from '../sim/timeLight';
 import type { StyleId } from './style';
+import { causticTexture, waterPalette } from './waterAssets';
 
 export type Lighting = ReturnType<typeof createLighting>;
 
@@ -34,6 +35,10 @@ export function createLighting(style: StyleId = 'pictureBook') {
     seaGlowCount: { value: 0 },
     /** seaGlow を全部含む円。xy: 中心, z: 半径 */
     seaGlowBounds: { value: new THREE.Vector3() },
+    waterLevel: { value: 0 },
+    waterTime: { value: 0 },
+    causticMap: { value: causticTexture() },
+    ...waterPalette(style),
   };
   applyDaylight(lighting, daylight(START_HOUR, realistic));
   return lighting;

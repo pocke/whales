@@ -48,6 +48,8 @@ export interface RiftPass {
   drawCurrent: DrawScene;
 }
 
+type Viewpoint = Pick<CameraState, 'position' | 'target'> & { roll?: number };
+
 export function createRenderer(canvas: HTMLCanvasElement) {
   // 反転深度には EXT_clip_control が要る。無いブラウザは対数深度で遠景の分解能を確保する
   const reversed = supportsClipControl();
@@ -127,9 +129,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
   const gl = renderer.getContext() as WebGL2RenderingContext;
 
-  const aim = (view: CameraState) => {
+  const aim = (view: Viewpoint) => {
     camera.position.set(view.position.x, view.position.y, view.position.z);
     camera.lookAt(view.target.x, view.target.y, view.target.z);
+    if (view.roll) camera.rotateZ(view.roll);
     camera.updateMatrixWorld();
     return camera;
   };
@@ -151,6 +154,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       renderer.setRenderTarget(null);
     },
     maxTextureLayers: gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS) as number,
+    maxImageSize: renderer.capabilities.maxTextureSize,
+    /** 前に呼んでから、確保の失敗やコンテキストの喪失が起きたか */
+    failed: () => gl.isContextLost() || gl.getError() !== gl.NO_ERROR,
     depthMode: reversedDepthBuffer ? 'reversed' : logarithmicDepthBuffer ? 'logarithmic' : 'standard',
     resize(width: number, height: number, pixelRatio: number) {
       renderer.setPixelRatio(pixelRatio);
@@ -168,7 +174,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     },
     webgl: renderer,
     camera,
-    render(view: View, state: CameraState, rift?: RiftPass) {
+    render(view: View, state: Viewpoint, rift?: RiftPass) {
       aim(state);
       view.prepare?.(renderer, camera);
       transferUniforms.rift.value = rift !== undefined;

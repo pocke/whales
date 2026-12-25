@@ -197,6 +197,14 @@ vec3 auroraLight(vec3 d) {
 
 void main() {
   vec3 d = normalize(vDir);
+  if (underwaterRay(d)) {
+    outColor = vec4(waterColor(d), 1);
+    return;
+  }
+  if (cameraPosition.y < waterLevel + 3. && d.y < -.02) {
+    outColor = vec4(surfaceAhead(d), 1);
+    return;
+  }
   float pixel = length(fwidth(d)) * .7;
   vec3 color = skyColor(d);
   float horizon = smoothstep(-.005, .012, d.y);

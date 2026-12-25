@@ -127,3 +127,33 @@ test('switches the style from the menu and swims on right away', async ({ page }
   await expect(menu.locator('[data-style="watercolor"]')).toHaveAttribute('aria-pressed', 'true');
   await expect(menu.locator('[data-style="pictureBook"]')).toHaveAttribute('aria-pressed', 'false');
 });
+
+test('keeps swimming by itself after the style is switched', async ({ page }) => {
+  await play(page);
+  await page.keyboard.press('KeyO');
+  await expect(body(page)).toHaveAttribute('data-auto', 'on');
+  await page.keyboard.press('2');
+  await expect(body(page)).toHaveAttribute('data-rift', 'idle lowPoly', SWITCH);
+  await expect(body(page)).toHaveAttribute('data-auto', 'on');
+});
+
+test('takes a picture of the open rift, which waits until the photo mode is left', async ({ page }) => {
+  await play(page);
+  await page.evaluate(async () => {
+    const { whales } = window as unknown as { whales: Whales };
+    whales.requestStyle('lowPoly');
+    while (whales.rift.phase !== 'opening' && whales.rift.phase !== 'diving') await new Promise(requestAnimationFrame);
+    dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP' }));
+  });
+  await expect(body(page)).toHaveAttribute('data-screen', 'photo');
+  const before = await rift(page);
+  await page.waitForTimeout(3000);
+  expect(await rift(page)).toEqual(before);
+  const [download] = await Promise.all([
+    page.waitForEvent('download', SWITCH),
+    page.locator('#photo-save').click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/\.png$/);
+  await page.locator('#photo-exit').click();
+  await expect(body(page)).toHaveAttribute('data-rift', 'idle lowPoly', SWITCH);
+});

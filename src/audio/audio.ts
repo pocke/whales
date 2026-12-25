@@ -180,7 +180,12 @@ function buildGraph(context: BaseAudioContext) {
   const surfGain = gain(0, foam);
   water.connect(filter('bandpass', 1900, 0.4, surfGain));
   const deepGain = gain(0, out);
-  air.connect(filter('lowpass', 170, 0, deepGain));
+  const depths = filter('lowpass', 170, 0, deepGain);
+  // 雑音の素材は 5 秒で繰り返すので、長さの違う 2 本目を重ねて、低音の繰り返しを聞き取れなくする。
+  // 2 本を足しても音量が変わらないように絞る
+  const rumble = gain(0.7, depths);
+  air.connect(rumble);
+  loop(0.79).connect(rumble);
 
   // 雨は、ざあっという地の音と、粒の音を重ねる
   const rainGain = gain(0, out);

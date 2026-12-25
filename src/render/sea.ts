@@ -119,6 +119,32 @@ vec3 seaLight(vec2 p, float surf, float dist) {
   return color * seaDarkness * (STYLE == 3 ? .9 : .8);
 }
 
+/** 水中から見上げた海面。真上の円の中にだけ空が見え、その外は水の底を映す (スネルの窓) */
+vec3 fromBelow(vec3 view, vec2 p, float dist) {
+  vec2 slope = ripple(p, 16., vec2(1.3, .9)) * .3 * exp(-dist / 120.) + ripple(p.yx, 64., vec2(-1.6, 1.2)) * .22 * exp(-dist / 600.);
+#if STYLE == 1
+  // 三角形の升目ごとに平らにする
+  vec2 q = p / 8.;
+  ivec2 key = (ivec2(floor(q)) & ivec2(${PATTERN_PERIOD / 8 - 1})) * 2 + ivec2(fract(q.x) + fract(q.y) > 1. ? 1 : 0, 0);
+  float a = hash2(key) * 6.283 + time * (.4 + hash2(key.yx));
+  slope = vec2(cos(a), sin(a)) * .055 * exp(-dist / 500.);
+#endif
+  vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
+  vec3 out_ = refract(view, -n, 1.333);
+  vec3 mirrored = waterColor(reflect(view, -n)) * .85;
+  if (dot(out_, out_) < .5) return mirrored;
+  float edge = smoothstep(.0, STYLE == 1 ? .6 : .35, out_.y);
+  vec3 sky = skyColor(out_);
+  float toward = max(dot(out_, sunDir), 0.);
+  sky += sunColor * (pow(toward, 900.) * 9. + pow(toward, 60.) * .5) * (1. - cloudCover(vWorld));
+  sky *= 1. - .35 * cloudCover(vWorld);
+#if STYLE == 0 || STYLE == 2
+  // 窓の縁に、明るい輪を描く
+  sky += waterBright * waterLight() * (1. - smoothstep(.02, .12, abs(out_.y - .12))) * (STYLE == 0 ? .5 : .3);
+#endif
+  return mix(mirrored, sky, edge);
+}
+
 void main() {
   #include <logdepthbuf_fragment>
   vec3 toEye = cameraPosition - vWorld;
@@ -149,8 +175,12 @@ void main() {
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
 #endif
 
-  bool below = cameraPosition.y < vWorld.y;
-  if (below) n = -n;
+  if (underwaterPixel(vWorld)) {
+    outColor = vec4(applyWater(fromBelow(-V, p, dist), vWorld), 1);
+    return;
+  }
+  // 水面より少し下のカメラでも、水面より上の画素には海面の表を描く
+  if (cameraPosition.y < waterLevel) V.y = abs(V.y) + .03;
 
   float depth = clamp(-h / 130., 0., 1.);
   depth = 1. - exp(-depth * 4.);
@@ -173,11 +203,6 @@ void main() {
   // 映り込みは雲に隠れると消える。太陽が低いと影の位置が実際の雲からずれるので、影の濃さと一緒に弱める
   float unclouded = (1. - cover * min(cloudShadowFrame.w * 2., 1.)) * (1. - sunVeil);
   vec3 color = mix(shallow, deep, depth) * (sunColor * max(sunDir.y, .15) * .7 * lit + ambientColor * .8);
-
-  if (below) {
-    outColor = vec4(mix(color, deep, .5), 1);
-    return;
-  }
 
   vec3 R = reflect(-V, n);
   R.y = abs(R.y);

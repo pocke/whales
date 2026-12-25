@@ -194,7 +194,20 @@ void main() {
   color *= .88 + .24 * hash2(ivec2(floor(vFace.xy * .5)) & ivec2(${PATTERN_PERIOD / 2 - 1}));
 #endif
   float lit = 1. - cloudShadow(vWorld);
+  float glimmer = 0.;
+  if (vWorld.y < 0.) {
+    // 砂紋と、水面で集まった光
+    vec2 warp = texture(detailMap, p / 64.).ba - .5;
+    float ripples = sin((p.x * .83 + p.y * .55) * 1.9 + warp.x * 9.) * sin((p.y * .9 - p.x * .2) * .45 + warp.y * 7.);
+    float sandy = smoothstep(.55, .9, shadingNormal.y) * exp(-dist / 90.) * smoothstep(0., 3., -vWorld.y);
+    color *= 1. + ripples * .22 * sandy;
+    // 岩の露出した所
+    float stones = smoothstep(.56, .68, texture(detailMap, p / 128.).g + .25 * (texture(detailMap, p / 32.).r - .5));
+    color = mix(color, rock * .55, stones * .8);
+    glimmer = caustic(vWorld) * lit;
+  }
   color *= sunColor * l * lit * (STYLE == 3 ? 1. : .85) + ambientColor * (.55 + .45 * shadingNormal.y);
+  color *= 1. + glimmer * 2.2 * clamp(shadingNormal.y, 0., 1.);
   vec3 hazy = applyFog(color, vWorld);
 #if STYLE == 1
   // もやは面どうしの明るさの差も消すので、もやの後にも平らな地面との差を掛ける
@@ -224,7 +237,7 @@ function createLand(source: TerrainSource, origin: World['origin'], uniforms: Te
       }),
       (chunk) => [chunk.minHeight - chunkSize(chunk.level) * SKIRT_DEPTH, chunk.maxHeight],
       // 水面より上からは、全部が海の底にあるチャンクは見えない
-      (chunk, camera) => levelStrides[chunk.level] === stride && (chunk.maxHeight > -2 || camera.position.y < 1),
+      (chunk, camera) => levelStrides[chunk.level] === stride && (chunk.maxHeight > -2 || camera.position.y < 3),
     ),
   );
 }
