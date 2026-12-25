@@ -70,10 +70,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     source: { value: target.texture },
     tonemap: { value: false },
     rift: { value: false },
-    // 合成した後のテクスチャは alpha を持たないので、裂け目の被覆率は合成前の 2 枚から読む
-    mask: { value: target.texture },
     behind: { value: null as THREE.Texture | null },
-    behindMask: { value: null as THREE.Texture | null },
     behindTonemap: { value: false },
   };
   const transfer = new THREE.Scene();
@@ -85,7 +82,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         depthWrite: false,
         vertexShader: FULL_SCREEN_VERTEX,
         fragmentShader: /* glsl */ `
-          uniform sampler2D source, mask, behind, behindMask;
+          uniform sampler2D source, behind;
           uniform bool tonemap, rift, behindTonemap;
           in vec2 vUv;
           out vec4 outColor;
@@ -97,14 +94,15 @@ export function createRenderer(canvas: HTMLCanvasElement) {
             return film ? c : mix(vec3(dot(c, vec3(.3, .6, .1))), c, 1.12);
           }
           void main() {
-            vec3 c = texture(source, vUv).rgb;
+            vec4 near = texture(source, vUv);
+            vec3 c = near.rgb;
             if (!rift) {
               c = display(c, tonemap);
             } else {
               // 境目の画素は両方の色が被覆率ぶん薄まっているので、割り戻してから画風ごとに変換して混ぜる
-              float a = texture(mask, vUv).a;
-              vec3 far = texture(behind, vUv).rgb / max(texture(behindMask, vUv).a, .001);
-              c = mix(display(far, behindTonemap), display(c / max(a, .001), tonemap), a);
+              vec4 far = texture(behind, vUv);
+              vec3 beyond = display(far.rgb / max(far.a, .001), behindTonemap);
+              c = mix(beyond, display(c / max(near.a, .001), tonemap), near.a);
             }
             float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
             outColor = vec4(c + (dither - .5) / 255., 1);
@@ -182,7 +180,6 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         renderer.setRenderTarget(buffer);
         rift.drawNext(renderer, camera, buffer);
         transferUniforms.behind.value = next.composite?.(renderer, camera, buffer) ?? buffer.texture;
-        transferUniforms.behindMask.value = buffer.texture;
         transferUniforms.behindTonemap.value = next.tonemap === true;
       }
       // 深度の解決は、合成で深度を読む画風だけにする

@@ -191,7 +191,7 @@ in vec2 vUv;
 out vec4 outColor;
 
 void main() {
-  vec3 scene = texelFetch(sceneColor, ivec2(gl_FragCoord.xy), 0).rgb;
+  vec4 scene = texelFetch(sceneColor, ivec2(gl_FragCoord.xy), 0);
   vec2 ndc = vUv * 2. - 1.;
   float stretch = length(vec3((ndc.x + lens.z) / lens.x, (ndc.y + lens.w) / lens.y, -1.));
   float here = min(sceneZ(ivec2(gl_FragCoord.xy)) * stretch / 1000., 60.);
@@ -213,7 +213,8 @@ void main() {
     }
   }
   vec4 cloud = sum / total;
-  outColor = vec4(scene * (1. - cloud.a) + cloud.rgb, 1.);
+  // alpha は裂け目の合成が使う被覆率。打ち抜いた所にも雲は重なるので、雲の分を足す
+  outColor = scene * (1. - cloud.a) + cloud;
 }`;
 
 const half = () =>

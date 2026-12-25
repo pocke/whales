@@ -220,15 +220,32 @@ const testingDepth = (root: THREE.Object3D, draw: () => void) =>
     draw,
   );
 
-/** 色と alpha に 0 を書く。形と深度は元の材質のまま */
+/** root 以下の、透ける材質の物か、それ以外の物だけを描く */
+function only(root: THREE.Object3D, transparent: boolean, draw: () => void) {
+  const hidden: THREE.Object3D[] = [];
+  root.traverse((object) => {
+    const { material } = object as THREE.Mesh;
+    if (material instanceof THREE.Material && object.visible && material.transparent !== transparent) hidden.push(object);
+  });
+  for (const object of hidden) object.visible = false;
+  try {
+    draw();
+  } finally {
+    for (const object of hidden) object.visible = true;
+  }
+}
+
+/**
+ * 描いた所の色と alpha を 0 に近づける。形と深度は元の材質のまま。
+ * 透ける物は濃さの分だけ削るので、残りの割合で奥の画風が混ざる
+ */
 export const punching = (root: THREE.Object3D, draw: () => void) =>
   altered(
     root,
     (material) => {
-      // 透ける物を 0 で塗ると、四角い跡が抜ける。そのまま重ねて描く
-      if (material.transparent) return undefined;
-      const { blending, blendSrc, blendDst } = material;
-      Object.assign(material, { blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.ZeroFactor });
+      const { blending, blendSrc, blendDst, transparent } = material;
+      const keep = transparent ? THREE.OneMinusSrcAlphaFactor : THREE.ZeroFactor;
+      Object.assign(material, { blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: keep });
       return () => Object.assign(material, { blending, blendSrc, blendDst });
     },
     draw,
@@ -337,8 +354,13 @@ export function createRiftPortal(reversedDepth: boolean) {
       drawCurrent(webgl, camera) {
         webgl.render(punchScene, camera);
         webgl.autoClear = false;
-        testingDepth(current.scene, () => webgl.render(current.scene, camera));
-        punching(next.clipped, () => webgl.render(next.clipped, camera));
+        // 透ける物 (雲、潮) は深度を書かないので、奥の画風を打ち抜いた後に重ねる
+        const draw = (root: THREE.Object3D, transparent: boolean) => () =>
+          only(root, transparent, () => webgl.render(root, camera));
+        testingDepth(current.scene, draw(current.scene, false));
+        punching(next.clipped, draw(next.clipped, false));
+        testingDepth(current.scene, draw(current.scene, true));
+        punching(next.clipped, draw(next.clipped, true));
         webgl.render(edge, camera);
         if (current.composite) webgl.render(edgeDepth, camera);
         webgl.autoClear = true;
