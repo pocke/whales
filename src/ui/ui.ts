@@ -19,7 +19,7 @@ import { fillSettings } from './settingsView';
 import type { createSettings } from '../settings/settings';
 import type { Choice } from '../whale/choice';
 
-type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | 'F' | 'P' | 'O' | '1 – 4' | 'Esc';
+type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | 'F' | 'E' | 'P' | 'O' | '1 – 4' | 'Esc';
 
 const CONTROLS: [MessageKey | KeyName, MessageKey][] = [
   ['W / S', 'speed'],
@@ -27,6 +27,7 @@ const CONTROLS: [MessageKey | KeyName, MessageKey][] = [
   ['mouseKey', 'look'],
   ['Space / Shift', 'lift'],
   ['F', 'call'],
+  ['E', 'abilityHelp'],
   ['wheelKey', 'zoom'],
   ['rightDragKey', 'freeLook'],
   ['P', 'photoMode'],
@@ -42,9 +43,13 @@ const TOUCH_CONTROLS: [MessageKey, MessageKey][] = [
   ['twoFingerKey', 'freeLook'],
   ['pinchKey', 'zoom'],
   ['callButtonKey', 'call'],
+  ['abilityButtonKey', 'abilityHelp'],
   ['menuButtonKey', 'pause'],
   ['topButtonsKey', 'photoAndCruise'],
 ];
+
+/** 泳ぎ始めに出す操作。残りはメニューの一覧で見せる */
+const BASICS: MessageKey[] = ['speed', 'turn', 'look', 'lift', 'abilityHelp', 'pause'];
 
 const HELP_SECONDS = 7;
 
@@ -53,6 +58,7 @@ export interface UiActions {
   playUnlocked(): void;
   openMenu(): void;
   call(): void;
+  ability: { down(): void; up(): void; cancel(): void };
   isPointerLocked(): boolean;
   toTitle(): void;
   chooseLanguage(language: Language): void;
@@ -102,6 +108,7 @@ export function createUi(actions: UiActions) {
       },
     },
     { id: 'call', label: 'call', icon: ICONS.call, press: () => actions.call() },
+    { id: 'ability', label: 'ability', icon: ICONS.ability, ...actions.ability },
   ];
   fillButtons(element('toolbar'), toolbar.filter((spec) => spec !== undefined), actions.bindHold);
   fillButtons(element('pad-left'), SPEED_BUTTONS, actions.bindHold);
@@ -145,17 +152,19 @@ export function createUi(actions: UiActions) {
 
   function listControls() {
     const text = DICTIONARY[language];
-    for (const list of document.querySelectorAll('.controls')) {
-      list.replaceChildren(
-        ...(mode === 'touch' ? TOUCH_CONTROLS : CONTROLS).flatMap(([key, description]) => {
+    const controls: [string, MessageKey][] = mode === 'touch' ? TOUCH_CONTROLS : CONTROLS;
+    const list = (container: Element, shown: [string, MessageKey][], isHud: boolean) =>
+      container.replaceChildren(
+        ...shown.flatMap(([key, description]) => {
           const term = document.createElement('dt');
           term.textContent = key in text ? text[key as MessageKey] : key;
           const detail = document.createElement('dd');
-          detail.textContent = text[description];
+          detail.textContent = text[isHud && description === 'pause' ? 'moreControls' : description];
           return [term, detail];
         }),
       );
-    }
+    list(document.querySelector('#hud .controls')!, controls.filter(([, description]) => BASICS.includes(description)), true);
+    list(document.querySelector('#menu .controls')!, controls, false);
   }
 
   return {

@@ -344,3 +344,12 @@ test('starts swimming without the lock when the click was handled too late, and 
   await expect.poll(() => page.evaluate(() => document.pointerLockElement?.id)).toBe('view');
   await shown(page, 'playing');
 });
+
+test('shows only the basic controls while swimming, and all of them in the menu', async ({ page }) => {
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await expect(page.locator('#hud .controls dt')).toHaveText(['W / S', 'A / D', 'マウス', 'Space / Shift', 'E', 'Esc']);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#menu .controls')).toContainText('カメラの距離');
+});

@@ -138,7 +138,11 @@ export function stepCompany(herd: Herd, around: Surroundings, dt: number): void 
       pod.course = pod.yaw;
     } else joined = true;
   }
-  if (joined) return;
+  if (joined) {
+    // 数えた秒数が残ると、ほかの群れがどれだけ離れてもプレイヤーに合わせ続ける
+    for (const pod of herd.pods) if (!pod.company) pod.near = 0;
+    return;
+  }
   for (const pod of herd.pods) {
     if (pod.species !== player.species || pod.leaving) continue;
     const near = pod.whales.some(

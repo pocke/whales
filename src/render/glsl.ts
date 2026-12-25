@@ -19,6 +19,22 @@ uniform float waterLevel, waterTime;
 uniform vec3 waterDeep, waterMid, waterBright;
 uniform sampler2D causticMap;
 
+/** xyz: 音の波の出た位置, w: 先端までの距離 */
+uniform vec4 echoWave;
+/** xyz: 波の向き, w: 強さ */
+uniform vec4 echoAim;
+
+/** 音の波が通ったところの明るさ (0〜1) */
+float echoBand(vec3 p) {
+  if (echoAim.w <= 0.) return 0.;
+  vec3 d = p - echoWave.xyz;
+  float r = length(d);
+  float behind = echoWave.w - r;
+  if (behind < 0.) return 0.;
+  return echoAim.w * smoothstep(.2, .6, dot(d, echoAim.xyz) / max(r, 1.)) * exp(-behind / 300.);
+}
+const vec3 ECHO_COLOR = vec3(.3, .85, 1.);
+
 float hash2(ivec2 p) {
   uint n = uint(p.x) * 1597334677u ^ uint(p.y) * 3812015801u;
   n = (n ^ (n >> 15)) * 2246822519u;
