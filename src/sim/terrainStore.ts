@@ -1,0 +1,65 @@
+import type { HeightRange } from './terrainChunk';
+import { chunkKey, type ChunkId } from './terrainLod';
+
+export interface LoadedChunk extends HeightRange {
+  slot: number;
+}
+
+/** 読み込んだチャンクと、生成中のチャンクを管理する。slot はテクスチャの層の番号 */
+export function createStore(capacity: number) {
+  const loaded = new Map<string, LoadedChunk & { usedAt: number }>();
+  const pending = new Set<string>();
+  const free = Array.from({ length: capacity }, (_, i) => capacity - 1 - i);
+  let wantedNow = new Set<string>();
+  let now = 0;
+
+  function takeSlot() {
+    if (free.length) return free.pop()!;
+    let oldest: string | undefined;
+    let usedAt = now;
+    for (const [key, chunk] of loaded) {
+      if (chunk.usedAt < usedAt) {
+        usedAt = chunk.usedAt;
+        oldest = key;
+      }
+    }
+    if (oldest === undefined) return null;
+    const { slot } = loaded.get(oldest)!;
+    loaded.delete(oldest);
+    return slot;
+  }
+
+  return {
+    get: (key: string): LoadedChunk | undefined => loaded.get(key),
+    get pendingCount() {
+      return pending.size;
+    },
+    /** wanted は優先順。新しく生成を始めるチャンクを返す */
+    update(wanted: ChunkId[], maxPending: number) {
+      now++;
+      wantedNow = new Set();
+      const start: ChunkId[] = [];
+      for (const id of wanted) {
+        const key = chunkKey(id);
+        wantedNow.add(key);
+        const chunk = loaded.get(key);
+        if (chunk) chunk.usedAt = now;
+        else if (!pending.has(key) && pending.size < maxPending) {
+          pending.add(key);
+          start.push(id);
+        }
+      }
+      return start;
+    },
+    /** 生成結果を置く slot を返す。古くなった結果や、空きが作れないときは null */
+    receive(id: ChunkId, range: HeightRange) {
+      const key = chunkKey(id);
+      pending.delete(key);
+      if (!wantedNow.has(key) || loaded.has(key)) return null;
+      const slot = takeSlot();
+      if (slot === null) return null;
+      loaded.set(key, { slot, minHeight: range.minHeight, maxHeight: range.maxHeight, usedAt: now });
+      return slot;
+    },
+  };
+}
