@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { runBakeJob } from './cloudBake';
+import { asFloats, runBakeJob } from './cloudBake';
 import { distanceVolume, shadowMap, skipMap } from './cloudMaps';
 import { addCloud, createCloudField, setCloudStrength } from './clouds';
 import { noiseData } from './noiseData';
+import { puffInstances } from './puffInstances';
 
 /** Worker へ渡すと、複製されたものが届く */
 const edited = () => {
@@ -22,6 +23,13 @@ describe('a job run in the cloud worker', () => {
   it('bakes the shadow map', () => {
     const [map] = runBakeJob({ kind: 'shadow', field: edited(), x: 0, z: 0, size: 4000, texels: 32 });
     expect(map).toEqual(shadowMap(edited(), 0, 0, 4000, 32));
+  });
+
+  it('lays out the puffs so that they can be read back as floats', () => {
+    const view = { x: 0, y: 900, z: 0, radius: 12_500, nearRadius: 3000, nearCapacity: 100, farCapacity: 100 };
+    const { near, far } = puffInstances(edited(), view);
+    const floats = runBakeJob({ kind: 'puffs', field: edited(), view }).map(asFloats);
+    expect(floats).toEqual([near.matrices, near.clouds, near.heights, far.matrices, far.clouds, far.heights]);
   });
 
   it('makes the noise', () => {

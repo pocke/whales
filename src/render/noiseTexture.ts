@@ -11,6 +11,7 @@ export const noiseReady = () => ready;
 /** 画風をまたいで 1 枚を使い回す */
 export function noiseTexture() {
   if (shared) return shared;
+  // 雲のふちの式の (noise.a - .6) がほぼ 0 になる値
   const data = new Uint8Array(NOISE_SIZE ** 3 * 4).fill(150);
   const texture = new THREE.Data3DTexture(data, NOISE_SIZE, NOISE_SIZE, NOISE_SIZE);
   texture.magFilter = texture.minFilter = THREE.LinearFilter;

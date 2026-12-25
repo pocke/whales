@@ -15,7 +15,6 @@ function create(field: CloudField) {
     texture,
     center,
     size,
-    /** x と z は雲の座標系。焼き上がるまでは前の地図を使う */
     update(x: number, z: number) {
       if (baking || !outdated(x, z, field.revision, performance.now() / 1000)) return;
       baking = true;

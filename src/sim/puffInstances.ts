@@ -11,7 +11,6 @@ export interface PuffView {
 }
 
 export interface PuffInstances {
-  count: number;
   matrices: Float32Array<ArrayBuffer>;
   clouds: Float32Array<ArrayBuffer>;
   heights: Float32Array<ArrayBuffer>;
@@ -50,7 +49,7 @@ export function puffInstances(field: CloudField, view: PuffView): { near: PuffIn
       clouds.set([cloud.x - x, cloud.base, cloud.z - z, width], i * 4);
       heights[i] = height;
     });
-    return { count: shown.length, matrices, clouds, heights };
+    return { matrices, clouds, heights };
   };
 
   return {
