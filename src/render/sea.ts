@@ -93,6 +93,8 @@ vec3 seaLight(vec2 p, float surf, float dist) {
       glow += spot.w * exp(-dot(d, d) * 2.2) * (1. - smoothstep(400., 1600., dist));
     }
   }
+  // 群れの跡が重なると模様のないべた塗りになるので、頭打ちにする
+  glow = min(glow, 1.);
   if (glow < .004) return vec3(0.);
   // 粒の光は升目の中で明滅させる。遠くは粒が 1 画素より細かくなるので、ならす
   float cell = STYLE == 3 ? .5 : STYLE == 1 ? 2. : 1.;

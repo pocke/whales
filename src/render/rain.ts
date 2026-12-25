@@ -151,7 +151,7 @@ void main() {
   float fine = noise3(vec3(vUv.x * 23., vUv.y * 2.5, vSeed * 17.));
   float away = distance(vWorld.xz, cameraPosition.xz);
   float alpha = (1. - smoothstep(.2, 1., abs(vUv.x))) * smoothstep(.3, .8, streak * .75 + fine * .25);
-  alpha *= smoothstep(0., .25, vUv.y) * (1. - smoothstep(.55, 1., vUv.y)) * smoothstep(900., 2200., away) * (1. - smoothstep(6000., 8500., away));
+  alpha *= (1. - smoothstep(250., 450., cameraPosition.y)) * smoothstep(0., .25, vUv.y) * (1. - smoothstep(.55, 1., vUv.y)) * smoothstep(900., 2200., away) * (1. - smoothstep(6000., 8500., away));
   if (alpha < .01) discard;
   // 明るいと光の柱に見えるので、空より暗い灰色にする
   vec3 color = (sunColor * .2 + ambientColor * .7) * .6;
@@ -235,6 +235,8 @@ export function createRain(lighting: Lighting, style: StyleId) {
       );
       camera.getWorldDirection(forward.value);
       shaftDrift.value.set(-cloudOffset.x, -cloudOffset.z);
+      // 柱は雲との前後を比べずに重ねるので、雲の底に近づく前に消す
+      if (shafts) shafts.visible = camera.position.y < 450;
     },
   };
 }

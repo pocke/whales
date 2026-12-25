@@ -242,11 +242,14 @@ void main() {
 const MIST = { density: 1 / 420, height: 100 };
 
 /** 海に触れた跡と、低く飛ぶクジラの下を lighting.seaGlow に並べる */
-function writeSeaGlow(lighting: Lighting, state: World, herd: Herd) {
+function writeSeaGlow(lighting: Lighting, state: World, herd: Herd, eye: { x: number; z: number }) {
   const { origin } = state;
   let count = 0;
   const add = (x: number, z: number, radius: number, strength: number) => {
-    if (count < SEA_GLOW_SPOTS) lighting.seaGlow.value[count++]!.set(x, z, radius, strength);
+    // 遠くの点はシェーダーが光らせないので、枠を使わない
+    if (count < SEA_GLOW_SPOTS && Math.hypot(x - eye.x, z - eye.z) < 1600) {
+      lighting.seaGlow.value[count++]!.set(x, z, radius, strength);
+    }
   };
   // 低く泳ぐクジラの下は、高いほど広くぼんやり光る。真下は画面の外になりやすいので広めにする
   const under = (x: number, z: number, altitude: number, opacity: number) => {
@@ -408,7 +411,7 @@ export function createSky(lighting: Lighting, style: StyleId) {
       view.aurora.value.set(auroraAim.x, auroraAim.z, aurora, night.time);
       lighting.auroraShine.value.set(auroraAim.x, auroraAim.z, aurora);
       lighting.seaDarkness.value = light.night;
-      if (light.night > 0) writeSeaGlow(lighting, world, herd);
+      if (light.night > 0) writeSeaGlow(lighting, world, herd, camera.position);
       // 流れ星は別のメッシュなので、空のシェーダーが星を隠すのと同じだけ弱める
       const veiled =
         smoothstep((overcast - 0.1) / 0.5) +
