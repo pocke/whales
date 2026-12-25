@@ -8,7 +8,7 @@ import { BAKE_WAIT, cloudBaker } from './cloudBaker';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
 import { noiseTexture } from './noiseTexture';
-import { createRealisticClouds } from './realisticClouds';
+import { createRealisticClouds, type Overlay } from './realisticClouds';
 import { styleDefines, type StyleId } from './style';
 
 const VIEW_RADIUS = 12_500;
@@ -34,8 +34,8 @@ export interface CloudsView {
   ): THREE.Texture;
 }
 
-export function createClouds(lighting: Lighting, style: StyleId): CloudsView {
-  return style === 'realistic' ? createRealisticClouds(lighting) : createMeshClouds(lighting, style);
+export function createClouds(lighting: Lighting, style: StyleId, overlay: Overlay | null = null): CloudsView {
+  return style === 'realistic' ? createRealisticClouds(lighting, overlay) : createMeshClouds(lighting, style);
 }
 
 /** 球をでこぼこにする。形は起動時に決め、頂点シェーダーではノイズを計算しない */

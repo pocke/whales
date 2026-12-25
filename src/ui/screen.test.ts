@@ -64,4 +64,13 @@ describe('screen', () => {
   it('still offers to play without the lock after a visit to the settings', () => {
     expect(after('request', 'refused', 'openSettings', 'back').lockFailed).toBe(true);
   });
+
+  it('takes photos from swimming only, and goes back to it', () => {
+    expect(after(...playing, 'openPhoto').name).toBe('photo');
+    expect(after(...playing, 'openPhoto', 'back').name).toBe('playing');
+    expect(after(...playing, 'openPhoto', 'paused').name).toBe('photo');
+    expect(after('openPhoto').name).toBe('title');
+    expect(after(...playing, 'paused', 'openPhoto').name).toBe('menu');
+    expect(isMuffled(after(...playing, 'openPhoto'))).toBe(false);
+  });
 });

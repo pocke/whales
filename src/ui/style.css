@@ -205,7 +205,7 @@ body[data-input='touch'] {
   stroke-linejoin: round;
 }
 
-body[data-input='desktop'] #toolbar > :not(#open-menu),
+body[data-input='desktop'] #toolbar > :not(#open-menu, #open-photo, #auto),
 body[data-input='desktop'] #toolbar svg,
 body[data-input='desktop'] .pad,
 body[data-input='touch'] #toolbar span {
@@ -304,6 +304,14 @@ body[data-input='touch'] #hud {
   }
 }
 
+/* 狭い画面では、操作の一覧が下のボタンに重ならないように字を小さくする */
+@media (orientation: portrait) and (max-width: 360px) {
+  body[data-input='touch'] .controls {
+    gap: 0.15rem 0.8rem;
+    font-size: 0.78rem;
+  }
+}
+
 #menu,
 #settings {
   touch-action: pan-y;
@@ -360,6 +368,11 @@ body[data-input='touch'] #hud {
   margin: 0;
   padding: 0;
   border: 0;
+}
+
+.setting.choice {
+  flex-wrap: wrap;
+  gap: 0.4rem;
 }
 
 .setting.range span {
@@ -471,4 +484,118 @@ body[data-input='touch'] #hud {
     padding-inline: 1rem;
     max-width: 22rem;
   }
+}
+
+#photo {
+  position: fixed;
+  top: max(0.75rem, env(safe-area-inset-top));
+  right: max(0.75rem, env(safe-area-inset-right));
+  width: min(20rem, 45vw);
+  max-height: calc(100dvh - 1.5rem);
+  margin: 0;
+  box-sizing: border-box;
+  padding: 0.9rem 1.2rem;
+  overflow: auto;
+  touch-action: pan-y;
+}
+
+#photo:focus-visible {
+  outline: none;
+}
+
+#photo h2 {
+  margin-bottom: 0.4rem;
+  font-size: 1.2rem;
+}
+
+#photo .setting {
+  min-height: 36px;
+  font-size: 0.9rem;
+}
+
+#photo .setting.range span {
+  flex-basis: 3.5rem;
+}
+
+#photo p {
+  margin: 0.4rem 0;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+#photo p:empty {
+  display: none;
+}
+
+#photo .actions {
+  gap: 0.5rem;
+}
+
+#photo .actions button {
+  padding: 0.4rem 0.9rem;
+  font-size: 0.9rem;
+}
+
+body[data-input='touch'] .for-desktop,
+body:not([data-input='touch']) .for-touch {
+  display: none;
+}
+
+@media (orientation: portrait) {
+  #photo {
+    top: auto;
+    left: max(0.5rem, env(safe-area-inset-left));
+    right: max(0.5rem, env(safe-area-inset-right));
+    bottom: max(0.5rem, env(safe-area-inset-bottom));
+    width: auto;
+    /* 中央のクジラが隠れない高さ */
+    max-height: 38dvh;
+  }
+}
+
+#auto-notice {
+  position: fixed;
+  left: 50%;
+  /* 右上のボタンと重ならない高さ */
+  top: calc(max(0.75rem, env(safe-area-inset-top)) + 4rem);
+  translate: -50% 0;
+  margin: 0;
+  padding: 0.3rem 1rem;
+  border-radius: 1rem;
+  background: var(--paper);
+  font-size: 0.85rem;
+  white-space: nowrap;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+body[data-auto='on'][data-screen='playing'] #auto-notice {
+  visibility: visible;
+}
+
+#hud,
+#play-buttons,
+#auto-notice {
+  transition: opacity 1s;
+}
+
+body.auto-quiet[data-screen='playing'] :is(#hud, #play-buttons, #play-buttons *, #auto-notice) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.setting.choice {
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  /* fieldset は中身より狭くならないので、ボタンが折り返さない */
+  min-width: 0;
+}
+
+.setting.choice legend {
+  padding: 0;
+}
+
+.setting.choice button {
+  padding: 0.4rem 0.8rem;
+  font-size: 0.9rem;
 }

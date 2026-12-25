@@ -11,14 +11,19 @@ export interface Surroundings {
   underwater: boolean;
   /** 0 以上 24 未満の時刻 */
   hour: number;
+  /** 聞き手の高さで降っている雨の強さ (0〜1)。省くと降っていない */
+  rain?: number;
 }
 
-export function ambienceLevels({ speed, altitude, cloud, underwater, hour }: Surroundings) {
+export function ambienceLevels({ speed, altitude, cloud, underwater, hour, rain = 0 }: Surroundings) {
   const fast = clamp((speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED), 0, 1);
   const high = clamp(altitude / 2000, 0, 1);
   const night = periodWeights(hour).night;
   const nearSea = 1 - smoothstep((altitude - 10) / 290);
+  const wet = clamp(rain, 0, 1) * (underwater ? 0.15 : 1) * (1 - 0.65 * clamp(cloud, 0, 1));
   return {
+    rainGain: 0.11 * wet,
+    patterGain: 0.2 * wet * wet,
     windGain: underwater ? 0 : 0.05 + 0.13 * fast * fast + 0.05 * high,
     windFrequency: (260 + 420 * fast + 260 * high) * (1 - 0.15 * night),
     hissGain: underwater ? 0 : (0.004 + 0.022 * fast * fast) * (1 - 0.4 * night),

@@ -22,6 +22,34 @@ export const SETTINGS = [
   { key: 'mouseSensitivity', label: 'mouseSensitivity', initial: 1, ...sensitivity },
   { key: 'touchSensitivity', label: 'touchSensitivity', initial: 1, ...sensitivity },
   { key: 'invertY', label: 'invertY', type: 'toggle', initial: false, group: 'controls' },
+  {
+    key: 'weather',
+    label: 'weather',
+    type: 'choice',
+    initial: 'auto',
+    group: 'worldGroup',
+    options: [
+      { value: 'auto', label: 'weatherAuto' },
+      { value: 'clear', label: 'weatherClear' },
+      { value: 'cloudy', label: 'weatherCloudy' },
+      { value: 'rain', label: 'weatherRain' },
+      { value: 'fog', label: 'weatherFog' },
+    ],
+  },
+  {
+    key: 'timeSpeed',
+    label: 'timeSpeed',
+    group: 'timeGroup',
+    type: 'choice',
+    initial: '1',
+    options: [
+      { value: '0', label: 'timeStop' },
+      { value: '0.25', label: 'timeSlow' },
+      { value: '1', label: 'timeNormal' },
+      { value: '5', label: 'timeFast' },
+      { value: '20', label: 'timeVeryFast' },
+    ],
+  },
 ] as const satisfies readonly SettingDefinition[];
 
 type ValueOf<D> = D extends { type: 'range' }
@@ -71,7 +99,7 @@ export function createSettings<const D extends readonly SettingDefinition[] = ty
   definitions: D = SETTINGS as readonly SettingDefinition[] as D,
 ) {
   let values = load(storage, definitions) as Values<D>;
-  const listeners = new Set<(values: Values<D>) => void>();
+  const listeners = new Set<(values: Values<D>, changed?: string) => void>();
   return {
     definitions,
     get values() {
@@ -85,10 +113,10 @@ export function createSettings<const D extends readonly SettingDefinition[] = ty
       try {
         storage().setItem(KEY, JSON.stringify(values));
       } catch {}
-      for (const listener of listeners) listener(values);
+      for (const listener of listeners) listener(values, key);
     },
-    /** 登録した時点の値でも 1 回呼ぶ */
-    subscribe(listener: (values: Values<D>) => void) {
+    /** 登録した時点の値でも 1 回呼ぶ。そのときは changed が無い */
+    subscribe(listener: (values: Values<D>, changed?: string) => void) {
       listeners.add(listener);
       listener(values);
     },
