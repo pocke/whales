@@ -3,11 +3,16 @@ import type { BakeRequest, BakeResponse } from './cloudWorker';
 
 type Apply = (maps: Uint8Array<ArrayBuffer>[]) => void;
 
-/** 雲の地図を Worker で焼く。焼き上がったら apply を呼ぶ */
+const RETRIES = 3;
+const RETRY_DELAY = 1000;
+
+/** 雲の地図を Worker で焼く。焼き上がったら apply を呼ぶ。Worker が壊れたら作り直して頼み直し、直らなければ failed を呼ぶ */
 export function createCloudBaker(createWorker: () => Worker) {
-  const waiting = new Map<number, { apply: Apply; failed: () => void }>();
+  const waiting = new Map<number, { job: BakeJob; apply: Apply; failed: () => void }>();
   const listeners = new Set<() => void>();
   let worker: Worker | undefined;
+  let failures = 0;
+  let retrying = false;
   let nextId = 0;
 
   const start = () => {
@@ -15,26 +20,49 @@ export function createCloudBaker(createWorker: () => Worker) {
     created.onmessage = ({ data }: MessageEvent<BakeResponse>) => {
       const request = waiting.get(data.id);
       waiting.delete(data.id);
+      failures = 0;
       request?.apply(data.maps);
       for (const listener of listeners) listener();
     };
-    created.onerror = (event) => {
-      console.error(event.message || 'cloud worker failed');
-      created.terminate();
-      worker = undefined;
-      const failed = [...waiting.values()];
-      waiting.clear();
-      for (const request of failed) request.failed();
-    };
+    created.onerror = (event) => fail(event.message || 'cloud worker failed');
     return created;
+  };
+
+  const send = (id: number) => {
+    try {
+      worker ??= start();
+      worker.postMessage({ id, ...waiting.get(id)!.job } satisfies BakeRequest);
+    } catch (error) {
+      fail(error);
+    }
+  };
+
+  const fail = (reason: unknown) => {
+    console.error(reason);
+    worker?.terminate();
+    worker = undefined;
+    if (++failures > RETRIES) {
+      const given = [...waiting.values()];
+      waiting.clear();
+      for (const request of given) request.failed();
+      return;
+    }
+    retrying = true;
+    setTimeout(() => {
+      retrying = false;
+      for (const id of [...waiting.keys()]) {
+        // 途中でまた失敗したら、残りは次の回に送る
+        if (retrying) break;
+        send(id);
+      }
+    }, RETRY_DELAY * failures);
   };
 
   return {
     bake(job: BakeJob, apply: Apply, failed: () => void = () => {}) {
       const id = nextId++;
-      waiting.set(id, { apply, failed });
-      worker ??= start();
-      worker.postMessage({ id, ...job } satisfies BakeRequest);
+      waiting.set(id, { job, apply, failed });
+      if (!retrying) send(id);
     },
     /** 何かが焼き上がるたびに呼ぶ。静止した画面を描き直すのに使う */
     onBaked(listener: () => void) {
