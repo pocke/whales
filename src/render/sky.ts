@@ -10,6 +10,7 @@ import { sharedCloudShadow } from './cloudShadow';
 import { COMMON } from './glsl';
 import { applyDaylight, FULL_SCREEN_VERTEX, fullScreenTriangle, SEA_GLOW_SPOTS, shader, type Lighting } from './material';
 import { createMeteors } from './meteors';
+import { noiseTexture } from './noiseTexture';
 import { createRain } from './rain';
 import { skyBakeSource } from './skyBake';
 import { styleDefines, type StyleId } from './style';
@@ -23,6 +24,8 @@ uniform vec3 trueSun, moonDir, sunDiscColor;
 uniform float night, moonStrength, twinkleTime, moonAngle, overcast, rainbow;
 uniform mat3 starRotation;
 uniform vec4 aurora;
+precision highp sampler3D;
+uniform sampler3D noiseMap;
 in vec3 vDir;
 out vec4 outColor;
 
@@ -68,13 +71,18 @@ vec3 stars(vec3 d, float pixel) {
 #endif
 }
 
+/** noise3 と同じ座標で、焼いてあるノイズを引く。空の全面で何度も計算すると重いので */
+vec4 baked(vec3 p) {
+  return textureLod(noiseMap, p / 8., 0.);
+}
+
 /** 天の川。帯の濃いところには、星にならない細かい光の粒も散らす */
 vec3 milkyWay(vec3 s) {
   float across = dot(s, normalize(vec3(.3, .5, .8)));
   float band = exp(-pow(across * (STYLE == 2 ? 3.6 : 4.5), 2.));
   if (band < .02) return vec3(0.);
-  float cloud = fbm3(s * 8. + 3., 4);
-  float dust = smoothstep(.42, .62, fbm3(s * 17., 3)) * exp(-pow(across * 11., 2.));
+  float cloud = baked(s * 8. + 3.).r * .67 + baked(s * 23.).g * .33;
+  float dust = smoothstep(.42, .62, baked(s * 17.).b) * exp(-pow(across * 11., 2.));
   float glow = band * smoothstep(.28, .72, cloud) * (1. - .7 * dust);
 #if STYLE == 3
   return vec3(.022, .026, .046) * glow + vec3(.012, .009, .008) * glow * smoothstep(.6, 1., glow);
@@ -168,14 +176,14 @@ vec3 auroraLight(vec3 d) {
     float x = p.x;
 #endif
 #if STYLE == 2
-    x += (noise3(vec3(p * 1.7, t * .05)) - .5) * .7;
+    x += (baked(vec3(p * 1.7, t * .05)).r - .5) * .7;
 #endif
     float a = p.y - 4.2 - sin(x * .55 + t * .13) * 1. - sin(x * 1.4 - t * .21) * .4;
     float b = p.y - 7.8 - sin(x * .3 - t * .09 + 2.) * 1.7 - sin(x * 1.1 + t * .17) * .4;
     float soft = STYLE == 2 ? 1.8 : 3.2;
     float curtain = exp(-a * a * soft) + .55 * exp(-b * b * soft * .6);
     float rays = STYLE == 3
-      ? .3 + .7 * noise3(vec3(x * 7., t * .35, 1.))
+      ? .3 + .7 * baked(vec3(x * 7., t * .35, 1.)).b
       : .66 + .34 * sin(x * 6. + sin(x * 2. + t * .4) * 3.);
     vec3 hue = mix(vec3(.06, .85, .42), vec3(.42, .14, .72), smoothstep(.2, 1., level));
     sum += hue * curtain * rays * (1. - level * .72) * smoothstep(0., .12, level + .06);
@@ -193,7 +201,8 @@ void main() {
   if (overcast > 0.) {
     // 雲の模型だけでは空が埋まらないので、奥に一面の雲を敷く。風の向きにゆっくり流れる
     vec2 deck = d.xz / (abs(d.y) + .16);
-    float thick = fbm3(vec3(deck * 1.3 + twinkleTime * vec2(.006, .002), 4.), 4);
+    vec3 at = vec3(deck * 1.3 + twinkleTime * vec2(.006, .002), 4.);
+    float thick = baked(at).r * .65 + baked(at * 3.1).g * .35;
 #if STYLE == 1
     thick = floor(thick * 7.) / 7.;
 #endif
@@ -313,6 +322,7 @@ export function createSky(lighting: Lighting, style: StyleId) {
     moonAngle: { value: 0 },
     rainbow: { value: 0 },
     aurora: { value: new THREE.Vector4() },
+    noiseMap: { value: noiseTexture() },
   };
   const sky = fullScreenTriangle(
     shader({
