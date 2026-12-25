@@ -107,6 +107,8 @@ export interface Herd {
   pods: Pod[];
   /** 使い回す枠。start から SPOUT_LIFE 秒を過ぎた枠は空き */
   spouts: Spout[];
+  /** クジラを押しきれなかったぶん、この回でプレイヤーをずらす量 */
+  nudge: Vec3;
   time: number;
   nextId: number;
   nextSpawn: number;
@@ -155,6 +157,7 @@ export function observe(out: Surroundings, world: World, camera: { position: Vec
 export const createHerd = (seed: number): Herd => ({
   pods: [],
   spouts: createSpoutPool(),
+  nudge: { x: 0, y: 0, z: 0 },
   time: 0,
   nextId: 1,
   nextSpawn: 0,
@@ -366,6 +369,49 @@ function avoid(
   wish.z += (pz / norm) * strength;
 }
 
+/** 突っ込んでくるプレイヤーをかわすときの、横へ出る速さの上限 (m/s) */
+const DODGE_SPEED = 14;
+/** 身をかわすときも超えない速さ (m/s) */
+const TOP_SPEED = 20;
+/** 重なったプレイヤーからクジラを押し戻す速さの上限 (m/s)。残りはプレイヤーの側をずらす */
+const SHOVE_SPEED = 5;
+
+/** プレイヤーの通り道に入っていたら、通り道と直角の向きへ出る速度を out に入れる */
+function dodge(out: Vec3, npc: Npc, { player }: Surroundings): void {
+  out.x = out.y = out.z = 0;
+  const vx = Math.cos(player.yaw) * player.speed - Math.cos(npc.yaw) * npc.speed;
+  const vy = player.climb;
+  const vz = Math.sin(player.yaw) * player.speed - Math.sin(npc.yaw) * npc.speed;
+  const speed = Math.hypot(vx, vy, vz);
+  if (speed < 6) return;
+  const ox = npc.position.x - player.x;
+  const oy = npc.position.y - player.y;
+  const oz = npc.position.z - player.z;
+  const ahead = (ox * vx + oy * vy + oz * vz) / speed;
+  const room = minimumGap(npc.individual.length, player.length) + 14;
+  if (ahead < -room / 2 || ahead > speed * 4 + room) return;
+  let x = ox - (vx / speed) * ahead;
+  let y = oy - (vy / speed) * ahead;
+  let z = oz - (vz / speed) * ahead;
+  const off = Math.hypot(x, y, z);
+  if (off >= room) return;
+  // 真後ろに付かれても左右に迷わないように、通り道のすぐそばでは右へ寄せて決める
+  const flat = Math.hypot(vx, vz) || 1;
+  const right = -x * (vz / flat) + z * (vx / flat);
+  const side = right < -room / 3 ? -1 : 1;
+  const bias = Math.max(0, 1 - off / (room / 3));
+  x = x / Math.max(off, room / 3) - (vz / flat) * side * bias + (vx / speed) * 0.5;
+  y = y / Math.max(off, room / 3) + (vy / speed) * 0.5;
+  z = z / Math.max(off, room / 3) + (vx / flat) * side * bias + (vz / speed) * 0.5;
+  const strength = Math.min(DODGE_SPEED, ((room - off) / Math.max(ahead / speed, 0.8)) * 1.6) / Math.hypot(x, y, z);
+  out.x = x * strength;
+  out.y = y * strength;
+  out.z = z * strength;
+}
+
+/** 身をかわすときに、ふだんの旋回に上乗せする速さ (rad/s) */
+const STARTLE_TURN = 0.8;
+const urgent: Vec3 = { x: 0, y: 0, z: 0 };
 const wish: Vec3 = { x: 0, y: 0, z: 0 };
 
 type Steer = (herd: Herd, pod: Pod, npc: Npc, around: Surroundings, dt: number, floor: FloorHeight) => void;
@@ -385,12 +431,20 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
   const vx = cos * motion.speed + ex * pull;
   const vz = sin * motion.speed + ez * pull;
 
-  const turn = turnRate(length) * dt;
-  const step = clamp(wrapAngle(Math.atan2(vz + drift.z, vx + drift.x) - npc.yaw), -turn, turn);
+  // 身をかわすときは横滑りせず、体ごとそちらへ向いて勢いをつける
+  dodge(urgent, npc, around);
+  const urgency = Math.hypot(urgent.x, urgent.y, urgent.z);
+  const hard = Math.min(1, urgency / DODGE_SPEED);
+  const goX = vx + urgent.x * 1.5;
+  const goZ = vz + urgent.z * 1.5;
+  const turn = (turnRate(length) + hard * STARTLE_TURN) * dt;
+  const step = clamp(wrapAngle(Math.atan2(goZ + drift.z, goX + drift.x) - npc.yaw), -turn, turn);
   npc.yaw = wrapAngle(npc.yaw + step);
   // 生の値は定位置の近くで急に変わり、体の曲がりが 1 フレームで跳ぶ
-  npc.yawRate = approach(npc.yawRate, step / dt, dt, 0.5);
-  npc.speed = approach(npc.speed, clamp(Math.sqrt(vx * vx + vz * vz), motion.speed * 0.6, motion.speed * 1.6), dt, 3);
+  npc.yawRate = approach(npc.yawRate, step / dt, dt, 1);
+  const cruise = clamp(Math.sqrt(vx * vx + vz * vz), motion.speed * 0.6, motion.speed * 1.6);
+  const sprint = Math.min(TOP_SPEED, Math.sqrt(goX * goX + goZ * goZ));
+  npc.speed = approach(npc.speed, hard > 0.1 ? Math.max(cruise, sprint) : cruise, dt, hard > 0.1 ? 0.6 : 3);
 
   wish.x = wish.y = wish.z = 0;
   const { player } = around;
@@ -424,23 +478,32 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
 
   const hurry = isHurrying(pod, around);
   const limit = hurry ? HURRY_CLIMB : npc.speed * 0.6;
-  npc.climb = approach(npc.climb, clamp(ey * (hurry ? 1 : 0.15) + drift.y, -limit, limit), dt, 1.5);
+  npc.climb = approach(npc.climb, clamp(ey * (hurry ? 1 : 0.15) + drift.y + urgent.y, -limit, limit), dt, 1.5);
   npc.pitch = approach(npc.pitch, clamp(Math.atan2(npc.climb, npc.speed), -0.5, 0.5), dt, 2);
-  npc.roll = approach(npc.roll, clamp(npc.yawRate * 2, -0.35, 0.35), dt, 1);
+  npc.roll = approach(npc.roll, clamp(npc.yawRate * (2 - hard), -0.5, 0.5), dt, 1);
   position.x += (Math.cos(npc.yaw) * npc.speed + drift.x) * dt;
   position.y += npc.climb * dt;
   position.z += (Math.sin(npc.yaw) * npc.speed + drift.z) * dt;
   position.y = clamp(position.y, lowestAt(floor, position.x, position.z, length), CEILING - 1);
 
   const effort = npc.speed / motion.speed;
-  npc.swimPhase += (0.5 + 0.7 * effort) * dt;
-  npc.swimStrength = 0.8 + 0.2 * effort;
+  npc.swimPhase += (0.5 + 0.7 * effort + 2 * hard) * dt;
+  npc.swimStrength = 0.8 + 0.2 * effort + 0.5 * hard;
 };
 
 const STEER: Record<Behavior['kind'], Steer> = { swim };
 
 /** 重なった分だけ押し戻す。床や天井の際では上下に押しても戻されるので、水平に押す */
-function push(npc: Npc, x: number, y: number, z: number, gap: number, share: number, floor: FloorHeight) {
+function push(
+  npc: Npc,
+  x: number,
+  y: number,
+  z: number,
+  gap: number,
+  share: number,
+  floor: FloorHeight,
+  limit = Infinity,
+) {
   const { position } = npc;
   let ox = position.x - x;
   let oy = position.y - y;
@@ -457,16 +520,30 @@ function push(npc: Npc, x: number, y: number, z: number, gap: number, share: num
     oz = Math.cos(npc.yaw);
     norm = 1;
   }
-  const amount = ((gap - distance) * share) / norm;
+  const amount = Math.min(limit, (gap - distance) * share) / norm;
   position.x += ox * amount;
   position.y += oy * amount;
   position.z += oz * amount;
   position.y = clamp(position.y, lowestAt(floor, position.x, position.z, npc.individual.length), CEILING - 1);
 }
 
+/** クジラの体をすり抜けないように、重なりの残りだけプレイヤーを外へ出す量を足す */
+function blockPlayer(nudge: Vec3, whale: Vec3, player: Vec3, gap: number) {
+  const x = player.x + nudge.x - whale.x;
+  const y = player.y + nudge.y - whale.y;
+  const z = player.z + nudge.z - whale.z;
+  const distance = Math.hypot(x, y, z);
+  if (distance >= gap || distance < 1e-3) return;
+  const amount = (gap - distance) / distance;
+  nudge.x += x * amount;
+  nudge.y += y * amount;
+  nudge.z += z * amount;
+}
+
 /** よけきれなかったときに体が重ならないようにする。重なりが無くなった回で打ち切る */
-function separate(herd: Herd, around: Surroundings, floor: FloorHeight): void {
+function separate(herd: Herd, around: Surroundings, dt: number, floor: FloorHeight): void {
   const { player } = around;
+  herd.nudge.x = herd.nudge.y = herd.nudge.z = 0;
   for (let pass = 0; pass < 5; pass++) {
     let overlapped = false;
     for (let i = 0; i < herd.pods.length; i++) {
@@ -485,9 +562,9 @@ function separate(herd: Herd, around: Surroundings, floor: FloorHeight): void {
           }
         }
         const gap = minimumGap(a.individual.length, player.length);
-        if (!closerThan(a.position, player, gap)) continue;
-        overlapped = true;
-        push(a, player.x, player.y, player.z, gap, 1, floor);
+        if (pass > 0 || !closerThan(a.position, player, gap)) continue;
+        push(a, player.x, player.y, player.z, gap, 1, floor, SHOVE_SPEED * dt);
+        blockPlayer(herd.nudge, a.position, player, gap);
       }
     }
     if (!overlapped) return;
@@ -626,7 +703,7 @@ export function stepHerd(herd: Herd, around: Surroundings, dt: number, floor: Fl
   for (const pod of herd.pods) {
     for (const npc of pod.whales) STEER[npc.behavior.kind](herd, pod, npc, around, dt, floor);
   }
-  separate(herd, around, floor);
+  separate(herd, around, dt, floor);
   for (const pod of herd.pods) stepSpouts(herd.spouts, pod.whales, herd.time, herd.random);
   fadeAndRemove(herd, around, dt);
 }

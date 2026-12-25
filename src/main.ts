@@ -224,6 +224,9 @@ function start() {
       stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);
+      world.whale.position.x += herd.nudge.x;
+      world.whale.position.y += herd.nudge.y;
+      world.whale.position.z += herd.nudge.z;
       ui.tick(dt);
       needsRender = true;
     } else if (name === 'select') {

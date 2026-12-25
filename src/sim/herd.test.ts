@@ -10,7 +10,7 @@ import {
   minimumGap,
   observe,
   SPAWN_VISIBLE_DISTANCE,
-  stepHerd,
+  stepHerd as step,
   VIEW_COS,
   type Herd,
   type Npc,
@@ -18,6 +18,14 @@ import {
 } from './herd';
 
 const sea = () => 0;
+
+/** ゲームと同じく、クジラの体に当たったぶんはプレイヤーをずらす */
+function stepHerd(...[herd, around, dt, floor]: Parameters<typeof step>) {
+  step(herd, around, dt, floor);
+  around.player.x += herd.nudge.x;
+  around.player.y += herd.nudge.y;
+  around.player.z += herd.nudge.z;
+}
 const DT = 1 / 20;
 const whalesOf = (herd: Herd) => herd.pods.flatMap((pod) => pod.whales);
 const distance = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) =>
