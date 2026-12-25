@@ -127,7 +127,9 @@ describe('herd', () => {
           longestGap = Math.max(longestGap, time - last);
           last = time;
         }
-        if (nearest < 100) crowded += DT;
+        // そばを泳いで加わった群れは、近くにいるのが望みどおり
+        const others = herd.pods.filter((pod) => !pod.company).flatMap((pod) => pod.whales);
+        if (others.some((w) => distance(w.position, around.player) < 100)) crowded += DT;
       },
     });
     expect(Math.max(longestGap, 1800 - last)).toBeLessThan(300);
