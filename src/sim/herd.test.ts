@@ -254,13 +254,32 @@ describe('herd', () => {
         chase(around, herd);
         swim(around, 0, DT);
         stepHerd(herd, around, DT, sea);
-          for (const w of whalesOf(herd)) {
-            const across = Math.abs(w.drift.z * Math.cos(w.yaw) - w.drift.x * Math.sin(w.yaw));
-            sideways = Math.max(sideways, across / w.speed);
-          }
+        for (const w of whalesOf(herd)) {
+          const across = Math.abs(w.drift.z * Math.cos(w.yaw) - w.drift.x * Math.sin(w.yaw));
+          sideways = Math.max(sideways, across / w.speed);
+        }
       }
     }
     expect(sideways).toBeLessThan(0.55);
+  });
+
+  it('changes how fast it turns little by little', () => {
+    let jerk = 0;
+    for (const seed of [1, 2, 3]) {
+      const herd = createHerd(seed);
+      const around = createSurroundings(14);
+      const before = new Map<number, number>();
+      for (let i = 0; i < 600 / DT; i++) {
+        chase(around, herd);
+        swim(around, 0, DT);
+        stepHerd(herd, around, DT, sea);
+        for (const w of whalesOf(herd)) {
+          jerk = Math.max(jerk, Math.abs(w.yawRate - (before.get(w.id) ?? w.yawRate)) / DT);
+          before.set(w.id, w.yawRate);
+        }
+      }
+    }
+    expect(jerk).toBeLessThan(2);
   });
 
   it('starts to yield to a player diving from above before they get close', () => {

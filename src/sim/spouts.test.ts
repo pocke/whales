@@ -17,6 +17,7 @@ const npc = (species: SpeciesId, yaw: number, pitch: number, roll: number): Npc 
   yawRate: 0,
   speed: 5,
   drift: { x: 0, y: 0, z: 0 },
+  climb: 0,
   slot: { x: 0, y: 0, z: 0 },
   swimPhase: 0,
   swimStrength: 1,

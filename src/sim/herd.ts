@@ -18,15 +18,15 @@ const CEILING_MARGIN = 120;
 const MIN_ROOM = 5;
 const ENCOUNTER_DISTANCE = 300;
 /** 会いに向かわせる群れを選ぶときの、高さの差の上限 */
-const VISITOR_HEIGHT = 250;
 /** 会うまでに待てる秒数と、新しく出すときに進路の何秒先に置くか */
 const VISITOR_PATIENCE = 150;
 const VISITOR_LEAD: [number, number] = [110, 150];
 /** 会いに向かう群れを出す空きが無いときに、これより遠い群れを 1 つ消す */
 const RETIRE_DISTANCE = 1200;
-const HURRY_DISTANCE = 600;
+/** これより遠い群れはほとんど見えないので、急いで昇り降りしてもよい */
+const HURRY_DISTANCE = 1800;
 const HURRY_CLIMB = 12;
-/** この秒数クジラが近くに来なければ、前方の群れを会いに向かわせる */
+/** この秒数クジラが近くに来なければ、群れを 1 つ会いに向かわせる */
 const LONELY_SECONDS = 70;
 
 interface Motion {
@@ -71,6 +71,8 @@ export interface Npc {
   speed: number;
   /** 他のクジラをよけるための、向きと関係ない横滑りの速度 */
   drift: Vec3;
+  /** 上下の速さ */
+  climb: number;
   /** 群れの中心から見た定位置。前、上、右 */
   slot: Vec3;
   swimPhase: number;
@@ -243,7 +245,8 @@ function spawn(herd: Herd, around: Surroundings, floor: FloorHeight, kind: Arriv
   const margin = radius + length;
   const distance = Math.hypot(x - around.view.x, altitude - around.view.y, z - around.view.z);
   if (!initial && isInView(around, x, altitude, z) && distance - margin < SPAWN_VISIBLE_DISTANCE) return;
-  if (Math.hypot(x - around.player.x, altitude - around.player.y, z - around.player.z) < margin + 150) return;
+  const fromPlayer = Math.hypot(x - around.player.x, altitude - around.player.y, z - around.player.z);
+  if (fromPlayer - margin < (initial ? 150 : SPAWN_HIDDEN_DISTANCE)) return;
   if (herd.pods.some((p) => Math.hypot(p.position.x - x, p.position.y - altitude, p.position.z - z) < p.radius + radius + 60)) return;
 
   const cos = Math.cos(course);
@@ -265,6 +268,7 @@ function spawn(herd: Herd, around: Surroundings, floor: FloorHeight, kind: Arriv
       yawRate: 0,
       speed: motion.speed,
       drift: { x: 0, y: 0, z: 0 },
+      climb: 0,
       slot,
       swimPhase: random() * 2 * Math.PI,
       swimStrength: 1,
@@ -310,7 +314,7 @@ function steerPod(herd: Herd, pod: Pod, around: Surroundings, dt: number, floor:
   position.z += sin * motion.speed * dt;
 
   const far = Math.hypot(position.x - around.player.x, position.z - around.player.z) > 1000;
-  if (far) pod.altitude = approach(pod.altitude, around.player.y + pod.offset, dt, 60);
+  if (far && !pod.visiting) pod.altitude = approach(pod.altitude, around.player.y + pod.offset, dt, 60);
   const ground = Math.max(
     floor(position.x, position.z),
     floor(position.x + cos * motion.speed * 8, position.z + sin * motion.speed * 8),
@@ -320,8 +324,8 @@ function steerPod(herd: Herd, pod: Pod, around: Surroundings, dt: number, floor:
   const wave = motion.bob * Math.sin((herd.time * 2 * Math.PI) / motion.period + pod.phase);
   const target = clamp(Math.max(pod.altitude, lowest + motion.bob) + wave, lowest, CEILING - CEILING_MARGIN);
   // 会いに向かう群れは、遠いうちはプレイヤーが上下する速さより速く高さを合わせる
-  const hurry = pod.visiting && horizontalDistance(pod, around) > HURRY_DISTANCE;
-  const climb = (hurry ? HURRY_CLIMB : motion.speed * 0.35) * dt;
+  const hurry = isHurrying(pod, around);
+  const climb = (hurry ? HURRY_CLIMB : motion.speed * 0.55) * dt;
   position.y += clamp((target - position.y) * (hurry ? 1 : 0.2) * dt, -climb, climb);
 }
 
@@ -419,13 +423,13 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
   drift.y = approach(drift.y, wish.y * scale, dt, 1.5);
   drift.z = approach(drift.z, wish.z * scale, dt, 1.5);
 
-  const hurry = pod.visiting && horizontalDistance(pod, around) > HURRY_DISTANCE;
-  const limit = hurry ? HURRY_CLIMB : npc.speed * 0.4;
-  const vy = clamp(ey * (hurry ? 1 : 0.15), -limit, limit);
-  npc.pitch = approach(npc.pitch, clamp(Math.atan2(vy + drift.y, npc.speed), -0.5, 0.5), dt, 2);
+  const hurry = isHurrying(pod, around);
+  const limit = hurry ? HURRY_CLIMB : npc.speed * 0.6;
+  npc.climb = approach(npc.climb, clamp(ey * (hurry ? 1 : 0.15) + drift.y, -limit, limit), dt, 1.5);
+  npc.pitch = approach(npc.pitch, clamp(Math.atan2(npc.climb, npc.speed), -0.5, 0.5), dt, 2);
   npc.roll = approach(npc.roll, clamp(npc.yawRate * 2, -0.35, 0.35), dt, 1);
   position.x += (Math.cos(npc.yaw) * npc.speed + drift.x) * dt;
-  position.y += (vy + drift.y) * dt;
+  position.y += npc.climb * dt;
   position.z += (Math.sin(npc.yaw) * npc.speed + drift.z) * dt;
   position.y = clamp(position.y, lowestAt(floor, position.x, position.z, length), CEILING - 1);
 
@@ -446,6 +450,8 @@ function push(npc: Npc, x: number, y: number, z: number, gap: number, share: num
   if (distance >= gap) return;
   const lowest = lowestAt(floor, position.x, position.z, npc.individual.length);
   if ((oy < 0 && position.y - lowest < 1) || (oy > 0 && position.y > CEILING - 2)) oy = 0;
+  // 上下へは少しずつ押す。大きく押すと、真下や真上へ跳ねて見える
+  else if (ox !== 0 || oz !== 0) oy *= 0.3;
   let norm = Math.hypot(ox, oy, oz);
   if (norm < 1e-3) {
     ox = -Math.sin(npc.yaw);
@@ -462,7 +468,7 @@ function push(npc: Npc, x: number, y: number, z: number, gap: number, share: num
 /** よけきれなかったときに体が重ならないようにする。重なりが無くなった回で打ち切る */
 function separate(herd: Herd, around: Surroundings, floor: FloorHeight): void {
   const { player } = around;
-  for (let pass = 0; pass < 3; pass++) {
+  for (let pass = 0; pass < 5; pass++) {
     let overlapped = false;
     for (let i = 0; i < herd.pods.length; i++) {
       for (let j = 0; j < herd.pods[i].whales.length; j++) {
@@ -514,11 +520,19 @@ function fadeAndRemove(herd: Herd, around: Surroundings, dt: number): void {
   }
 }
 
-const meeting = { x: 0, z: 0 };
+const meeting = { x: 0, y: 0, z: 0 };
+
+function horizontalDistance(pod: Pod, { player }: Surroundings) {
+  return Math.hypot(pod.position.x - player.x, pod.position.z - player.z);
+}
+
+const isHurrying = (pod: Pod, around: Surroundings) =>
+  pod.visiting && horizontalDistance(pod, around) > HURRY_DISTANCE;
 
 /** いまの速さと曲がり方を続けたときの、seconds 秒後のプレイヤーの水平の位置 */
 function predictPlayer({ player }: Surroundings, seconds: number) {
   const { x, z, yaw, speed, turn } = player;
+  meeting.y = clamp(player.y + player.climb * Math.min(seconds, 60), 0, CEILING - CEILING_MARGIN);
   if (Math.abs(turn) < 1e-4) {
     meeting.x = x + Math.cos(yaw) * speed * seconds;
     meeting.z = z + Math.sin(yaw) * speed * seconds;
@@ -537,13 +551,11 @@ function findMeeting(pod: Pod, around: Surroundings): boolean {
     const at = predictPlayer(around, seconds);
     const dx = at.x - pod.position.x;
     const dz = at.z - pod.position.z;
-    if (dx * dx + dz * dz <= (speed * seconds + ENCOUNTER_DISTANCE / 2) ** 2) return true;
+    const dy = Math.abs(at.y - pod.position.y);
+    if (dy <= speed * 0.3 * seconds + ENCOUNTER_DISTANCE / 2 && dx * dx + dz * dz <= (speed * seconds + ENCOUNTER_DISTANCE / 2) ** 2) return true;
   }
   return false;
 }
-
-const horizontalDistance = (pod: Pod, { player }: Surroundings) =>
-  Math.hypot(pod.position.x - player.x, pod.position.z - player.z);
 
 /**
  * 会いに向かう群れを 1 つ選び、meeting に行き先を入れる。向かわせられる群れがなければ新しく出し、
@@ -553,24 +565,29 @@ function chooseVisitor(herd: Herd, around: Surroundings, floor: FloorHeight): Po
   const current = herd.pods.find((pod) => pod.visiting);
   if (current) {
     if (!current.leaving && findMeeting(current, around)) return current;
-    current.visiting = false;
   }
   for (const pod of herd.pods) {
-    if (pod.leaving || Math.abs(pod.position.y - around.player.y) > VISITOR_HEIGHT) continue;
+    if (pod.leaving) continue;
     if (!findMeeting(pod, around)) continue;
     pod.visiting = true;
     return pod;
   }
   const count = herd.pods.length;
   spawn(herd, around, floor, 'visitor');
-  if (herd.pods.length > count) return findMeeting(herd.pods[count], around) ? herd.pods[count] : undefined;
+  if (herd.pods.length > count) {
+    return findMeeting(herd.pods[count], around) ? herd.pods[count] : undefined;
+  }
   if (countOf(herd) >= MAX_WHALES - MIN_ROOM && !herd.pods.some((pod) => pod.leaving)) {
-    let farthest: Pod | undefined;
+    let retired: Pod | undefined;
+    let best = 0;
     for (const pod of herd.pods) {
-      const reach = farthest ? horizontalDistance(farthest, around) : RETIRE_DISTANCE;
-      if (horizontalDistance(pod, around) > reach) farthest = pod;
+      const distance = horizontalDistance(pod, around);
+      if (distance <= RETIRE_DISTANCE) continue;
+      const { x, y, z } = pod.position;
+      const score = distance + (isInView(around, x, y, z) ? 0 : DESPAWN_DISTANCE);
+      if (score > best) [retired, best] = [pod, score];
     }
-    if (farthest) farthest.leaving = true;
+    if (retired) retired.leaving = true;
   }
   return undefined;
 }
@@ -591,7 +608,7 @@ function arrangeEncounter(herd: Herd, around: Surroundings, floor: FloorHeight):
   const { x, z } = visitor.position;
   visitor.course = Math.atan2(meeting.z - z, meeting.x - x);
   visitor.offset = 0;
-  visitor.altitude = clamp(player.y, 0, CEILING - CEILING_MARGIN);
+  visitor.altitude = meeting.y;
 }
 
 export function stepHerd(herd: Herd, around: Surroundings, dt: number, floor: FloorHeight): void {
