@@ -3,6 +3,7 @@ import { SPOUT_LIFE, type Spout } from '../sim/spouts';
 import type { SpeciesId } from '../whale/species';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
+import { RIFT_CLIP_PARS } from './riftClip';
 import { styleDefines, type StyleId } from './style';
 
 const PARTICLES = 56;
@@ -77,6 +78,7 @@ void main() {
 const fragmentShader = /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 ${COMMON}
+${RIFT_CLIP_PARS}
 in vec2 vUv;
 in vec3 vWorld;
 in float vAlpha, vSeed;
@@ -108,7 +110,8 @@ void main() {
   color += sunColor * pow(max(dot(normalize(vWorld - cameraPosition), sunDir), 0.), 6.) * .8;
 #endif
   alpha *= vAlpha;
-  if (alpha < .004) discard;
+  // vWorld は粒の中心なので、粒ごとに残すか捨てるかが決まる
+  if (alpha < .004 || riftKept(vWorld) < 0.) discard;
   outColor = vec4(applyFog(color, vWorld), alpha);
 }`;
 

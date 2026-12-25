@@ -32,6 +32,22 @@ export interface Framing {
   zoom: number;
 }
 
+export type DrawScene = (
+  webgl: THREE.WebGLRenderer,
+  camera: THREE.PerspectiveCamera,
+  target: THREE.WebGLRenderTarget,
+) => void;
+
+/** 裂け目が開いている間の描き方。次の画風を buffer に、今の画風を画面の中間バッファに描く */
+export interface RiftPass {
+  next: View;
+  /** 画面の中間バッファと同じ形式。大きさは描くときに合わせる */
+  buffer: THREE.WebGLRenderTarget;
+  drawNext: DrawScene;
+  /** 次の画風を見せる画素の alpha を 0 にする */
+  drawCurrent: DrawScene;
+}
+
 export function createRenderer(canvas: HTMLCanvasElement) {
   // 反転深度には EXT_clip_control が要る。無いブラウザは対数深度で遠景の分解能を確保する
   const reversed = supportsClipControl();
@@ -50,7 +66,16 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     depthTexture: new THREE.DepthTexture(1, 1, THREE.FloatType),
   });
 
-  const transferUniforms = { source: { value: target.texture }, tonemap: { value: false } };
+  const transferUniforms = {
+    source: { value: target.texture },
+    tonemap: { value: false },
+    rift: { value: false },
+    // 合成した後のテクスチャは alpha を持たないので、裂け目の被覆率は合成前の 2 枚から読む
+    mask: { value: target.texture },
+    behind: { value: null as THREE.Texture | null },
+    behindMask: { value: null as THREE.Texture | null },
+    behindTonemap: { value: false },
+  };
   const transfer = new THREE.Scene();
   transfer.add(
     fullScreenTriangle(
@@ -60,17 +85,27 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         depthWrite: false,
         vertexShader: FULL_SCREEN_VERTEX,
         fragmentShader: /* glsl */ `
-          uniform sampler2D source;
-          uniform bool tonemap;
+          uniform sampler2D source, mask, behind, behindMask;
+          uniform bool tonemap, rift, behindTonemap;
           in vec2 vUv;
           out vec4 outColor;
           // TODO: トーンマッピングは画面全体の加工を作る段階で差し替える
           vec3 aces(vec3 x) { return (x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14); }
+          vec3 display(vec3 c, bool film) {
+            if (film) c = aces(c * .72);
+            c = pow(clamp(c, 0., 1.), vec3(1. / 2.2));
+            return film ? c : mix(vec3(dot(c, vec3(.3, .6, .1))), c, 1.12);
+          }
           void main() {
             vec3 c = texture(source, vUv).rgb;
-            if (tonemap) c = aces(c * .72);
-            c = pow(clamp(c, 0., 1.), vec3(1. / 2.2));
-            if (!tonemap) c = mix(vec3(dot(c, vec3(.3, .6, .1))), c, 1.12);
+            if (!rift) {
+              c = display(c, tonemap);
+            } else {
+              // 境目の画素は両方の色が被覆率ぶん薄まっているので、割り戻してから画風ごとに変換して混ぜる
+              float a = texture(mask, vUv).a;
+              vec3 far = texture(behind, vUv).rgb / max(texture(behindMask, vUv).a, .001);
+              c = mix(display(far, behindTonemap), display(c / max(a, .001), tonemap), a);
+            }
             float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
             outColor = vec4(c + (dither - .5) / 255., 1);
           }`,
@@ -133,13 +168,28 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       framing = next;
       project();
     },
-    render(view: View, state: CameraState) {
+    webgl: renderer,
+    camera,
+    render(view: View, state: CameraState, rift?: RiftPass) {
       aim(state);
       view.prepare?.(renderer, camera);
+      transferUniforms.rift.value = rift !== undefined;
+      if (rift) {
+        const { next, buffer } = rift;
+        next.prepare?.(renderer, camera);
+        buffer.setSize(target.width, target.height);
+        buffer.resolveDepthBuffer = next.composite !== undefined;
+        renderer.setRenderTarget(buffer);
+        rift.drawNext(renderer, camera, buffer);
+        transferUniforms.behind.value = next.composite?.(renderer, camera, buffer) ?? buffer.texture;
+        transferUniforms.behindMask.value = buffer.texture;
+        transferUniforms.behindTonemap.value = next.tonemap === true;
+      }
       // 深度の解決は、合成で深度を読む画風だけにする
       target.resolveDepthBuffer = view.composite !== undefined;
       renderer.setRenderTarget(target);
-      renderer.render(view.scene, camera);
+      if (rift) rift.drawCurrent(renderer, camera, target);
+      else renderer.render(view.scene, camera);
       transferUniforms.source.value = view.composite?.(renderer, camera, target) ?? target.texture;
       transferUniforms.tonemap.value = view.tonemap === true;
       renderer.setRenderTarget(null);

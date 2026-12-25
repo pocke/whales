@@ -7,6 +7,8 @@ import { createTouchInput, mergeInputs } from './input/touch';
 import { cloudBaker } from './render/cloudBaker';
 import { createPictureBook } from './render/pictureBook';
 import { createRenderer } from './render/renderer';
+import { STYLES, type StyleId } from './render/style';
+import { createStyleStage } from './render/styleStage';
 import { createTerrainSource } from './render/terrainSource';
 import { cameraScaleFor, createCamera, stepCamera } from './sim/camera';
 import { MAX_DT } from './sim/flight';
@@ -18,6 +20,7 @@ import { createTerrain, SEA_LEVEL } from './sim/terrain';
 import { findStart, overrideStart, placeAt } from './sim/terrainStart';
 import { setHour } from './sim/time';
 import { cloudDensityAt, createWorld, stepWorld } from './sim/world';
+import { loadStyle, saveStyle, styleOfKey } from './styleChoice';
 import { createDebugPanel } from './ui/debug';
 import { parseOptions } from './ui/debugOptions';
 import { INITIAL_SCREEN, isMuffled, nextScreen, type ScreenEvent } from './ui/screen';
@@ -33,6 +36,17 @@ const canvas = document.getElementById('view') as HTMLCanvasElement;
 const storage = () => window.localStorage;
 const options = parseOptions(location.search);
 const world = createWorld();
+const style = loadStyle(storage, query.get('style'));
+let stage: ReturnType<typeof createStyleStage> | undefined;
+/** 画風の切り替えを頼む。ボタンからもここを呼ぶ */
+function requestStyle(next: StyleId) {
+  stage?.requestStyle(next);
+  if (stage) saveStyle(storage, next);
+}
+addEventListener('keydown', (event) => {
+  const next = styleOfKey(event.code);
+  if (next && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) requestStyle(next);
+});
 let choice = loadChoice(storage, query);
 let player = individualOf(choice.species, choice.seed);
 const floor = (x: number, z: number) => Math.max(SEA_LEVEL, terrain.height(x, z));
@@ -45,7 +59,7 @@ if (options.pitch !== null) world.whale.pitch = world.whale.targetPitch = option
 const camera = createCamera(world.whale, cameraScaleFor(SPECIES[player.species].length));
 const herd = createHerd(Number(query.get('herd') ?? Date.now()));
 const surroundings = createSurroundings(player.length);
-if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd } });
+if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, requestStyle, styles: STYLES } });
 const meshes = createWhaleMeshes();
 /** 初めて描くクジラで止まらないように済ませておく準備 */
 let warmed: Promise<unknown> = Promise.resolve();
@@ -182,7 +196,6 @@ function start() {
   const renderer = createRenderer(canvas);
   document.body.dataset.depth = renderer.depthMode;
   const terrainSource = createTerrainSource(terrain, renderer.maxTextureLayers);
-  const view = createPictureBook(() => player, meshes, terrainSource, options.style);
   let settling = 0;
   if (options.debug) debugPanel = createDebugPanel(world.clock, () => (needsRender = true));
   const resize = () => {
@@ -200,9 +213,23 @@ function start() {
   terrainSource.onError = () => ui.fail('terrainError');
 
   meshes.onLoad(() => (needsRender = true));
-  view.preload();
+  const rifts = (stage = createStyleStage({
+    renderer,
+    createView: (next) => createPictureBook(() => player, meshes, terrainSource, next),
+    load: (next) => meshes.load(player.species, player.variant, next === 'lowPoly' ? 'lowPoly' : 'near'),
+    initial: style,
+    floor,
+    onEvent(event) {
+      if (event === 'open') audio.playEffect('riftOpen');
+      if (event === 'enter') audio.playEffect('riftPass');
+      if (query.has('debug')) document.body.dataset.rift = `${rifts.rift.phase} ${rifts.rift.style}`;
+    },
+    onChange: () => (needsRender = true),
+  }));
+  if (query.has('debug')) Object.assign((window as unknown as { whales: object }).whales, { rift: rifts.rift });
+  rifts.view.preload();
   // 予熱に失敗しても、最初に描くときにコンパイルされるので遊べる
-  warmed = renderer.warmUp(view.warmUpTargets()).catch((error: unknown) => console.error(error));
+  warmed = renderer.warmUp(rifts.view.warmUpTargets()).catch((error: unknown) => console.error(error));
   selector.choose(player);
 
   const started = performance.now();
@@ -213,19 +240,22 @@ function start() {
     const { name, from } = screen;
     if (name === 'playing' || name === 'title' || (name === 'settings' && from === 'title')) {
       const { mouseSensitivity, touchSensitivity, invertY } = settings.values;
-      const played =
+      const read =
         name === 'playing'
           ? mergeInputs(
               tuneInput(input.read(), mouseSensitivity, invertY),
               tuneInput(touch.read(), touchSensitivity, invertY),
             )
           : IDLE_INPUT;
+      // 切り替え中も読み捨てる。読まないとマウスの移動が溜まって、操作が戻った瞬間にまとめて効く
+      const played = rifts.busy ? IDLE_INPUT : read;
       applyPlayerInput(world.whale, camera, played);
-      stepWorld(world, played, dt, floor);
-      const cameraInput = { freeLook: played.lookingAround, title: name !== 'playing' };
+      stepWorld(world, rifts.drive(world, dt) ?? played, dt, floor);
+      const cameraInput = { freeLook: played.lookingAround, title: name !== 'playing' && !rifts.busy };
       stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);
+      rifts.step(world, herd, camera, player.length, dt);
       ui.tick(dt);
       needsRender = true;
     } else if (name === 'select') {
@@ -255,14 +285,14 @@ function start() {
       hour: world.clock.hour,
       listener: { position: { x: x + origin.x, y, z: z + origin.z }, yaw: camera.yaw + camera.lookYaw },
     });
-    if (needsRender) settling = view.settleFrames;
+    if (needsRender) settling = rifts.settleFrames;
     if (settling > 0) {
       // 選択画面では世界を止めたまま、泳ぐ動きだけを進める
       const viewed = name === 'select' ? preview.camera : camera;
       const swimming = { ...whale, swimPhase: whale.swimPhase + preview.seconds * 1.2, roll: 0, yawRate: 0 };
       renderer.setFraming(ui.framing());
-      view.update(name === 'select' ? { ...world, whale: swimming } : world, herd, renderer.aim(viewed));
-      renderer.render(view, viewed);
+      const { view, pass } = rifts.update(name === 'select' ? { ...world, whale: swimming } : world, herd, renderer.aim(viewed));
+      renderer.render(view, viewed, pass);
       needsRender = false;
       settling--;
     }
