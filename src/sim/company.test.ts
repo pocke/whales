@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { SpeciesId } from '../whale/species';
-import { slotPosition } from './company';
-import { createHerd, createSurroundings, minimumGap, stepHerd, type Herd, type Surroundings } from './herd';
+import { createTrail, recall, slotPosition } from './company';
+import { createCamera } from './camera';
+import { createHerd, createSurroundings, minimumGap, observe, stepHerd, type Herd, type Surroundings } from './herd';
 import { wrapAngle } from './math';
+import { createTerrain } from './terrain';
+import { createWorld, stepWorld } from './world';
 
 const DT = 1 / 20;
 
@@ -34,9 +37,10 @@ function swim(
   herd: Herd,
   around: Surroundings,
   seconds: number,
-  { turn = 0, pitch = 0, each = (_: number) => {} } = {},
+  { turn = 0, pitch = 0, dt = DT, each = (_: number) => {} } = {},
 ) {
   const { player } = around;
+  const DT = dt;
   for (let i = 0; i < seconds / DT; i++) {
     player.yaw = wrapAngle(player.yaw + turn * DT);
     player.turn = turn;
@@ -116,5 +120,122 @@ describe('swimming with a pod', () => {
     expect(Math.min(...times)).toBeGreaterThan(0.3);
     expect(Math.max(...times)).toBeLessThan(5);
     for (let i = 1; i < times.length; i++) expect(times[i]).toBeGreaterThan(times[i - 1] + 0.2);
+  });
+
+  it('lets the orcas start to rise one after another', () => {
+    const { herd, around, pod } = scene('orca');
+    swim(herd, around, 40);
+    const adults = pod.whales.filter((w) => w.behavior.kind === 'swim');
+    const from = adults.map((w) => w.position.y);
+    const risen = adults.map(() => Infinity);
+    swim(herd, around, 10, {
+      pitch: 0.4,
+      each: (time) =>
+        adults.forEach((w, i) => {
+          if (w.position.y - from[i] > 3) risen[i] = Math.min(risen[i], time);
+        }),
+    });
+    for (let i = 1; i < risen.length; i++) expect(risen[i]).toBeGreaterThan(risen[i - 1] + 0.2);
+  });
+
+  it.each(['orca', 'humpback', 'narwhal'] as const)('does not make the whales tremble (%s)', (species) => {
+    const { herd, around, pod } = scene(species);
+    around.player.speed = species === 'orca' ? 12 : 8.5;
+    const yaw = pod.whales.map((w) => w.yaw);
+    const step = pod.whales.map(() => 0);
+    const flips = pod.whales.map(() => 0);
+    let worst = 0;
+    swim(herd, around, 40, {
+      dt: 1 / 60,
+      each: () =>
+        pod.whales.forEach((w, i) => {
+          const next = wrapAngle(w.yaw - yaw[i]);
+          flips[i] = next * step[i] < -1e-8 ? flips[i] + 1 : 0;
+          worst = Math.max(worst, flips[i]);
+          yaw[i] = w.yaw;
+          step[i] = next;
+        }),
+    });
+    expect(pod.company).toBeDefined();
+    expect(worst).toBeLessThan(8);
+  });
+
+  it('is not joined by only swimming past', () => {
+    const { herd, around, pod } = scene('orca');
+    around.player.speed = 14;
+    let joined = false;
+    around.player.x -= Math.cos(around.player.yaw) * 100;
+    around.player.z -= Math.sin(around.player.yaw) * 100;
+    swim(herd, around, 60, { each: () => (joined ||= pod.company !== undefined) });
+    expect(joined).toBe(false);
+  });
+
+  it.each([
+    ['turns away', (around: Surroundings) => (around.player.yaw += 2)],
+    ['speeds away', (around: Surroundings) => (around.player.speed = 28)],
+  ])('lets the player go without chasing when the player %s', (_, leave) => {
+    const { herd, around, pod } = scene('orca');
+    swim(herd, around, 30);
+    expect(pod.company).toBeDefined();
+    const course = pod.yaw;
+    leave(around);
+    swim(herd, around, 4);
+    expect(pod.company).toBeUndefined();
+    expect(Math.abs(wrapAngle(pod.yaw - course))).toBeLessThan(1);
+  });
+
+  it.each(['orca', 'humpback', 'blue'] as const)('climbs over mountains without jumping (%s)', (species) => {
+    const { herd, around, pod } = scene(species);
+    around.player.speed = 8.5;
+    swim(herd, around, 30);
+    expect(pod.company).toBeDefined();
+    const terrain = createTerrain(1);
+    let peak = { height: 0, x: 0, z: 0 };
+    for (let x = -40000; x < 40000; x += 1000) {
+      for (let z = -40000; z < 40000; z += 1000) {
+        const height = terrain.height(x, z);
+        if (height > peak.height) peak = { height, x, z };
+      }
+    }
+    // 頂の 1500m 手前から、山肌に沿って下げ舵のまま旋回する
+    const { player } = around;
+    const shift = { x: peak.x - 1500 - player.x, z: peak.z - player.z };
+    const floor = (x: number, z: number) => Math.max(0, terrain.height(x + shift.x, z + shift.z));
+    const world = createWorld();
+    const camera = createCamera(world.whale, 1);
+    const { whale, origin } = world;
+    const { length } = player;
+    origin.x = player.x;
+    origin.z = player.z;
+    whale.position.y = Math.max(pod.position.y, floor(player.x, player.z) + 15);
+    whale.yaw = whale.targetYaw = pod.yaw;
+    const before = pod.whales.map((w) => w.position.y);
+    let fastest = 0;
+    for (let i = 0; i < 240 / DT; i++) {
+      stepWorld(world, { turn: i * DT > 30 ? 0.03 : 0, climb: -0.8, throttle: 0 }, DT, floor);
+      observe(around, world, camera);
+      player.length = length;
+      stepHerd(herd, around, DT, floor);
+      whale.position.x += herd.nudge.x;
+      whale.position.y += herd.nudge.y;
+      whale.position.z += herd.nudge.z;
+      pod.whales.forEach((w, j) => {
+        if (pod.company && i * DT > 15) fastest = Math.max(fastest, Math.abs(w.position.y - before[j]) / DT);
+        before[j] = w.position.y;
+      });
+    }
+    expect(fastest).toBeLessThan(18);
+  }, 60_000);
+});
+
+describe('the trail of the player', () => {
+  it('is read smoothly between its samples', () => {
+    const trail = createTrail();
+    Object.assign(trail.samples[0], { time: 1, yaw: 3.1, y: 10, climb: 0 });
+    Object.assign(trail.samples[1], { time: 1.1, yaw: -3.1, y: 12, climb: 2 });
+    trail.next = 2;
+    const middle = recall(trail, 1.05);
+    expect(Math.abs(middle.yaw)).toBeCloseTo(Math.PI, 5);
+    expect(middle.y).toBeCloseTo(11);
   });
 });

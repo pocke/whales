@@ -1,13 +1,19 @@
-import type { Vec3 } from './flight';
+import { CRUISE_SPEED, type Vec3 } from './flight';
 import { minimumGap, type Herd, type Pod, type Surroundings } from './herd';
+import { wrapAngle } from './math';
 
 /** この秒数そばを泳ぐと、群れが受け入れる */
 const JOIN_SECONDS = 12;
 /** 群れのどれかの頭から、体の間隔にこの距離を足した中にいれば、そばとみなす (m) */
 const NEAR = 90;
-/** 定位置からこれだけ離れて、この秒数たつと解ける */
+/** 向き (rad) と速さ (m/s) がこれより近い状態でそばにいる間だけ、秒数を数える */
+const JOIN_HEADING = 0.5;
+const JOIN_SPEED = 5;
+/** 定位置から離れる、速く泳ぐ、向きを大きく変える、のどれかがこの秒数続くと解ける */
 const STRAY_DISTANCE = 150;
-const STRAY_SECONDS = 4;
+const STRAY_SPEED = CRUISE_SPEED + 5;
+const STRAY_HEADING = 0.7;
+const STRAY_SECONDS = 2;
 /** 群れで続く動きを、1 頭ごとに遅らせる秒数 */
 export const ECHO_DELAY = 0.5;
 const TRAIL_STEP = 0.1;
@@ -19,14 +25,23 @@ export interface Company {
   strayed: number;
 }
 
-/** プレイヤーの向きと姿勢の、少し前までの記録 */
+interface Sample {
+  time: number;
+  yaw: number;
+  pitch: number;
+  roll: number;
+  y: number;
+  climb: number;
+}
+
+/** プレイヤーの向き、姿勢、高さの、少し前までの記録 */
 export interface Trail {
-  samples: { time: number; yaw: number; pitch: number; roll: number }[];
+  samples: Sample[];
   next: number;
 }
 
 export const createTrail = (): Trail => ({
-  samples: Array.from({ length: TRAIL_SAMPLES }, () => ({ time: -Infinity, yaw: 0, pitch: 0, roll: 0 })),
+  samples: Array.from({ length: TRAIL_SAMPLES }, () => ({ time: -Infinity, yaw: 0, pitch: 0, roll: 0, y: 0, climb: 0 })),
   next: 0,
 });
 
@@ -38,16 +53,34 @@ function record(trail: Trail, { player }: Surroundings, time: number) {
   sample.yaw = player.yaw;
   sample.pitch = player.pitch;
   sample.roll = player.roll;
+  sample.y = player.y;
+  sample.climb = player.climb;
   trail.next = (trail.next + 1) % TRAIL_SAMPLES;
 }
 
-/** time の頃の記録。それより古い記録しか無ければ、一番古いもの */
-export function recall(trail: Trail, time: number) {
-  for (let back = 1; back < TRAIL_SAMPLES; back++) {
-    const sample = trail.samples[(trail.next + TRAIL_SAMPLES - back) % TRAIL_SAMPLES];
-    if (sample.time <= time) return sample;
+/** time の時点の値を前後の記録から補う。記録の範囲の外なら端の値 */
+export function recall(trail: Trail, time: number): Sample {
+  let after: Sample | undefined;
+  for (let back = 1; back <= TRAIL_SAMPLES; back++) {
+    const before = trail.samples[(trail.next + TRAIL_SAMPLES - back) % TRAIL_SAMPLES];
+    if (before.time === -Infinity) break;
+    if (before.time > time) {
+      after = before;
+      continue;
+    }
+    if (!after) return before;
+    const t = (time - before.time) / (after.time - before.time);
+    const mix = (a: number, b: number) => a + (b - a) * t;
+    return {
+      time,
+      yaw: wrapAngle(before.yaw + wrapAngle(after.yaw - before.yaw) * t),
+      pitch: mix(before.pitch, after.pitch),
+      roll: mix(before.roll, after.roll),
+      y: mix(before.y, after.y),
+      climb: mix(before.climb, after.climb),
+    };
   }
-  return trail.samples[trail.next];
+  return after ?? trail.samples[trail.next];
 }
 
 /** 空けた定位置のワールド座標 */
@@ -91,7 +124,11 @@ export function stepCompany(herd: Herd, around: Surroundings, dt: number): void 
   for (const pod of herd.pods) {
     const { company } = pod;
     if (!company) continue;
-    company.strayed = distance(slotPosition(pod), player) > STRAY_DISTANCE ? company.strayed + dt : 0;
+    const leaving =
+      distance(slotPosition(pod), player) > STRAY_DISTANCE ||
+      player.speed > STRAY_SPEED ||
+      Math.abs(wrapAngle(player.yaw - pod.yaw)) > STRAY_HEADING;
+    company.strayed = leaving ? company.strayed + dt : 0;
     if (company.strayed > STRAY_SECONDS || pod.leaving || pod.species !== player.species) {
       pod.company = undefined;
       pod.near = 0;
@@ -104,7 +141,10 @@ export function stepCompany(herd: Herd, around: Surroundings, dt: number): void 
     const near = pod.whales.some(
       (w) => distance(w.position, player) < minimumGap(w.individual.length, player.length) + NEAR,
     );
-    pod.near = near ? pod.near + dt : Math.max(0, pod.near - dt);
+    const along =
+      Math.abs(wrapAngle(player.yaw - pod.yaw)) < JOIN_HEADING &&
+      Math.abs(player.speed - Math.hypot(pod.velocity.x, pod.velocity.z)) < JOIN_SPEED;
+    pod.near = near && along ? pod.near + dt : Math.max(0, pod.near - dt);
     if (pod.near < JOIN_SECONDS) continue;
     pod.company = { slot: makeRoom(pod, around), strayed: 0 };
     pod.drawnUntil = 0;

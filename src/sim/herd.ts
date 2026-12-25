@@ -1,6 +1,6 @@
 import { calfOf, individualOf, type Individual } from '../whale/individual';
 import { DEFAULT_SPECIES, SPECIES, SPECIES_IDS, type SpeciesId } from '../whale/species';
-import { bodyPitch, CEILING, type FloorHeight, type Vec3 } from './flight';
+import { bodyPitch, CEILING, CRUISE_SPEED, type FloorHeight, type Vec3 } from './flight';
 import type { World } from './world';
 import { createTrail, ECHO_DELAY, recall, slotPosition, stepCompany, type Company, type Trail } from './company';
 import { approach, clamp, createRandom, wrapAngle } from './math';
@@ -346,23 +346,31 @@ function spawn(herd: Herd, around: Surroundings, floor: FloorHeight, kind: Arriv
 /** 加わったプレイヤーの速さと向きに合わせて、定位置がプレイヤーに重なるように動く */
 function accompany(pod: Pod, { player }: Surroundings, dt: number, floor: FloorHeight): void {
   const { length } = SPECIES[pod.species];
-  const turn = COMPANY_TURN * dt;
-  pod.yaw = wrapAngle(pod.yaw + clamp(wrapAngle(player.yaw - pod.yaw), -turn, turn));
-  pod.course = pod.yaw;
-  const place = slotPosition(pod);
-  let vx = (player.x - place.x) * 0.3;
-  let vz = (player.z - place.z) * 0.3;
-  const correction = Math.min(1, 8 / Math.hypot(vx, vz));
-  vx = Math.cos(player.yaw) * player.speed + vx * correction;
-  vz = Math.sin(player.yaw) * player.speed + vz * correction;
-  const fast = Math.min(1, COMPANY_SPEED / Math.hypot(vx, vz));
-  pod.velocity.x = vx * fast;
-  pod.velocity.z = vz * fast;
-  pod.position.x += pod.velocity.x * dt;
-  pod.position.z += pod.velocity.z * dt;
-  const lowest = lowestAt(floor, pod.position.x, pod.position.z, length) + pod.radius * 0.3;
-  const rise = clamp(player.climb + (player.y - place.y) * 0.3, -10, 10);
-  pod.position.y = clamp(pod.position.y + rise * dt, lowest, CEILING - CEILING_MARGIN);
+  // 離れていくプレイヤーは追わず、それまでの向きと速さで泳ぎ続ける
+  if (pod.company!.strayed === 0) {
+    const turn = COMPANY_TURN * dt;
+    pod.yaw = wrapAngle(pod.yaw + clamp(wrapAngle(player.yaw - pod.yaw), -turn, turn));
+    pod.course = pod.yaw;
+    const place = slotPosition(pod);
+    let vx = (player.x - place.x) * 0.3;
+    let vz = (player.z - place.z) * 0.3;
+    const correction = Math.min(1, 8 / Math.hypot(vx, vz));
+    vx = Math.cos(player.yaw) * player.speed + vx * correction;
+    vz = Math.sin(player.yaw) * player.speed + vz * correction;
+    const fast = Math.min(1, COMPANY_SPEED / Math.hypot(vx, vz));
+    pod.velocity.x = vx * fast;
+    pod.velocity.z = vz * fast;
+  }
+  const { x, z } = pod.velocity;
+  pod.position.x += x * dt;
+  pod.position.z += z * dt;
+  const ground = Math.max(
+    ...[0, 8, 20].map((ahead) => floor(pod.position.x + x * ahead, pod.position.z + z * ahead)),
+  );
+  const lowest = ground + floorClearance(length) + pod.radius * 0.3;
+  const rise = clamp(player.climb + (player.y - slotPosition(pod).y) * 0.3, -10, 10);
+  const target = clamp(Math.max(pod.position.y + rise * dt, lowest), -Infinity, CEILING - CEILING_MARGIN);
+  pod.position.y += clamp(target - pod.position.y, -10 * dt, 10 * dt);
   pod.altitude = pod.position.y;
 }
 
@@ -499,13 +507,25 @@ function dodge(out: Vec3, npc: Npc, { player }: Surroundings): void {
 const STARTLE_TURN = 0.8;
 /** プレイヤーと並んで泳ぐあいだの、曲がる速さ (rad/s) と速さの上限 (m/s) */
 const COMPANY_TURN = 0.4;
-const COMPANY_SPEED = 20;
+const COMPANY_SPEED = CRUISE_SPEED + 1.5;
 /** 子は体が小さいので、大人よりずっと速く曲がる (rad/s) */
 const CALF_TURN = 0.9;
 const urgent: Vec3 = { x: 0, y: 0, z: 0 };
 const wish: Vec3 = { x: 0, y: 0, z: 0 };
 
 type Steer = (herd: Herd, pod: Pod, npc: Npc, around: Surroundings, dt: number, floor: FloorHeight) => void;
+
+/** 行く手の地面を越えるために要る上昇の速さ (m/s)。届く前から昇り始める */
+function climbOver(npc: Npc, floor: FloorHeight): number {
+  const { position, yaw, speed, individual } = npc;
+  let needed = -Infinity;
+  for (const ahead of [2, 5, 10, 20]) {
+    const x = position.x + Math.cos(yaw) * speed * ahead;
+    const z = position.z + Math.sin(yaw) * speed * ahead;
+    needed = Math.max(needed, (lowestAt(floor, x, z, individual.length) - position.y) / ahead);
+  }
+  return Math.min(needed, 12);
+}
 
 /** 群れの定位置へ向かって泳ぎながら、プレイヤーとほかのクジラをよける */
 const swim: Steer = (herd, pod, npc, around, dt, floor) => {
@@ -522,7 +542,9 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
   const cos = Math.cos(pod.yaw);
   const sin = Math.sin(pod.yaw);
   const ex = pod.position.x + cos * slot.x - sin * slot.z - position.x;
-  const ey = pod.position.y + slot.y - position.y;
+  // 遅れて続く仲間は、遅れた分だけ前のプレイヤーの高さに合わせる
+  const behind = echo ? around.player.y - echo.y : 0;
+  const ey = pod.position.y + slot.y - behind - position.y;
   const ez = pod.position.z + sin * slot.x + cos * slot.z - position.z;
   // 定位置への引き寄せを速さの半分までに抑えると、戻るために反転することがない
   const pull = Math.min(accompanying ? 0.4 : 0.1, (motion.speed * 0.5) / Math.max(1, Math.sqrt(ex * ex + ez * ez)));
@@ -531,7 +553,9 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
   const vz = (echo ? Math.sin(echo.yaw) * along : pod.velocity.z) + ez * pull;
 
   // 身をかわすときは横滑りせず、体ごとそちらへ向いて勢いをつける
-  dodge(urgent, npc, around);
+  // 並んで泳ぐ間は向きを合わせているので、かわす動きを入れると入り切りを繰り返して震える
+  if (accompanying) urgent.x = urgent.y = urgent.z = 0;
+  else dodge(urgent, npc, around);
   const urgency = Math.hypot(urgent.x, urgent.y, urgent.z);
   const hard = Math.min(1, urgency / DODGE_SPEED);
   const goX = vx + urgent.x * 1.5;
@@ -577,7 +601,9 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
 
   const hurry = isHurrying(pod, around);
   const limit = hurry ? HURRY_CLIMB : npc.speed * 0.6;
-  npc.climb = approach(npc.climb, clamp(ey * (hurry ? 1 : 0.15) + drift.y + urgent.y, -limit, limit), dt, 1.5);
+  let climb = clamp((echo?.climb ?? 0) + ey * (hurry ? 1 : 0.15) + drift.y + urgent.y, -limit, limit);
+  if (accompanying) climb = Math.max(climb, climbOver(npc, floor));
+  npc.climb = approach(npc.climb, climb, dt, 1.5);
   const pitch = echo ? echo.pitch : clamp(Math.atan2(npc.climb, npc.speed), -0.5, 0.5);
   npc.pitch = approach(npc.pitch, pitch, dt, echo ? 0.3 : 2);
   const roll = echo ? echo.roll : clamp(npc.yawRate * (2 - hard), -0.5, 0.5);
@@ -606,7 +632,7 @@ function besideMother(out: Vec3, mother: Npc, length: number, side: number): Vec
 const goal: Vec3 = { x: 0, y: 0, z: 0 };
 
 /** 母親に寄り添い、ときどき周りを回って遊ぶ */
-const follow: Steer = (herd, _pod, npc, around, dt, floor) => {
+const follow: Steer = (herd, pod, npc, around, dt, floor) => {
   if (npc.behavior.kind !== 'calf') return;
   const { behavior, position, drift } = npc;
   const { mother, side } = behavior;
@@ -635,7 +661,8 @@ const follow: Steer = (herd, _pod, npc, around, dt, floor) => {
   vx += Math.cos(mother.yaw) * mother.speed + mother.drift.x;
   vz += Math.sin(mother.yaw) * mother.speed + mother.drift.z;
 
-  dodge(urgent, npc, around);
+  if (pod.company) urgent.x = urgent.y = urgent.z = 0;
+  else dodge(urgent, npc, around);
   vx += urgent.x;
   vz += urgent.z;
   const turn = CALF_TURN * dt;
@@ -645,7 +672,9 @@ const follow: Steer = (herd, _pod, npc, around, dt, floor) => {
   npc.speed = approach(npc.speed, Math.min(TOP_SPEED, Math.hypot(vx, vz)), dt, 0.8);
   drift.x = drift.y = drift.z = 0;
   const limit = Math.min(5, npc.speed * 0.6);
-  npc.climb = approach(npc.climb, clamp((goal.y - position.y) * 0.5 + mother.climb + urgent.y, -limit, limit), dt, 0.8);
+  let climb = clamp((goal.y - position.y) * 0.5 + mother.climb + urgent.y, -limit, limit);
+  if (pod.company) climb = Math.max(climb, climbOver(npc, floor));
+  npc.climb = approach(npc.climb, climb, dt, 0.8);
   npc.pitch = approach(npc.pitch, clamp(Math.atan2(npc.climb, npc.speed), -0.6, 0.6), dt, 1);
   npc.roll = approach(npc.roll, clamp(npc.yawRate * (behavior.playing ? 1.5 : 0.5), -1, 1), dt, 0.6);
   position.x += Math.cos(npc.yaw) * npc.speed * dt;
