@@ -14,6 +14,7 @@ import { BAKE_WAIT, cloudBaker } from './cloudBaker';
 import type { CloudsView } from './clouds';
 import { COMMON } from './glsl';
 import { FULL_SCREEN_VERTEX, fullScreenTriangle, shader, type Lighting } from './material';
+import { NOISE_SIZE } from '../sim/noiseData';
 import { noiseReady, noiseTexture } from './noiseTexture';
 
 /** 雲を計算する解像度の、画面に対する比 */
@@ -59,14 +60,19 @@ float surface(vec3 p) {
   return textureLod(volumeMap, uvw, 0.).r * ${DISTANCE_RANGE.max - DISTANCE_RANGE.min}. + ${DISTANCE_RANGE.min}.;
 }
 
-float shapeNoise(vec3 p) {
-  vec4 n = textureLod(noiseMap, (p + noiseShift) / ${NOISE_PERIOD.shape}., 0.);
+/** spacing は視線を進む刻み。それより細かい凹凸は、拾い損ねて縞になるので、粗いミップを読んでならす */
+vec4 noiseAt(vec3 p, float period, float spacing) {
+  return textureLod(noiseMap, (p + noiseShift) / period, log2(max(spacing * ${NOISE_SIZE * 0.6} / period, 1.)));
+}
+
+float shapeNoise(vec3 p, float spacing) {
+  vec4 n = noiseAt(p, ${NOISE_PERIOD.shape}., spacing);
   return (n.a - .5) * 200. + (n.r - .5) * 90.;
 }
 
-float density(vec3 p, float sd) {
-  float erosion = shapeNoise(p);
-  vec4 fine = textureLod(noiseMap, (p + noiseShift) / ${NOISE_PERIOD.detail}., 0.);
+float density(vec3 p, float sd, float spacing) {
+  float erosion = shapeNoise(p, spacing);
+  vec4 fine = noiseAt(p, ${NOISE_PERIOD.detail}., spacing);
   float edge = -sd + erosion + (fine.a - .45) * 70. + (fine.g - .5) * 40.;
   return clamp(edge / 55., 0., 1.);
 }
@@ -90,7 +96,8 @@ void main() {
   float t0 = max(min(a, b), 0.), t1 = min(min(max(a, b), clipDistance), ${MAX_DISTANCE}.);
   float T = 1., weight = 0., weighted = 0.;
   vec3 sum = vec3(0.);
-  float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))) + frame * .618034);
+  // 値をフレームごとにずらすだけだと斜めの縞が残るので、模様の位置をずらす
+  float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * mod(frame, 64.), vec2(.06711056, .00583715))));
   float m = dot(rd, sunDir);
   float phase = mix(.55 + .45 * pow(max(m, 0.), 6.) * 2.2, 1., .3);
   float t = t0 + noise * 30.;
@@ -108,7 +115,7 @@ void main() {
       continue;
     }
     float fade = 1. - smoothstep(${CLOUD_FADE.start}., ${CLOUD_FADE.end}., length(p.xz - ro.xz));
-    float dense = fade > 0. ? density(p, sd) * fade : 0.;
+    float dense = fade > 0. ? density(p, sd, step) * fade : 0.;
     if (dense > .004) {
       float depth = 0.;
       float reach = 0.;
@@ -116,7 +123,7 @@ void main() {
         float span = float(k * k) * 16.;
         vec3 q = p + sunDir * (reach + span * .5);
         reach += span;
-        depth += clamp((-surface(q) + shapeNoise(q)) / 80., 0., 1.) * span;
+        depth += clamp((-surface(q) + shapeNoise(q, max(step, span))) / 80., 0., 1.) * span;
       }
       float direct = exp(-depth * .022);
       float powder = 1. - exp(-depth * .03 - dense * 2.5) * .5;
