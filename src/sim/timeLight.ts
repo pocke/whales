@@ -140,7 +140,7 @@ export function daylight(hour: number, realistic: boolean) {
     dusk: smoothstep((0.45 - elevation) / 0.4),
     night: smoothstep((0.06 - elevation) / 0.26),
     /** 雲の影の濃さ */
-    shadow: byMoon ? 0.5 * moonPower : smoothstep((elevation - 0.02) / 0.2),
+    shadow: byMoon ? 0.5 * moonPower : 0.7 * smoothstep((elevation - 0.02) / 0.2),
   };
 }
 

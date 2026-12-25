@@ -58,6 +58,12 @@ describe('daylight', () => {
     expect(night.lightColor[2]).toBeGreaterThan(0.2);
   });
 
+  it('lets some of the sun through the clouds even at noon', () => {
+    const noon = daylight(12, true).shadow;
+    expect(noon).toBeGreaterThan(0.5);
+    expect(noon).toBeLessThan(0.8);
+  });
+
   it('never lights from below', () => {
     for (let hour = 0; hour < 24; hour += 0.1) expect(daylight(hour, false).lightDirection.y).toBeGreaterThan(0);
   });
