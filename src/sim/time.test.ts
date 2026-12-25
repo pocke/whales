@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest';
+import {
+  createClock,
+  DAY_SECONDS,
+  formatHour,
+  parseHour,
+  setHour,
+  skipHours,
+  START_HOUR,
+  stepClock,
+} from './time';
+
+const run = (clock: ReturnType<typeof createClock>, seconds: number, dt = 0.05) => {
+  for (let i = 0; i < Math.round(seconds / dt); i++) stepClock(clock, dt);
+};
+
+describe('clock', () => {
+  it('starts in the morning and goes round once in 20 minutes', () => {
+    const clock = createClock();
+    expect(clock.hour).toBe(START_HOUR);
+    run(clock, DAY_SECONDS / 2);
+    expect(clock.hour).toBeCloseTo((START_HOUR + 12) % 24, 6);
+    run(clock, DAY_SECONDS / 2);
+    expect(clock.hour).toBeCloseTo(START_HOUR, 6);
+  });
+
+  it('wraps past midnight', () => {
+    const clock = createClock(23.9);
+    run(clock, 10);
+    expect(clock.hour).toBeCloseTo(0.1, 6);
+  });
+
+  it('runs at the chosen speed, and the wind keeps blowing while time is stopped', () => {
+    const clock = createClock(10);
+    clock.speed = 4;
+    run(clock, 50);
+    expect(clock.hour).toBeCloseTo(14, 6);
+    expect(clock.weatherSeconds).toBeCloseTo(200, 6);
+    clock.speed = 0;
+    run(clock, 50);
+    expect(clock.hour).toBeCloseTo(14, 6);
+    expect(clock.weatherSeconds).toBeCloseTo(250, 6);
+  });
+
+  it('fast forwards the requested hours continuously, moving the clouds along', () => {
+    const clock = createClock(22);
+    clock.speed = 0;
+    skipHours(clock, 8, 4);
+    let previous = clock.hour;
+    let largest = 0;
+    for (let i = 0; i < 300; i++) {
+      stepClock(clock, 1 / 60);
+      largest = Math.max(largest, (clock.hour - previous + 24) % 24);
+      previous = clock.hour;
+    }
+    expect(clock.hour).toBeCloseTo(6, 6);
+    expect(clock.skip).toBeNull();
+    expect(largest).toBeLessThan(0.1);
+    // 8 時間ぶんの風 (400 秒) と、止まった時刻で流れた 1 秒
+    expect(clock.weatherSeconds).toBeCloseTo(401, 0);
+  });
+
+  it('can be set to any hour without moving the clouds', () => {
+    const clock = createClock();
+    setHour(clock, -1.5);
+    expect(clock.hour).toBeCloseTo(22.5, 9);
+    expect(clock.weatherSeconds).toBe(0);
+  });
+
+  it('reads and writes hours as text', () => {
+    expect(parseHour('18.5')).toBe(18.5);
+    expect(parseHour('06:30')).toBe(6.5);
+    expect(parseHour('')).toBeNull();
+    expect(parseHour('noon')).toBeNull();
+    expect(formatHour(6.5)).toBe('06:30');
+    expect(formatHour(23.9999)).toBe('00:00');
+  });
+});
