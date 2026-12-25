@@ -134,7 +134,7 @@ void main() {
   float edge = smoothstep(0., .85, facing + (noise.a - .6) * 1.1);
 #endif
   // 球のふちを一律に透かすと、雲の内側のくぼみから向こうの色が筋になって見える。透かすのは雲全体の輪郭の近くだけにする
-  alpha *= max(edge, smoothstep(.1, .55, dot(shape, V)));
+  alpha *= max(edge, smoothstep(.1, .55, dot(shape, V)) * smoothstep(0., .35, facing));
 #endif
   if (alpha < .02) discard;
   outColor = vec4(applyFog(color, vWorld), alpha);
@@ -195,7 +195,6 @@ function createMeshClouds(lighting: Lighting, style: StyleId): CloudsView {
     }
   }
 
-  /** 焼き上がるまでは、前の並びを使う */
   function sort(x: number, y: number, z: number) {
     if (baking || !outdated(x, z, world.clouds.revision, performance.now() / 1000)) return;
     baking = true;
