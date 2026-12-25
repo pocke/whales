@@ -57,6 +57,11 @@ void main() {
   float far = length(center - cameraPosition);
   // 遠くでも数ピクセルは残し、白く見えるようにする
   radius = max(radius, far * .0017);
+#if STYLE == 1
+  // 面がわかるように、大きい粒を少なく描く
+  radius *= 1.55;
+  t = particle < ${Math.round(PARTICLES * 0.45)}. ? t : -1.;
+#endif
   float fade = smoothstep(0., .15, t) * (1. - smoothstep(1.6, ${SPOUT_LIFE}. - .7, t));
   vAlpha = fade;
   vUv = corner;
