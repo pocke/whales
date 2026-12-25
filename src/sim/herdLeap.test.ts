@@ -14,6 +14,7 @@ const npcAt = (y: number): Npc => ({
   yawRate: 0,
   speed: 6,
   drift: { x: 0, y: 0, z: 0 },
+  evade: { x: 0, y: 0, z: 0 },
   climb: 0,
   slot: { x: 0, y: 0, z: 0 },
   swimPhase: 0,
