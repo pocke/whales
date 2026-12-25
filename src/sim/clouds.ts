@@ -1,4 +1,4 @@
-// 次の段階で本番の雲に差し替える仮の配置
+// TODO: 空と雲を作る段階で差し替える仮の配置
 export const CLOUD_CELL = 900;
 
 export interface Puff {

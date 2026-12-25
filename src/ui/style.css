@@ -1,0 +1,134 @@
+:root {
+  --ink: #24476b;
+  --paper: rgb(253 249 238 / 0.93);
+  --accent: #2f6f9f;
+  font-family: 'Hiragino Maru Gothic ProN', 'BIZ UDPGothic', 'Noto Sans JP', system-ui, sans-serif;
+  color: var(--ink);
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+#view {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #a9ddf5;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+#title {
+  position: fixed;
+  left: 7vw;
+  bottom: 9vh;
+  max-width: 22rem;
+  padding: 1.5rem 2rem;
+  background: var(--paper);
+  border-radius: 1.5rem;
+  box-shadow: 0 0.5rem 2rem rgb(36 71 107 / 0.18);
+}
+
+h1 {
+  margin: 0;
+  font-size: 3.2rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+
+h2 {
+  margin: 0 0 1rem;
+  font-size: 1.5rem;
+}
+
+h3 {
+  margin: 1.4rem 0 0.6rem;
+  font-size: 0.95rem;
+}
+
+#status:empty {
+  display: none;
+}
+
+button {
+  font: inherit;
+  color: var(--ink);
+  padding: 0.55rem 1.5rem;
+  border: 2px solid var(--accent);
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+}
+
+button.primary,
+button[aria-pressed='true'] {
+  background: var(--accent);
+  color: #fff;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button:focus-visible {
+  outline: 3px solid #e8913a;
+  outline-offset: 3px;
+}
+
+#menu {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  overflow: auto;
+  background: rgb(36 71 107 / 0.28);
+}
+
+.panel {
+  margin: auto;
+  padding: 1.6rem 2.2rem;
+  background: var(--paper);
+  border-radius: 1.5rem;
+}
+
+.actions {
+  display: flex;
+  gap: 0.8rem;
+}
+
+.controls {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0.3rem 1.2rem;
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.controls dt {
+  font-weight: 700;
+}
+
+.controls dd {
+  margin: 0;
+}
+
+#hud {
+  position: fixed;
+  left: 1.5rem;
+  bottom: 1.5rem;
+  padding: 0.9rem 1.2rem;
+  background: var(--paper);
+  border-radius: 1rem;
+  pointer-events: none;
+  transition: opacity 1s;
+}
+
+#hud.faded {
+  opacity: 0;
+}
