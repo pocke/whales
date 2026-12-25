@@ -40,10 +40,11 @@ const options = parseOptions(location.search);
 const world = createWorld();
 const style = loadStyle(storage, query.get('style'));
 let stage: ReturnType<typeof createStyleStage> | undefined;
-/** 画風の切り替えを頼む。ボタンからもここを呼ぶ */
 function requestStyle(next: StyleId) {
-  stage?.requestStyle(next);
-  if (stage) saveStyle(storage, next);
+  if (!stage) return;
+  stage.requestStyle(next);
+  saveStyle(storage, next);
+  ui.showStyle(next);
 }
 addEventListener('keydown', (event) => {
   const next = styleOfKey(event.code);
@@ -146,15 +147,7 @@ canvas.addEventListener('pointerdown', (event) => {
 });
 
 const ui = createUi({
-  requestPlay() {
-    audio.unlock();
-    if (screen.pending) return;
-    playingUnlocked = false;
-    dispatch('request');
-    // タッチの端末でロックを要求すると、拒否されてメニューに戻ることがある
-    if (input.canLockPointer && mode.current !== 'touch') void input.requestLock();
-    else dispatch('granted');
-  },
+  requestPlay,
   playUnlocked() {
     audio.unlock();
     playingUnlocked = true;
@@ -174,6 +167,10 @@ const ui = createUi({
   openSettings: () => dispatch('openSettings'),
   back: () => dispatch('back'),
   chooseWhale,
+  chooseStyle(next) {
+    requestStyle(next);
+    requestPlay();
+  },
   settings,
 });
 
@@ -194,6 +191,16 @@ const input = createDesktopInput(canvas, {
   lockFailed: () => dispatch('refused'),
 });
 
+function requestPlay() {
+  audio.unlock();
+  if (screen.pending) return;
+  playingUnlocked = false;
+  dispatch('request');
+  // タッチの端末でロックを要求すると、拒否されてメニューに戻ることがある
+  if (input.canLockPointer && mode.current !== 'touch') void input.requestLock();
+  else dispatch('granted');
+}
+
 function openMenu() {
   input.exitLock();
   dispatch('paused');
@@ -202,6 +209,7 @@ function openMenu() {
 ui.setLanguage(loadLanguage(storage, navigator.language));
 ui.setInputMode(mode.current);
 ui.showChoice(choice, player);
+ui.showStyle(style);
 ui.show(screen);
 
 function start() {
