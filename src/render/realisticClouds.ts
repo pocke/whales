@@ -9,6 +9,7 @@ import {
   VOLUME,
 } from '../sim/cloudMaps';
 import { CLOUD_SWELL, cloudSpaceOffset } from '../sim/clouds';
+import { NOISE_SIZE } from '../sim/noiseData';
 import type { World } from '../sim/world';
 import { BAKE_WAIT, cloudBaker } from './cloudBaker';
 import type { CloudsView } from './clouds';
@@ -18,6 +19,8 @@ import { noiseReady, noiseTexture } from './noiseTexture';
 
 /** 雲を計算する解像度の、画面に対する比 */
 const RESOLUTION = 0.5;
+/** 積雲より上の、厚みの無い層。skyDistance はこれより手前に地形がある画素を除く距離で、描画の遠い端より少し手前 */
+const CIRRUS = { height: 4200, period: 20480, skyDistance: 35_000 };
 const MAX_DISTANCE = 13_000;
 /** ノイズの繰り返しの周期 (m)。大きい方は小さい方の整数倍にする */
 const NOISE_PERIOD = { shape: 1280, detail: 256 };
@@ -46,6 +49,8 @@ uniform vec4 lens;
 /** xy: テクスチャの角の位置 */
 uniform vec2 volumeCorner;
 uniform vec3 noiseShift;
+uniform vec2 cirrusShift;
+uniform float sunVeil;
 uniform float frame;
 in vec2 vUv;
 layout(location = 0) out vec4 outColor;
@@ -59,16 +64,32 @@ float surface(vec3 p) {
   return textureLod(volumeMap, uvw, 0.).r * ${DISTANCE_RANGE.max - DISTANCE_RANGE.min}. + ${DISTANCE_RANGE.min}.;
 }
 
-float shapeNoise(vec3 p) {
-  vec4 n = textureLod(noiseMap, (p + noiseShift) / ${NOISE_PERIOD.shape}., 0.);
+/** spacing は視線を進む刻み。それより細かい凹凸は、拾い損ねて縞になるので、粗いミップを読んでならす */
+vec4 noiseAt(vec3 p, float period, float spacing) {
+  return textureLod(noiseMap, (p + noiseShift) / period, log2(max(spacing * ${NOISE_SIZE * 0.6} / period, 1.)));
+}
+
+float shapeNoise(vec3 p, float spacing) {
+  vec4 n = noiseAt(p, ${NOISE_PERIOD.shape}., spacing);
   return (n.a - .5) * 200. + (n.r - .5) * 90.;
 }
 
-float density(vec3 p, float sd) {
-  float erosion = shapeNoise(p);
-  vec4 fine = textureLod(noiseMap, (p + noiseShift) / ${NOISE_PERIOD.detail}., 0.);
+/** detail は細かい凹凸を読むときの刻み。近くは 0 にして一番細かい段を読む */
+float density(vec3 p, float sd, float spacing, float detail) {
+  float erosion = shapeNoise(p, spacing);
+  vec4 fine = noiseAt(p, ${NOISE_PERIOD.detail}., detail);
   float edge = -sd + erosion + (fine.a - .45) * 70. + (fine.g - .5) * 40.;
   return clamp(edge / 55., 0., 1.);
+}
+
+/** 風に流れる筋の形の薄い雲。footprint は 1 画素が覆う長さ (m)。CIRRUS.period の整数分の一で割ると、原点が移っても模様が動かない */
+float cirrus(vec2 p, float footprint) {
+  vec2 q = p + cirrusShift;
+  float lod = log2(max(footprint / ${CIRRUS.period / 8 / NOISE_SIZE}., 1.));
+  float patchy = textureLod(noiseMap, vec3(q / ${CIRRUS.period}., .21).xzy, 0.).a;
+  vec2 stretched = vec2((q.x + q.y) / ${CIRRUS.period}. + patchy * .5, (q.y - q.x) / ${CIRRUS.period / 4}.);
+  float streak = textureLod(noiseMap, vec3(stretched, .63).xzy, lod).g;
+  return smoothstep(.42, .7, patchy) * smoothstep(.3, .75, streak) * .5;
 }
 
 void main() {
@@ -90,7 +111,8 @@ void main() {
   float t0 = max(min(a, b), 0.), t1 = min(min(max(a, b), clipDistance), ${MAX_DISTANCE}.);
   float T = 1., weight = 0., weighted = 0.;
   vec3 sum = vec3(0.);
-  float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))) + frame * .618034);
+  // 値をフレームごとにずらすだけだと斜めの縞が残るので、模様の位置をずらす
+  float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * mod(frame, 64.), vec2(.06711056, .00583715))));
   float m = dot(rd, sunDir);
   float phase = mix(.55 + .45 * pow(max(m, 0.), 6.) * 2.2, 1., .3);
   float t = t0 + noise * 30.;
@@ -108,7 +130,7 @@ void main() {
       continue;
     }
     float fade = 1. - smoothstep(${CLOUD_FADE.start}., ${CLOUD_FADE.end}., length(p.xz - ro.xz));
-    float dense = fade > 0. ? density(p, sd) * fade : 0.;
+    float dense = fade > 0. ? density(p, sd, step, step * smoothstep(3000., 8000., t)) * fade : 0.;
     if (dense > .004) {
       float depth = 0.;
       float reach = 0.;
@@ -116,12 +138,13 @@ void main() {
         float span = float(k * k) * 16.;
         vec3 q = p + sunDir * (reach + span * .5);
         reach += span;
-        depth += clamp((-surface(q) + shapeNoise(q)) / 80., 0., 1.) * span;
+        depth += clamp((-surface(q) + shapeNoise(q, max(step, span))) / 80., 0., 1.) * span;
       }
-      float direct = exp(-depth * .022);
       float powder = 1. - exp(-depth * .03 - dense * 2.5) * .5;
       float height = clamp((p.y - 500.) / 900., 0., 1.);
-      vec3 light = sunColor * (direct * 1.15 + exp(-depth * .003) * .14) * powder * phase + ambientColor * mix(.32, 1., height);
+      // 雲の中で何度も散乱した光は、奥まで届き、向きの偏りも薄れる。減り方の違う 3 つを重ねて近似する
+      float scattered = exp(-depth * .022) * 1.1 * phase + exp(-depth * .008) * .2 * mix(phase, 1., .5) + exp(-depth * .002) * .09;
+      vec3 light = sunColor * scattered * powder + ambientColor * mix(.32, 1., height);
       float e = exp(-dense * step * .024);
       float w = T * (1. - e);
       sum += w * light * .62;
@@ -133,12 +156,21 @@ void main() {
   }
 
   float alpha = 1. - T;
+  vec3 cirrusColor = vec3(0.);
+  float cirrusAlpha = 0.;
   // 透けきらない値は切り上げ、空が薄く残らないようにする
   alpha = clamp(alpha / .98, 0., 1.);
+  float high = (${CIRRUS.height}. - ro.y) / rd.y;
+  if (rd.y > .03 && alpha < 1. && clipDistance > min(high, ${CIRRUS.skyDistance}.)) {
+    float veil = cirrus(ro.xz + rd.xz * high, high * .002 / rd.y) * smoothstep(.03, .2, rd.y) * (1. - alpha) * (1. - sunVeil);
+    vec3 lit = sunColor * (.5 + .5 * phase) + ambientColor * .7;
+    cirrusColor = mix(lit, applyFog(lit, ro + rd * high), .5) * veil;
+    cirrusAlpha = veil;
+  }
   float distance = weight > 0. ? weighted / weight : min(clipDistance, ${MAX_DISTANCE}.);
   vec3 color = vec3(0.);
   if (weight > 0.) color = applyFog(sum / weight, ro + rd * distance) * alpha;
-  outColor = vec4(color, alpha);
+  outColor = vec4(color + cirrusColor, alpha + cirrusAlpha);
   // 半精度に収まるように km で持つ
   outInfo = vec4(distance / 1000., min(clipDistance, 60000.) / 1000., 0., 1.);
 }`;
@@ -285,6 +317,7 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
     noiseMap: { value: noiseTexture() },
     volumeCorner: { value: new THREE.Vector2() },
     noiseShift: { value: new THREE.Vector3() },
+    cirrusShift: { value: new THREE.Vector2() },
     frame: { value: 0 },
   };
   const resolve = {
@@ -371,6 +404,7 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
       // 大きい方の周期で割った余りにすると、どちらのノイズもずれない
       const wrap = (v: number) => ((v % NOISE_PERIOD.shape) + NOISE_PERIOD.shape) % NOISE_PERIOD.shape;
       march.noiseShift.value.set(wrap(offset.x), 0, wrap(offset.z));
+      march.cirrusShift.value.set(offset.x % CIRRUS.period, offset.z % CIRRUS.period);
       march.frame.value = (march.frame.value + 1) % 1024;
 
       const width = Math.max(1, Math.round(source.width * RESOLUTION));
