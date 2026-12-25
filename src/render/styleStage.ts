@@ -60,6 +60,8 @@ export function createStyleStage(options: StageOptions) {
   let seed = 1;
 
   async function prepare(style: StyleId, world: World, herd: Herd) {
+    // 合図を画面に出してから、止まる処理を始める
+    await new Promise(requestAnimationFrame);
     await load(style);
     const view = viewOf(style);
     view.update(world, herd, renderer.camera);

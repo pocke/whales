@@ -32,6 +32,7 @@ import { waveHeight } from './sim/terrainWaves';
 import { chooseWeather, rainAt } from './sim/weather';
 import { applyWeatherOptions, cloudDensityAt, createWorld, stepWorld, wakeHerd } from './sim/world';
 import { createAutoCruise } from './ui/autoCruise';
+import { createRiftHint } from './ui/riftHint';
 import { loadStyle, saveStyle, styleOfKey } from './styleChoice';
 import { createDebugPanel } from './ui/debug';
 import { parseOptions } from './ui/debugOptions';
@@ -46,6 +47,7 @@ const query = new URLSearchParams(location.search);
 const terrain = createTerrain(Number(query.get('world') ?? 1));
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const storage = () => window.localStorage;
+const riftHint = createRiftHint(canvas);
 const options = parseOptions(location.search);
 // デバッグ中は、天気と夜の並びを毎回同じにする
 const world = createWorld(Number(query.get('sky') ?? (options.debug ? 0 : Date.now())));
@@ -54,6 +56,7 @@ let stage: ReturnType<typeof createStyleStage> | undefined;
 function requestStyle(next: StyleId) {
   if (!stage) return;
   stage.requestStyle(next);
+  riftHint(stage.rift.phase === 'preparing');
   saveStyle(storage, next);
   ui.showStyle(next);
 }
@@ -399,6 +402,7 @@ function start() {
       stepCamera(preview.camera, world.whale, { freeLook: true, title: false }, dt, cameraFloor);
       needsRender = true;
     }
+    riftHint(rifts.rift.phase === 'preparing');
     terrainSource.stream(world, camera);
     if (!terrainReady && terrainSource.isReady()) {
       terrainReady = true;

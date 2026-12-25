@@ -1,0 +1,79 @@
+.rift-hint {
+  position: fixed;
+  left: 50%;
+  top: 42%;
+  pointer-events: none;
+}
+
+.rift-hint[hidden] {
+  display: none;
+}
+
+/* ひび */
+.rift-hint i {
+  position: absolute;
+  left: -2px;
+  top: -14vh;
+  width: 4px;
+  height: 28vh;
+  background: #fff;
+  filter: drop-shadow(0 0 6px #bfe9ff) drop-shadow(0 0 16px #8ad4ff);
+  clip-path: polygon(45% 0, 75% 17%, 40% 31%, 100% 48%, 55% 63%, 80% 82%, 50% 100%, 25% 80%, 30% 64%, 0 47%, 35% 30%, 20% 16%);
+  animation:
+    rift-crack 0.25s ease-out both,
+    rift-shimmer 0.9s 0.25s ease-in-out infinite alternate;
+}
+
+/* きらめき */
+.rift-hint b {
+  position: absolute;
+  left: -12vh;
+  top: -12vh;
+  width: 24vh;
+  height: 24vh;
+  background: radial-gradient(closest-side, #fff, #cdeeff66 22%, transparent),
+    linear-gradient(#fff, #fff) center / 100% 1px no-repeat,
+    linear-gradient(#fff, #fff) center / 1px 100% no-repeat;
+  mask-image: radial-gradient(closest-side, #000, transparent);
+  animation: rift-glint 0.7s ease-out both;
+}
+
+@keyframes rift-crack {
+  from {
+    transform: scaleY(0);
+    opacity: 0;
+  }
+}
+
+@keyframes rift-shimmer {
+  to {
+    transform: scaleX(1.8);
+    opacity: 0.55;
+  }
+}
+
+@keyframes rift-glint {
+  from {
+    transform: scale(0.1) rotate(-45deg);
+    opacity: 0;
+  }
+
+  25% {
+    opacity: 1;
+  }
+
+  to {
+    transform: scale(1) rotate(0deg);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rift-hint i {
+    animation: none;
+  }
+
+  .rift-hint b {
+    display: none;
+  }
+}
