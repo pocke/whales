@@ -48,6 +48,9 @@ const TOUCH_CONTROLS: [MessageKey, MessageKey][] = [
   ['topButtonsKey', 'photoAndCruise'],
 ];
 
+/** 泳ぎ始めに出す操作。残りはメニューの一覧で見せる */
+const BASICS: MessageKey[] = ['speed', 'turn', 'look', 'lift', 'abilityHelp', 'pause'];
+
 const HELP_SECONDS = 7;
 
 export interface UiActions {
@@ -149,17 +152,19 @@ export function createUi(actions: UiActions) {
 
   function listControls() {
     const text = DICTIONARY[language];
-    for (const list of document.querySelectorAll('.controls')) {
-      list.replaceChildren(
-        ...(mode === 'touch' ? TOUCH_CONTROLS : CONTROLS).flatMap(([key, description]) => {
+    const controls: [string, MessageKey][] = mode === 'touch' ? TOUCH_CONTROLS : CONTROLS;
+    const list = (container: Element, shown: [string, MessageKey][], isHud: boolean) =>
+      container.replaceChildren(
+        ...shown.flatMap(([key, description]) => {
           const term = document.createElement('dt');
           term.textContent = key in text ? text[key as MessageKey] : key;
           const detail = document.createElement('dd');
-          detail.textContent = text[description];
+          detail.textContent = text[isHud && description === 'pause' ? 'moreControls' : description];
           return [term, detail];
         }),
       );
-    }
+    list(document.querySelector('#hud .controls')!, controls.filter(([, description]) => BASICS.includes(description)), true);
+    list(document.querySelector('#menu .controls')!, controls, false);
   }
 
   return {
