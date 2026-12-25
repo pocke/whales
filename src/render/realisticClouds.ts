@@ -4,24 +4,21 @@ import {
   CLOUD_FADE,
   createRebuildCheck,
   DISTANCE_RANGE,
-  distanceVolumeSteps,
   REBUILD_DISTANCE,
   SKIP,
-  skipMap,
   VOLUME,
 } from '../sim/cloudMaps';
 import { cloudSpaceOffset } from '../sim/clouds';
 import type { World } from '../sim/world';
+import { cloudBaker } from './cloudBaker';
 import type { CloudsView } from './clouds';
 import { COMMON } from './glsl';
 import { FULL_SCREEN_VERTEX, fullScreenTriangle, shader, type Lighting } from './material';
-import { noiseTexture } from './noiseTexture';
+import { noiseReady, noiseTexture } from './noiseTexture';
 
 /** 雲を計算する解像度の、画面に対する比 */
 const RESOLUTION = 0.5;
 const MAX_DISTANCE = 13_000;
-/** 雲の格子の作り直しに、1 フレームで使う時間の目安 (ms) */
-const BUILD_BUDGET = 3;
 /** ノイズの繰り返しの周期 (m)。大きい方は小さい方の整数倍にする */
 const NOISE_PERIOD = { shape: 1280, detail: 256 };
 
@@ -234,35 +231,29 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
   volume.unpackAlignment = 1;
   const skip = new THREE.DataTexture(new Uint8Array(SKIP.texels * SKIP.texels), SKIP.texels, SKIP.texels, THREE.RedFormat);
   skip.magFilter = skip.minFilter = THREE.LinearFilter;
-  const scratch = new Float32Array(VOLUME.columns * VOLUME.layers * VOLUME.columns);
   const outdated = createRebuildCheck(REBUILD_DISTANCE);
   const volumeCenter = { x: 0, z: 0 };
-  let building: {
-    steps: ReturnType<typeof distanceVolumeSteps>;
-    skip: Uint8Array<ArrayBuffer>;
-    x: number;
-    z: number;
-  } | null = null;
+  let baking = false;
   let built = false;
 
-  /** 最初の 1 回はその場で作り、以降は描画を止めないように何フレームかに分ける */
+  /** 焼き上がるまでは、前の地図を使い続ける */
   function updateVolume(x: number, z: number) {
-    if (!building && outdated(x, z, world.clouds.revision, performance.now() / 1000)) {
-      building = { steps: distanceVolumeSteps(world.clouds, x, z, scratch), skip: skipMap(world.clouds, x, z), x, z };
-    }
-    if (!building) return;
-    const deadline = built ? performance.now() + BUILD_BUDGET : Infinity;
-    let result = building.steps.next();
-    while (!result.done && performance.now() < deadline) result = building.steps.next();
-    if (!result.done) return;
-    volume.image.data = result.value;
-    volume.needsUpdate = true;
-    skip.image.data = building.skip;
-    skip.needsUpdate = true;
-    volumeCenter.x = building.x;
-    volumeCenter.z = building.z;
-    building = null;
-    built = true;
+    if (baking || !outdated(x, z, world.clouds.revision, performance.now() / 1000)) return;
+    baking = true;
+    cloudBaker.bake(
+      { kind: 'volume', field: world.clouds, x, z },
+      ([distances, sideways]) => {
+        baking = false;
+        built = true;
+        volume.image.data = distances!;
+        volume.needsUpdate = true;
+        skip.image.data = sideways!;
+        skip.needsUpdate = true;
+        volumeCenter.x = x;
+        volumeCenter.z = z;
+      },
+      () => (baking = false),
+    );
   }
 
   const raw = half();
@@ -332,6 +323,7 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
       const x = view.position.x + offset.x;
       const z = view.position.z + offset.z;
       updateVolume(x, z);
+      if (!built || !noiseReady()) return source.texture;
       march.volumeCorner.value.set(volumeCenter.x - VOLUME.size / 2 - offset.x, volumeCenter.z - VOLUME.size / 2 - offset.z);
       // 大きい方の周期で割った余りにすると、どちらのノイズもずれない
       const wrap = (v: number) => ((v % NOISE_PERIOD.shape) + NOISE_PERIOD.shape) % NOISE_PERIOD.shape;

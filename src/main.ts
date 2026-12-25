@@ -4,6 +4,7 @@ import { loadLanguage, saveLanguage } from './i18n/language';
 import { createDesktopInput } from './input/desktop';
 import { watchInputMode } from './input/mode';
 import { createTouchInput, mergeInputs } from './input/touch';
+import { cloudBaker } from './render/cloudBaker';
 import { createPictureBook } from './render/pictureBook';
 import { createRenderer } from './render/renderer';
 import { createTerrainSource } from './render/terrainSource';
@@ -130,6 +131,7 @@ function start() {
   addEventListener('resize', resize);
   resize();
   terrainSource.onChange = () => (needsRender = true);
+  cloudBaker.onBaked(() => (needsRender = true));
   terrainSource.onError = () => ui.fail('terrainError');
   let meshLoaded = false;
 
