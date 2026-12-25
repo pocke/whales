@@ -105,6 +105,7 @@ void main() {
   depth = clamp(mix(floor(banded * 4.) / 4., banded, STYLE == 0 ? .45 : .6), 0., 1.);
 #endif
   float lit = 1. - cloudShadow(vWorld);
+  float unclouded = 1. - cloudCover(vWorld);
   vec3 color = mix(shallow, deep, depth) * (sunColor * max(sunDir.y, .15) * .7 * lit + ambientColor * .8);
 
   if (below) {
@@ -120,14 +121,14 @@ void main() {
 #if STYLE == 3
   // 遠くは法線のばらつきを指数の小ささに置き換えて、ちらつきを防ぐ
   float shininess = mix(700., 180., smoothstep(300., 5000., dist));
-  color += sunColor * pow(highlight, shininess) * 3. * shininess / 700. * lit;
+  color += sunColor * pow(highlight, shininess) * 3. * shininess / 700. * unclouded;
 #else
   // 月の光は弱いので、色はそのままに明るさをそろえて帯が見えるようにする
   vec3 glint = sunColor / max(max(sunColor.r, max(sunColor.g, sunColor.b)), .35);
 #if STYLE == 1
-  color += glint * smoothstep(.985, .998, highlight) * .3 * lit;
+  color += glint * smoothstep(.985, .998, highlight) * .3 * unclouded;
 #else
-  color += glint * smoothstep(.997, .999, highlight) * .35 * lit;
+  color += glint * smoothstep(.997, .999, highlight) * .35 * unclouded;
 #endif
 #endif
 
