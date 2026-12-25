@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { START_HOUR } from '../sim/time';
 import { daylight } from '../sim/timeLight';
 import type { StyleId } from './style';
+import { causticTexture, waterPalette } from './waterAssets';
 
 export type Lighting = ReturnType<typeof createLighting>;
 
@@ -20,6 +21,10 @@ export function createLighting(style: StyleId = 'pictureBook') {
     cloudFogColor: { value: new THREE.Color() },
     echoWave: { value: new THREE.Vector4() },
     echoAim: { value: new THREE.Vector4() },
+    waterLevel: { value: 0 },
+    waterTime: { value: 0 },
+    causticMap: { value: causticTexture() },
+    ...waterPalette(style),
   };
   applyDaylight(lighting, daylight(START_HOUR, realistic));
   return lighting;

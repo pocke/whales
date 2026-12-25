@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import { createHerd } from './herd';
+import { createWaterFx, stepWaterFx, type Body, type WaterFx } from './waterFx';
+import { createWaterStage, stepWaterStage } from './waterStage';
+import { createWorld } from './world';
+
+const body = (y: number, vy = 0, length = 14): Body => ({ id: 0, x: 10, y, z: -5, vy, length });
+
+/** 高さの列を順に渡して、起きた出来事を集める */
+function follow(fx: WaterFx, heights: number[], vy: number, dt = 1 / 60) {
+  return heights.flatMap((y) => stepWaterFx(fx, [body(y, vy)], dt));
+}
+
+const kinds = (fx: WaterFx) => fx.splashes.filter((s) => s.start >= 0).map((s) => s.kind);
+
+describe('stepWaterFx', () => {
+  it('splashes once when a whale enters the water and once when it leaves', () => {
+    const fx = createWaterFx();
+    expect(follow(fx, [2, 1, -1, -2], -10).map((e) => e.kind)).toEqual(['enter']);
+    for (let i = 0; i < 90; i++) stepWaterFx(fx, [body(-5)], 1 / 60);
+    expect(follow(fx, [-1, 1, 2], 10).map((e) => e.kind)).toEqual(['exit']);
+    expect(kinds(fx)).toContain('enter');
+    expect(kinds(fx)).toContain('exit');
+  });
+
+  it('does not splash for a whale which appears under the water', () => {
+    expect(follow(createWaterFx(), [-20, -20], 0)).toEqual([]);
+  });
+
+  it('does not repeat splashes while skimming the surface', () => {
+    const fx = createWaterFx();
+    expect(follow(fx, [0.1, -0.1, 0.1, -0.1, 0.1, -0.1], 0.5)).toHaveLength(1);
+  });
+
+  it('makes a stronger splash for a faster entry', () => {
+    const strength = (vy: number) => follow(createWaterFx(), [1, -1], vy)[0].strength;
+    expect(strength(-16)).toBeGreaterThan(strength(-3));
+  });
+
+  it('drips from the body for a while after jumping out', () => {
+    const fx = createWaterFx();
+    follow(fx, [-1, 1], 12);
+    for (let i = 0; i < 120; i++) stepWaterFx(fx, [body(10)], 1 / 60);
+    const drips = fx.splashes.filter((s) => s.kind === 'drip' && s.start >= 0);
+    expect(drips.length).toBeGreaterThan(4);
+    expect(drips[0].y).toBe(10);
+  });
+
+  it('keeps the number of splashes bounded', () => {
+    const fx = createWaterFx();
+    const size = fx.splashes.length;
+    for (let i = 0; i < 2000; i++) stepWaterFx(fx, [body(i % 100 < 50 ? 3 : -3, 9)], 1 / 30);
+    expect(fx.splashes).toHaveLength(size);
+  });
+});
+
+describe('stepWaterStage', () => {
+  const run = (heights: number[], vy: number) => {
+    const stage = createWaterStage();
+    const world = createWorld();
+    const herd = createHerd(1);
+    return heights.flatMap((y) => {
+      world.whale.position.y = y;
+      world.whale.verticalSpeed = vy;
+      return stepWaterStage(stage, world, herd, 14, 1 / 60).map((sound) => sound.name);
+    });
+  };
+
+  it('plays the sound of diving on the way in and of breaching on the way out', () => {
+    expect(run([1, -1], -14)).toEqual(['dive']);
+    expect(run([-1, 1], 12)).toEqual(['breach']);
+  });
+
+  it('tells the whale how long it is, so that longer bodies jump higher', () => {
+    const world = createWorld();
+    stepWaterStage(createWaterStage(), world, createHerd(1), 25, 1 / 60);
+    expect(world.whale.bodyLength).toBe(25);
+  });
+});

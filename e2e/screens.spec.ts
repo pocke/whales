@@ -167,6 +167,7 @@ test('keeps the settings over a reload', async ({ page }) => {
 // ロックしていないマウスの移動でも向きが変わるので、固定せずに量を比べられる
 test('applies the mouse sensitivity and the inversion to steering', async ({ page }) => {
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userActivation', { value: { isActive: true } });
     Element.prototype.requestPointerLock = () => Promise.reject(new DOMException('denied', 'NotAllowedError'));
   });
   const turned = async (saved: object) => {
@@ -251,6 +252,8 @@ test('does not take the pointer from a player who chose to play without the lock
   await page.addInitScript(() => {
     const original = Element.prototype.requestPointerLock;
     let refused = false;
+    const activation = navigator.userActivation;
+    Object.defineProperty(navigator, 'userActivation', { value: { get isActive() { return !refused || activation.isActive; } } });
     Element.prototype.requestPointerLock = function (...args) {
       if (refused) return original.apply(this, args);
       refused = true;
@@ -320,3 +323,24 @@ for (const language of ['ja', 'en']) {
     });
   }
 }
+
+test('starts swimming without the lock when the click was handled too late, and locks by the next click', async ({ page }) => {
+  // メインスレッドが数秒止まると、クリックを処理するときには操作の直後と認められる時間が過ぎている
+  await page.addInitScript(() => {
+    const request = Element.prototype.requestPointerLock;
+    let late = true;
+    Object.defineProperty(navigator, 'userActivation', { value: { get isActive() { return !late; } } });
+    Element.prototype.requestPointerLock = function () {
+      return late ? Promise.reject(new DOMException('A user gesture is required', 'NotAllowedError')) : request.call(this);
+    };
+    Object.assign(window, { inTime: () => (late = false) });
+  });
+  await page.goto('./');
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await expect(page.locator('#open-menu')).toBeVisible();
+  await page.evaluate(() => (window as unknown as { inTime(): void }).inTime());
+  await page.locator('#view').click();
+  await expect.poll(() => page.evaluate(() => document.pointerLockElement?.id)).toBe('view');
+  await shown(page, 'playing');
+});

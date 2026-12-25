@@ -77,7 +77,7 @@ export const spoutInterval = (random: () => number) =>
 /** 時間になった頭に潮を吹かせる。群れの仲間は少し遅れて続くことがある */
 export function stepSpouts(pool: Spout[], whales: readonly Npc[], time: number, random: () => number): void {
   for (const npc of whales) {
-    if (time < npc.nextSpout || npc.opacity < 1) continue;
+    if (time < npc.nextSpout || npc.opacity < 1 || npc.position.y < 0) continue;
     const { answering } = npc;
     emitSpout(pool, npc, time);
     npc.lastSpout = time;

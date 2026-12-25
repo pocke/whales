@@ -2,14 +2,19 @@ import * as THREE from 'three';
 import { createLighting } from '../src/render/material';
 import { createMotes } from '../src/render/motes';
 import { createRenderer } from '../src/render/renderer';
+import { createSplash } from '../src/render/splash';
 import { createRings } from '../src/render/rings';
 import { createSpouts } from '../src/render/spouts';
 import { STYLES } from '../src/render/style';
+import { createUnderwater } from '../src/render/underwater';
 import { createWhaleView, type WhaleInstance } from '../src/render/whale';
 import { buildWhaleMesh } from '../src/whale/buildMesh';
 import { createAbilities } from '../src/sim/ability';
 import { createChorus } from '../src/sim/chorus';
+import { createSeabed } from '../src/sim/seabed';
 import { createSpoutPool } from '../src/sim/spouts';
+import { createWaterFx, stepWaterFx } from '../src/sim/waterFx';
+import { createWorld } from '../src/sim/world';
 import { individualOf } from '../src/whale/individual';
 import type { WhaleMeshes } from '../src/whale/loadMesh';
 import { SPECIES, SPECIES_IDS } from '../src/whale/species';
@@ -38,6 +43,12 @@ ring.start = 0;
 const { motes: grains } = createAbilities(1);
 Object.assign(grains[0], { born: 0, life: 2, size: 1 });
 
+const fx = createWaterFx();
+for (const y of [1, -1]) stepWaterFx(fx, [{ id: 0, x: 0, y, z: 0, vy: -10, length: 14 }], 0.1);
+// 水中の物は、カメラが水中にあるときに描く
+const diver = new THREE.PerspectiveCamera();
+diver.position.set(0, -5, 0);
+
 let drawn = 0;
 for (const style of STYLES) {
   const lighting = createLighting(style);
@@ -45,11 +56,15 @@ for (const style of STYLES) {
   view.draw(whales, { x: 0, y: 0, z: 40 });
   const spouts = createSpouts(lighting, style);
   spouts.draw(blows, 1, { x: 0, z: 0 });
+  const splash = createSplash(lighting, style, fx);
+  splash.draw({ x: 0, z: 0 });
+  const underwater = createUnderwater(lighting, style, createSeabed(() => -30));
+  underwater.update(createWorld(), diver);
   const rings = createRings(lighting, style);
   rings.draw([ring], 1, { x: 0, z: 0 }, { x: 0, y: 0, z: 40 });
   const motes = createMotes(lighting, style);
   motes.draw(grains, 1, { x: 0, z: 0 });
-  const scene = new THREE.Scene().add(view.object, spouts.object, rings.object, motes.object);
+  const scene = new THREE.Scene().add(view.object, spouts.object, splash.object, underwater.object, rings.object, motes.object);
   scene.traverseVisible((object) => void (drawn += object instanceof THREE.Mesh ? 1 : 0));
   renderer.render({ scene }, { position: { x: 0, y: 0, z: 40 }, target: { x: 0, y: 0, z: 0 } } as never);
 }

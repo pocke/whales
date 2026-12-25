@@ -346,3 +346,32 @@ describe('cancelRift', () => {
     expect(rift).toMatchObject({ phase: 'preparing', next: 'watercolor' });
   });
 });
+
+describe('the opening over a sea bed', () => {
+  const bed: FloorHeight = () => -60;
+
+  it('stays under the water for a whale which is under the water, and lets it through', () => {
+    const sim = createSim(bed, -30);
+    requestStyle(sim.rift, 'lowPoly');
+    runUntil(sim, () => sim.rift.pose !== null);
+    expect(sim.rift.pose!.y).toBeLessThan(0);
+    runUntil(sim, idle(sim), 1 / 60, 40);
+    expect(sim.rift.style).toBe('lowPoly');
+  });
+
+  it('keeps its height above the surface, not above the bed, for a whale low over the sea', () => {
+    const sim = createSim(bed, 5);
+    requestStyle(sim.rift, 'lowPoly');
+    runUntil(sim, () => sim.rift.pose !== null);
+    expect(sim.rift.pose!.y).toBeGreaterThanOrEqual(18);
+  });
+
+  it('takes over a leaping whale', () => {
+    const sim = createSim(bed, 8);
+    sim.world.whale.leap = { x: 10, y: 8, z: 0, launch: 8 };
+    requestStyle(sim.rift, 'lowPoly');
+    runUntil(sim, idle(sim), 1 / 60, 40);
+    expect(sim.world.whale.leap).toBeNull();
+    expect(sim.rift.style).toBe('lowPoly');
+  });
+});

@@ -13,6 +13,7 @@ import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
 import { orientBody } from './orientation';
 import { RIFT_CLIP_PARS } from './riftClip';
+import { SEE_THROUGH } from './seeThrough';
 import { styleDefines, type StyleId } from './style';
 
 /** 描く 1 頭。位置は world.origin からの相対座標 */
@@ -186,6 +187,8 @@ flat in vec4 vExtra;
 in float vFinEdge;
 out vec4 outColor;
 
+${SEE_THROUGH}
+
 void main() {
   #include <logdepthbuf_fragment>
   vec3 V = normalize(cameraPosition - vWorld);
@@ -282,7 +285,7 @@ void main() {
     float s = .5 - q.x;
     float lip = mouthAt(s, q.y).y;
     float inside = (1. - smoothstep(.004, .007, abs(q.y - lip))) * (1. - smoothstep(.22, .235, s)) * smoothstep(0., .15, vExtra.x);
-    #if STYLE == 1
+#if STYLE == 1
     // 面の粗い画風に筋を描くと、面の境でのこぎりの歯のように見える
     vec3 baleen = vec3(.12, .08, .07);
 #else
@@ -293,8 +296,10 @@ void main() {
 #endif
   color += ECHO_COLOR * echoBand(vWorld) * (.4 + 2.4 * pow(clamp(1. - dot(N, V), 0., 1.), 2.));
   color = mix(color, vec3(.3, .9, 1.) * 1.8, vExtra.y * step(.5, vFin.w));
+  if (vWorld.y < 0.) color *= 1. + caustic(vWorld) * (1. - cloudShadow(vWorld)) * 1.6 * clamp(N.y, 0., 1.);
   float kept = riftKept(vWorld);
-  outColor = vec4(applyFog(color, vWorld) + riftGlow(kept), 1);
+  vec3 shown = seeThroughSurface(vWorld, color);
+  outColor = vec4(applyFog(color, shown) + riftGlow(kept), 1);
   // 微分は discard の後だと値が定まらないので、最後に捨てる
   if (kept < 0.) discard;
   if (vOpacity < 1. && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) >= vOpacity) discard;
