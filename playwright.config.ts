@@ -7,6 +7,7 @@ export default defineConfig({
   testDir: 'e2e',
   // SwiftShader での描画は CPU を使い切るので、並列にすると時間切れになる
   workers: 1,
+  fullyParallel: true,
   timeout: 90_000,
   expect: { timeout: 30_000 },
   use: {
