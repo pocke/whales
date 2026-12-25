@@ -10,7 +10,7 @@ import {
 } from '../sim/cloudMaps';
 import { CLOUD_SWELL, cloudSpaceOffset } from '../sim/clouds';
 import type { World } from '../sim/world';
-import { cloudBaker } from './cloudBaker';
+import { BAKE_WAIT, cloudBaker } from './cloudBaker';
 import type { CloudsView } from './clouds';
 import { COMMON } from './glsl';
 import { FULL_SCREEN_VERTEX, fullScreenTriangle, shader, type Lighting } from './material';
@@ -191,7 +191,7 @@ in vec2 vUv;
 out vec4 outColor;
 
 void main() {
-  vec3 scene = texelFetch(sceneColor, ivec2(gl_FragCoord.xy), 0).rgb;
+  vec4 scene = texelFetch(sceneColor, ivec2(gl_FragCoord.xy), 0);
   vec2 ndc = vUv * 2. - 1.;
   float stretch = length(vec3((ndc.x + lens.z) / lens.x, (ndc.y + lens.w) / lens.y, -1.));
   float here = min(sceneZ(ivec2(gl_FragCoord.xy)) * stretch / 1000., 60.);
@@ -213,7 +213,8 @@ void main() {
     }
   }
   vec4 cloud = sum / total;
-  outColor = vec4(scene * (1. - cloud.a) + cloud.rgb, 1.);
+  // alpha は裂け目の合成が使う被覆率。打ち抜いた所にも雲は重なるので、雲の分を足す
+  outColor = scene * (1. - cloud.a) + cloud;
 }`;
 
 const half = () =>
@@ -235,6 +236,12 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
   const volumeCenter = { x: 0, z: 0 };
   let baking = false;
   let built = false;
+
+  /** カメラの位置を、雲の配置の座標にする */
+  const cloudPosition = (view: THREE.Camera) => {
+    const offset = cloudSpaceOffset(world.origin, world.clock.weatherSeconds);
+    return { offset, x: view.position.x + offset.x, z: view.position.z + offset.z };
+  };
 
   function updateVolume(x: number, z: number) {
     if (baking || !outdated(x, z, world.clouds.revision, performance.now() / 1000)) return;
@@ -309,6 +316,33 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
     object: new THREE.Group(),
     // 前の結果を 9 割残すので、32 回で最初の画の寄与が 4% を切る
     settleFrames: 32,
+    restart() {
+      valid = false;
+    },
+    async warmUp(renderer, view) {
+      // 前の合成で履歴を入れ替えたまま描くと、描き先と同じテクスチャを読む
+      resolve.historyColor.value = history.textures[0]!;
+      resolve.historyInfo.value = history.textures[1]!;
+      for (const [scene, target] of [[marchScene, raw], [resolveScene, next], [compositeScene, output]] as const) {
+        renderer.setRenderTarget(target);
+        const compiling = renderer.compileAsync(scene, screen);
+        renderer.setRenderTarget(null);
+        await compiling;
+        // ドライバによっては最初に描くときにも止まるので、1 パスずつ別のフレームで描いておく
+        renderer.setRenderTarget(target);
+        renderer.render(scene, screen);
+        renderer.setRenderTarget(null);
+        await new Promise(requestAnimationFrame);
+      }
+      compiled = true;
+      // 格子と雑音が Worker から届く前の合成は雲を描かないので、届くまで待つ。届かなくても切り替えは進める
+      const deadline = performance.now() + BAKE_WAIT;
+      do {
+        const { x, z } = cloudPosition(view);
+        updateVolume(x, z);
+        await new Promise(requestAnimationFrame);
+      } while ((baking || !noiseReady()) && performance.now() < deadline);
+    },
     update(state: World) {
       world = state;
     },
@@ -319,9 +353,7 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
       }
     },
     composite(renderer, view, source) {
-      const offset = cloudSpaceOffset(world.origin, world.clock.weatherSeconds);
-      const x = view.position.x + offset.x;
-      const z = view.position.z + offset.z;
+      const { offset, x, z } = cloudPosition(view);
       updateVolume(x, z);
       if (!compiled) {
         compiled = true;

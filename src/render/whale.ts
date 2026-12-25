@@ -12,6 +12,7 @@ import { tuskAxis } from '../whale/tusk';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
 import { orientBody } from './orientation';
+import { RIFT_CLIP_PARS } from './riftClip';
 import { styleDefines, type StyleId } from './style';
 
 /** 描く 1 頭。位置は world.origin からの相対座標 */
@@ -152,6 +153,7 @@ void main() {
 const fragmentShader = (species: SpeciesId) => /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 ${COMMON}
+${RIFT_CLIP_PARS}
 ${skinGlsl(species)}
 uniform float bodyLength, eyeRadius;
 uniform vec3 backColor, bellyColor, midColor, scarColor;
@@ -252,8 +254,10 @@ void main() {
   color += sunColor * step(0., l) * (pow(nh, 45.) * .08 + pow(nh, 160.) * .07);
 #endif
   color = mix(color, sunColor * .4 + ambientColor * .5, eye * glint);
-  outColor = vec4(applyFog(color, vWorld), 1);
+  float kept = riftKept(vWorld);
+  outColor = vec4(applyFog(color, vWorld) + riftGlow(kept), 1);
   // 微分は discard の後だと値が定まらないので、最後に捨てる
+  if (kept < 0.) discard;
   if (vOpacity < 1. && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) >= vOpacity) discard;
 }`;
 

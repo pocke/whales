@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RING_LIFE, type Ring, type RingKind } from '../sim/chorus';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
+import { RIFT_CLIP_PARS } from './riftClip';
 import { styleDefines, type StyleId } from './style';
 
 const KINDS: RingKind[] = ['call', 'reply', 'toward', 'distant'];
@@ -34,7 +35,8 @@ void main() {
     view.xy += corner * radius;
   }
   vUv = corner;
-  vWorld = world;
+  // 裂け目で画素ごとに切るので、板の上の実際の位置を渡す
+  vWorld = cameraPosition + view.xyz * mat3(viewMatrix);
   vRing = iRing;
   gl_Position = projectionMatrix * view;
   #include <logdepthbuf_vertex>
@@ -43,6 +45,7 @@ void main() {
 const fragmentShader = /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 ${COMMON}
+${RIFT_CLIP_PARS}
 in vec2 vUv;
 in vec3 vWorld;
 flat in vec4 vRing;
@@ -83,7 +86,7 @@ void main() {
   if (kind == 2.) alpha = min(alpha * 1.4, .9);
   if (kind == 3.) alpha *= .55;
   alpha *= smoothstep(0., .06, age) * (1. - smoothstep(.45, 1., age)) * step(d, 1.);
-  if (alpha < .004) discard;
+  if (alpha < .004 || riftKept(vWorld) < 0.) discard;
   outColor = vec4(applyFog(color, mix(cameraPosition, vWorld, .35)), alpha);
 }`;
 

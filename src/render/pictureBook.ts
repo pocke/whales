@@ -7,6 +7,7 @@ import type { WhaleMeshes } from '../whale/loadMesh';
 import { createClouds } from './clouds';
 import { createLighting } from './material';
 import { createRings } from './rings';
+import { createRiftClip } from './riftClip';
 import { createSky } from './sky';
 import { createSpouts } from './spouts';
 import type { StyleId } from './style';
@@ -19,22 +20,28 @@ export function createPictureBook(
   meshes: WhaleMeshes,
   terrainSource: TerrainSource,
   style: StyleId,
+  chorus: Chorus,
 ) {
   const scene = new THREE.Scene();
-  const lighting = createLighting(style);
+  const clip = createRiftClip();
+  const lighting = { ...createLighting(style), ...clip };
   const whales = createWhaleView(lighting, style, meshes);
   const spouts = createSpouts(lighting, style);
   const rings = createRings(lighting, style);
   const terrain = createTerrainView(lighting, style, terrainSource);
   const sky = createSky(lighting, style);
   const clouds = createClouds(lighting, style);
-  scene.add(sky.mesh, terrain.object, clouds.object, whales.object, spouts.object, rings.object);
+  /** 裂け目の面で切って描く物。裂け目の奥にある分は、窓の外からも見える */
+  const clipped = new THREE.Group().add(whales.object, spouts.object, rings.object);
+  scene.add(sky.mesh, terrain.object, clouds.object, clipped);
 
   const own = createInstance(player());
   const instances = new WeakMap<Npc, WhaleInstance>();
   const list: WhaleInstance[] = [];
   return {
     scene,
+    clip,
+    clipped,
     tonemap: style === 'realistic',
     settleFrames: clouds.settleFrames,
     prepare(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
@@ -42,9 +49,11 @@ export function createPictureBook(
       clouds.prepare(renderer, camera);
     },
     composite: clouds.composite,
+    restart: clouds.restart,
+    warmUp: clouds.warmUp,
     warmUpTargets: () => whales.warmUpTargets().add(spouts.warmUpTarget(), rings.warmUpTarget()),
     preload: () => whales.preload(),
-    update(state: World, herd: Herd, chorus: Chorus, camera: THREE.Camera) {
+    update(state: World, herd: Herd, camera: THREE.Camera) {
       own.individual = player();
       let count = 0;
       list[count++] = writePlayer(own, state.whale);
