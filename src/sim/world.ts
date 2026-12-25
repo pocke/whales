@@ -41,6 +41,11 @@ export function stepWorld(world: World, controls: Controls, frameTime: number, f
   world.time += dt;
   stepClock(world.clock, dt);
   stepSkies(world, dt, floor);
+  rebase(world);
+}
+
+/** クジラが原点から離れたら、原点を近くへ移す */
+export function rebase({ whale, origin }: World): void {
   const { x, z } = whale.position;
   if (Math.abs(x) <= REBASE_DISTANCE && Math.abs(z) <= REBASE_DISTANCE) return;
   const shift = {
@@ -56,7 +61,7 @@ export function stepWorld(world: World, controls: Controls, frameTime: number, f
 /** 雲の量はこの刻みで変える。粗いと雲が目に見える大きさで現れる */
 const AMOUNT_STEP = 0.01;
 
-function stepSkies(world: World, dt: number, floor: FloorHeight): void {
+export function stepSkies(world: World, dt: number, floor: FloorHeight): void {
   const { weatherSeconds, hour } = world.clock;
   const { weather, whale, origin } = world;
   stepWeather(weather, weatherSeconds, dt);

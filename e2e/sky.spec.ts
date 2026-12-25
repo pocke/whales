@@ -47,6 +47,8 @@ for (const [number, style] of STYLES.entries()) {
     await play(page, `?style=${number}&debug&weather=clear&time=0&aurora`);
     await page.locator('#open-menu').click();
     await page.locator('#debug-meteor').click();
+    // 開いてから 0.3 秒以内の Esc は無視される
+    await page.waitForTimeout(300);
     await page.keyboard.press('Escape');
     await expect(page.locator('body')).toHaveAttribute('data-screen', 'playing');
     // 流れ星はメニューを閉じてから 1 秒ほどで消える

@@ -26,16 +26,18 @@ import { summonAurora, summonShootingStar } from './sim/nightSky';
 import { createTerrain, SEA_LEVEL } from './sim/terrain';
 import { findStart, overrideStart, placeAt } from './sim/terrainStart';
 import { setHour } from './sim/time';
+import { gatherSleepers } from './sim/sleepCompany';
 import { cameraFloorAt } from './sim/water';
 import { createWaterStage, stepWaterStage } from './sim/waterStage';
 import { waveHeight } from './sim/terrainWaves';
 import { chooseWeather, rainAt } from './sim/weather';
 import { applyWeatherOptions, cloudDensityAt, createWorld, stepWorld, wakeHerd } from './sim/world';
 import { createAutoCruise } from './ui/autoCruise';
+import { createBedtime } from './ui/bedtime';
 import { createRiftHint } from './ui/riftHint';
 import { loadStyle, saveStyle, styleOfKey } from './styleChoice';
 import { createDebugPanel } from './ui/debug';
-import { parseOptions } from './ui/debugOptions';
+import { loadDrawInterval, parseOptions } from './ui/debugOptions';
 import { INITIAL_SCREEN, isMuffled, nextScreen, type ScreenEvent } from './ui/screen';
 import { createUi } from './ui/ui';
 import { createSelector, loadChoice, saveChoice, type Choice } from './whale/choice';
@@ -49,12 +51,14 @@ const canvas = document.getElementById('view') as HTMLCanvasElement;
 const storage = () => window.localStorage;
 const riftHint = createRiftHint(canvas);
 const options = parseOptions(location.search);
+const drawInterval = loadDrawInterval(storage);
 // デバッグ中は、天気と夜の並びを毎回同じにする
 const world = createWorld(Number(query.get('sky') ?? (options.debug ? 0 : Date.now())));
 const style = loadStyle(storage, query.get('style'));
 let stage: ReturnType<typeof createStyleStage> | undefined;
 function requestStyle(next: StyleId) {
-  if (!stage) return;
+  // 眠る長さを数字キーで選べるように、眠る画面でも切り替えない
+  if (!stage || screen.name === 'bed' || screen.name === 'sleeping') return;
   stage.requestStyle(next);
   riftHint(stage.rift.phase === 'preparing');
   saveStyle(storage, next);
@@ -144,6 +148,12 @@ const photo = createPhotoMode(canvas, {
   capture: (scale) => capture(scale),
 });
 
+const bedtime = createBedtime(world, camera, seabed, cameraFloor, {
+  screen: () => screen.name,
+  dispatch: (event) => dispatch(event),
+  release: () => input.exitLock(),
+});
+
 function openPhoto() {
   if (screen.name !== 'playing') return;
   input.exitLock();
@@ -199,6 +209,7 @@ addEventListener(
     if (event.code !== 'Escape' || screen.name === 'playing' || screen.name === 'title') return;
     event.stopPropagation();
     event.preventDefault();
+    if (screen.name === 'sleeping') return bedtime.interrupt();
     // Pointer Lock を解除する Esc がメニューを開いた直後に届くブラウザがあっても、閉じないようにする
     if (event.repeat || (screen.name === 'menu' && performance.now() - menuOpened < 300)) return;
     dispatch('back');
@@ -237,6 +248,7 @@ const ui = createUi({
   },
   openPhoto,
   toggleAuto: cruise.toggle,
+  openSleep: bedtime.open,
   back: () => dispatch('back'),
   chooseWhale,
   chooseStyle(next) {
@@ -312,7 +324,7 @@ function start() {
   const rifts = (stage = createStyleStage({
     renderer,
     createView: (next) =>
-      createPictureBook(() => player, meshes, terrainSource, next, water, chorus, ability.abilities, () => photo.hidesWhale),
+      createPictureBook(() => player, meshes, terrainSource, next, water, chorus, ability.abilities, () => photo.hidesWhale, bedtime.sleep),
     load: (next) => meshes.load(player.species, player.variant, next === 'lowPoly' ? 'lowPoly' : 'near'),
     initial: style,
     floor: seabed,
@@ -362,11 +374,23 @@ function start() {
 
   const started = performance.now();
   let last = performance.now();
+  let drawn = -Infinity;
   const frame = (now: number) => {
-    const dt = Math.min(Math.max(0, now - last) / 1000, MAX_DT);
+    const elapsed = Math.max(0, now - last) / 1000;
+    const dt = Math.min(elapsed, MAX_DT);
     last = now;
     const { name, from } = screen;
-    if (name === 'playing' || name === 'title' || (name === 'settings' && from === 'title')) {
+    const resting = name === 'sleeping' && bedtime.rest(elapsed, rifts.rift.phase === 'idle', player);
+    if (resting) {
+      observe(surroundings, world, camera);
+      stepHerd(herd, surroundings, dt, floor);
+      gatherSleepers(bedtime.sleep, herd, world, player, seabed, dt);
+      wakeHerd(world, herd, floor);
+      stepChorus(chorus, herd, surroundings, dt);
+      relayVoices(chorus.sounds, dt);
+      for (const sound of stepWaterStage(water, world, herd, player.length, dt)) audio.playEffect(sound.name, sound);
+      needsRender = true;
+    } else if (name === 'playing' || name === 'title' || name === 'sleeping' || (name === 'settings' && from === 'title')) {
       const { mouseSensitivity, touchSensitivity, invertY } = settings.values;
       const read =
         name === 'playing'
@@ -381,7 +405,7 @@ function start() {
       applyPlayerInput(world.whale, camera, played);
       stepWorld(world, rifts.drive(world, dt) ?? played, dt, seabed);
       const freeLook = !rifts.busy && (played.lookingAround || cruise.holdsCamera);
-      const cameraInput = { freeLook, title: name !== 'playing' && !rifts.busy };
+      const cameraInput = { freeLook, title: name !== 'playing' && name !== 'sleeping' && !rifts.busy };
       stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);
@@ -427,7 +451,8 @@ function start() {
     });
     photo.step(dt);
     if (needsRender) settling = rifts.settleFrames;
-    if (settling > 0) {
+    if (settling > 0 && now - drawn >= drawInterval) {
+      drawn = now;
       draw();
       needsRender = false;
       settling--;
