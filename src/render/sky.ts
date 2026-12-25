@@ -258,15 +258,21 @@ function writeSeaGlow(lighting: Lighting, state: World, herd: Herd, eye: { x: nu
   };
   const { position } = state.whale;
   under(position.x, position.z, Math.max(0, position.y - SEA_LEVEL), 1);
-  for (const point of state.sky.trail) {
-    add(point.x - origin.x, point.z - origin.z, 24 + point.age * 2, point.strength * (1 - point.age / TRAIL_LIFE));
-  }
+  // 枠が足りないときに、他のクジラの跡から落ちる順に並べる
+  const wake = (others: boolean) => {
+    for (const point of state.sky.trail) {
+      if (!!point.other !== others) continue;
+      add(point.x - origin.x, point.z - origin.z, 24 + point.age * 2, point.strength * (1 - point.age / TRAIL_LIFE));
+    }
+  };
+  wake(false);
   for (const pod of herd.pods) {
     for (const whale of pod.whales) {
       const altitude = Math.max(0, whale.position.y - SEA_LEVEL);
       under(whale.position.x - origin.x, whale.position.z - origin.z, altitude, whale.opacity);
     }
   }
+  wake(true);
   lighting.seaGlowCount.value = count;
 
   const spots = lighting.seaGlow.value;

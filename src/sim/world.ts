@@ -1,7 +1,8 @@
 import { cloudDensity, cloudSpaceOffset, createCloudField, setCloudAmount, type CloudField } from './clouds';
+import type { Herd } from './herd';
 import { createWhale, forwardVector, MAX_DT, stepWhale, type Controls, type FloorHeight, type WhaleState } from './flight';
 import { smoothstep } from './math';
-import { createNightSky, skimStrength, stepNightSky, summonAurora, type NightSky } from './nightSky';
+import { createNightSky, skimStrength, touchSea, stepNightSky, summonAurora, type NightSky } from './nightSky';
 import { SEA_LEVEL } from './terrain';
 import { createClock, stepClock, type Clock } from './time';
 import { daylight } from './timeLight';
@@ -70,6 +71,23 @@ function stepSkies(world: World, dt: number, floor: FloorHeight): void {
     clearness: 1 - smoothstep((overcastAt(weather.overcast, whale.position.y - SEA_LEVEL) - 0.1) / 0.5),
     touch: skim > 0 && floor(x, z) <= SEA_LEVEL ? { x, z, strength: skim } : null,
   });
+}
+
+/** これより遠いクジラの跡は、画面で見分けられない */
+const WAKE_RANGE = 500;
+
+/** 海をかすめて泳ぐ他のクジラの下にも、光る跡を残す */
+export function wakeHerd(world: World, herd: Herd, floor: FloorHeight): void {
+  const { origin, whale, sky } = world;
+  for (const pod of herd.pods) {
+    for (const { position, opacity } of pod.whales) {
+      const strength = skimStrength(position.y - SEA_LEVEL) * opacity;
+      const away = Math.hypot(position.x - origin.x - whale.position.x, position.z - origin.z - whale.position.z);
+      if (strength > 0 && away < WAKE_RANGE && floor(position.x, position.z) <= SEA_LEVEL) {
+        touchSea(sky, position.x, position.z, strength, true);
+      }
+    }
+  }
 }
 
 /** 世界を止めている間に天気を指定し直したときは、移り変わりを待たずに切り替える */

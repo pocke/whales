@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { createCamera, stepCamera } from './camera';
 import { addCloud, cloudSpaceOffset } from './clouds';
 import { NO_CONTROLS } from './flight';
-import { summonAurora } from './nightSky';
-import { applyWeatherOptions, cloudDensityAt, createWorld, REBASE_DISTANCE, refreshWeather, stepWorld } from './world';
+import { createHerd, type Herd } from './herd';
+import { summonAurora, touchSea } from './nightSky';
+import { SEA_LEVEL } from './terrain';
+import { applyWeatherOptions, cloudDensityAt, createWorld, REBASE_DISTANCE, refreshWeather, stepWorld, wakeHerd } from './world';
 
 describe('floating origin', () => {
   it('keeps world positions and the camera offset when the origin moves', () => {
@@ -99,5 +101,37 @@ describe('weather and night sky', () => {
     expect(skim(14, 0)).toBe(1);
     expect(skim(300, 0)).toBe(0);
     expect(skim(14, 5)).toBe(0);
+  });
+});
+
+describe('wakes of the other whales', () => {
+  const herdAt = (...positions: [x: number, altitude: number][]): Herd => {
+    const herd = createHerd(1);
+    const whales = positions.map(([x, altitude]) => ({ position: { x, y: SEA_LEVEL + altitude, z: 0 }, opacity: 1 }));
+    herd.pods = [{ whales } as unknown as Herd['pods'][number]];
+    return herd;
+  };
+  const sea = () => SEA_LEVEL - 50;
+
+  it('lights the sea where a whale of a pod skims it', () => {
+    const world = createWorld();
+    wakeHerd(world, herdAt([100, 10]), sea);
+    expect(world.sky.trail).toMatchObject([{ x: 100, z: 0, strength: 1 }]);
+  });
+
+  it('leaves no wake high up, over land or far from the player', () => {
+    const world = createWorld();
+    wakeHerd(world, herdAt([100, 200], [5000, 10]), sea);
+    wakeHerd(world, herdAt([100, 10]), () => SEA_LEVEL + 3);
+    expect(world.sky.trail).toEqual([]);
+  });
+
+  it('does not push out the wake of the player', () => {
+    const world = createWorld();
+    for (let i = 0; i < 20; i++) touchSea(world.sky, -100 - i * 30, 0, 1);
+    const own = world.sky.trail.map((point) => point.x);
+    for (let i = 0; i < 40; i++) wakeHerd(world, herdAt([i * 10 - 200, 10]), sea);
+    expect(world.sky.trail.map((point) => point.x)).toEqual(expect.arrayContaining(own));
+    expect(world.sky.trail.length).toBeLessThanOrEqual(32);
   });
 });

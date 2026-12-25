@@ -37,6 +37,7 @@ export const skimStrength = (altitude: number) => 1 - smoothstep((altitude - 25)
 export const TRAIL_LIFE = 9;
 // 最高速で TRAIL_LIFE 秒進む距離を、途切れずに残せる数
 const TRAIL_POINTS = 20;
+const OTHER_TRAIL_POINTS = 12;
 /** この距離ぶん離れるまでは、同じ点を光らせ直す */
 const TRAIL_STEP = 14;
 
@@ -46,6 +47,8 @@ export interface Touch {
   z: number;
   strength: number;
   age: number;
+  /** プレイヤー以外のクジラの跡 */
+  other?: true;
 }
 
 export interface NightSky {
@@ -112,16 +115,17 @@ export function summonAurora(sky: NightSky, toward: { x: number; z: number }, st
   sky.summoned = { strength: clamp(strength, 0, 1), left: SUMMONED_SECONDS };
 }
 
-/** 海に触れた場所を青く光らせる。x と z は世界座標 */
-export function touchSea(sky: NightSky, x: number, z: number, strength: number): void {
+/** 海に触れた場所を青く光らせる。x と z は世界座標。他のクジラの跡は、プレイヤーの跡を押し出さない */
+export function touchSea(sky: NightSky, x: number, z: number, strength: number, other = false): void {
   const near = sky.trail.find((point) => Math.hypot(point.x - x, point.z - z) < TRAIL_STEP);
   if (near) {
     near.strength = Math.max(strength, near.strength);
     near.age = 0;
     return;
   }
-  if (sky.trail.length >= TRAIL_POINTS) sky.trail.shift();
-  sky.trail.push({ x, z, strength, age: 0 });
+  const same = sky.trail.filter((point) => !!point.other === other);
+  if (same.length >= (other ? OTHER_TRAIL_POINTS : TRAIL_POINTS)) sky.trail.splice(sky.trail.indexOf(same[0]), 1);
+  sky.trail.push({ x, z, strength, age: 0, ...(other && { other }) });
 }
 
 /** オーロラの向きを変える速さ (rad/s) */

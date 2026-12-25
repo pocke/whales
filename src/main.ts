@@ -22,7 +22,7 @@ import { createTerrain, SEA_LEVEL } from './sim/terrain';
 import { findStart, overrideStart, placeAt } from './sim/terrainStart';
 import { setHour } from './sim/time';
 import { chooseWeather, rainAt } from './sim/weather';
-import { applyWeatherOptions, cloudDensityAt, createWorld, stepWorld } from './sim/world';
+import { applyWeatherOptions, cloudDensityAt, createWorld, stepWorld, wakeHerd } from './sim/world';
 import { loadStyle, saveStyle, styleOfKey } from './styleChoice';
 import { createDebugPanel } from './ui/debug';
 import { parseOptions } from './ui/debugOptions';
@@ -281,6 +281,7 @@ function start() {
       stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);
+      wakeHerd(world, herd, floor);
       stepChorus(chorus, herd, surroundings, dt);
       relayVoices(chorus.sounds, dt);
       world.whale.position.x += herd.nudge.x;
