@@ -95,7 +95,10 @@ describe('createWhaleView', () => {
 
   it('has a material ready to compile for every species and variant before any whale is drawn', () => {
     const view = createWhaleView(lighting(), 'pictureBook', loadedMeshes());
-    const prepared = view.compileTargets().children.map((child) => (child as THREE.Mesh).material);
+    const targets = view.compileTargets().children as THREE.Mesh[];
+    const prepared = targets.map((child) => child.material);
+    // three は normal 属性の有無でも別のシェーダーを作る
+    expect(targets.every((child) => child.geometry.hasAttribute('normal'))).toBe(true);
     view.draw([whale], viewpoint);
     expect(prepared).toHaveLength(7);
     expect(prepared).toContain((view.object.children[0] as THREE.Mesh).material);

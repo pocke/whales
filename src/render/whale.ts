@@ -420,6 +420,7 @@ export function createWhaleView(lighting: Lighting, style: StyleId, meshes: Whal
     compileTargets() {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+      geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9), 3));
       return new THREE.Group().add(...variants.map((_, i) => new THREE.Mesh(geometry, materialAt(i))));
     },
     dispose() {
