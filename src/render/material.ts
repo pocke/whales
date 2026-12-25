@@ -35,6 +35,8 @@ export function createLighting(style: StyleId = 'pictureBook') {
     seaGlowCount: { value: 0 },
     /** seaGlow を全部含む円。xy: 中心, z: 半径 */
     seaGlowBounds: { value: new THREE.Vector3() },
+    echoWave: { value: new THREE.Vector4() },
+    echoAim: { value: new THREE.Vector4() },
     waterLevel: { value: 0 },
     waterTime: { value: 0 },
     causticMap: { value: causticTexture() },

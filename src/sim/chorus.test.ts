@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SpeciesId } from '../whale/species';
-import { callOut, createChorus, PLAYER_CALL_INTERVAL, SONG_REST, stepChorus, VOICES, type Chorus, type Sound } from './chorus';
+import { callOut, createChorus, PLAYER_CALL_INTERVAL, singOut, SONG_REST, stepChorus, VOICES, type Chorus, type Sound } from './chorus';
 import { createHerd, createSurroundings, stepHerd, type Herd, type Surroundings } from './herd';
 
 const DT = 1 / 20;
@@ -172,6 +172,47 @@ describe('calling', () => {
     expect(heard.map((s) => s.kind)).toEqual(['reply']);
     expect(chorus.rings.some((r) => r.kind === 'reply')).toBe(true);
     expect(pod.drawnUntil).toBeLessThanOrEqual(herd.time);
+  });
+
+  it('answers a long song of the player with songs from humpbacks within hearing', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'humpback', 900);
+    chorus.turns.set(pod, Infinity);
+    expect(singOut(chorus, herd, around, 7)).toBe(true);
+    expect(chorus.sounds).toEqual([expect.objectContaining({ kind: 'song', species: 'humpback', follow: around.player })]);
+    chorus.sounds.length = 0;
+    expect(singOut(chorus, herd, around, 7)).toBe(false);
+    const heard = listen(chorus, herd, around, 30);
+    expect(heard.map((s) => s.kind)).toEqual(['song']);
+    expect(pod.drawnUntil).toBeGreaterThan(herd.time);
+  });
+
+  it('gets no song back from humpbacks out of hearing', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'humpback', VOICES.humpback.range + 300);
+    chorus.turns.set(pod, Infinity);
+    singOut(chorus, herd, around, 7);
+    chorus.sounds.length = 0;
+    expect(listen(chorus, herd, around, 30)).toEqual([]);
+  });
+
+  it('still answers a call made while a song is awaited', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'humpback', 900);
+    chorus.turns.set(pod, Infinity);
+    singOut(chorus, herd, around, 7);
+    callOut(chorus, herd, around, 7);
+    expect(chorus.pending.map((p) => p.kind)).toContain('reply');
+  });
+
+  it('is answered by the nearest pods first', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'humpback', 300);
+    const moved = (by: number) => ({
+      ...pod,
+      position: { ...pod.position, x: pod.position.x + by },
+      whales: pod.whales.map((w) => ({ ...w, position: { ...w.position, x: w.position.x + by } })),
+    });
+    const far = [900, 800, 700, 600].map(moved);
+    herd.pods = [...far, pod];
+    singOut(chorus, herd, around, 7);
+    expect(chorus.pending.map((p) => p.pod)).toContain(pod);
   });
 });
 

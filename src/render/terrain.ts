@@ -213,6 +213,12 @@ void main() {
   // もやは面どうしの明るさの差も消すので、もやの後にも平らな地面との差を掛ける
   hazy *= 1. + clamp(dot(shadingNormal, sunDir) - sunDir.y, -.6, .3) * .28 * lit * smoothstep(1500., 7000., dist);
 #endif
+  // 音の波には、等高線で形が浮かぶ
+  if (echoAim.w > 0.) {
+    float contour = h / 30.;
+    float line = 1. - smoothstep(0., 1.6, abs(fract(contour + .5) - .5) / max(fwidth(contour), 1e-4));
+    hazy += ECHO_COLOR * echoBand(vWorld) * (.25 + 1.5 * line);
+  }
   outColor = vec4(hazy, 1);
 }`;
 

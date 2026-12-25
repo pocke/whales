@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createLighting } from '../src/render/material';
+import { createMotes } from '../src/render/motes';
 import { createRenderer } from '../src/render/renderer';
 import { createSplash } from '../src/render/splash';
 import { createRings } from '../src/render/rings';
@@ -8,6 +9,7 @@ import { STYLES } from '../src/render/style';
 import { createUnderwater } from '../src/render/underwater';
 import { createWhaleView, type WhaleInstance } from '../src/render/whale';
 import { buildWhaleMesh } from '../src/whale/buildMesh';
+import { createAbilities } from '../src/sim/ability';
 import { createChorus } from '../src/sim/chorus';
 import { createSeabed } from '../src/sim/seabed';
 import { createSpoutPool } from '../src/sim/spouts';
@@ -38,6 +40,8 @@ const blows = createSpoutPool();
 blows[0].start = 0;
 const [ring] = createChorus(1).rings;
 ring.start = 0;
+const { motes: grains } = createAbilities(1);
+Object.assign(grains[0], { born: 0, life: 2, size: 1 });
 
 const fx = createWaterFx();
 for (const y of [1, -1]) stepWaterFx(fx, [{ id: 0, x: 0, y, z: 0, vy: -10, length: 14 }], 0.1);
@@ -58,7 +62,9 @@ for (const style of STYLES) {
   underwater.update(createWorld(), diver);
   const rings = createRings(lighting, style);
   rings.draw([ring], 1, { x: 0, z: 0 }, { x: 0, y: 0, z: 40 });
-  const scene = new THREE.Scene().add(view.object, spouts.object, splash.object, underwater.object, rings.object);
+  const motes = createMotes(lighting, style);
+  motes.draw(grains, 1, { x: 0, z: 0 });
+  const scene = new THREE.Scene().add(view.object, spouts.object, splash.object, underwater.object, rings.object, motes.object);
   scene.traverseVisible((object) => void (drawn += object instanceof THREE.Mesh ? 1 : 0));
   renderer.render({ scene }, { position: { x: 0, y: 0, z: 40 }, target: { x: 0, y: 0, z: 0 } } as never);
 }

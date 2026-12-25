@@ -258,7 +258,17 @@ void main() {
 
   if (seaDarkness > 0.) color += seaLight(p, surf, dist);
 
-  outColor = vec4(applyFog(color, vWorld), 1);
+  vec3 shaded = applyFog(color, vWorld);
+  // 音の波には、波紋と、海底の等高線が浮かぶ
+  if (echoAim.w > 0.) {
+    float ripple = length(vWorld - echoWave.xyz) / 60.;
+    float contour = h / 30.;
+    float line = max(
+      1. - smoothstep(0., 1.6, abs(fract(ripple + .5) - .5) / max(fwidth(ripple), 1e-4)),
+      1. - smoothstep(0., 1.6, abs(fract(contour + .5) - .5) / max(fwidth(contour), 1e-4)));
+    shaded += ECHO_COLOR * echoBand(vWorld) * (.14 + .8 * line);
+  }
+  outColor = vec4(shaded, 1);
 }`;
 
 /** 海面。海があるチャンクの上にだけ、高さの層を共有して張る。裏側も描く */

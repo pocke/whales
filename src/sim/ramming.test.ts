@@ -84,4 +84,3 @@ describe('a player who is suddenly larger than the room between the whales', () 
     expect(apart()).toBeGreaterThan(gap() * 0.95);
   });
 });
-

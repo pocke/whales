@@ -1,4 +1,5 @@
 import './ui/style.css';
+import { createAbilityControls } from './abilityControls';
 import { createAudio } from './audio/audio';
 import { createRelay } from './audio/relay';
 import { loadLanguage, saveLanguage } from './i18n/language';
@@ -21,6 +22,7 @@ import { createHerd, createSurroundings, observe, stepHerd } from './sim/herd';
 import { createSettings } from './settings/settings';
 import { applyPlayerInput, IDLE_INPUT, tuneInput } from './sim/input';
 import { wrapAngle } from './sim/math';
+import { summonAurora, summonShootingStar } from './sim/nightSky';
 import { createTerrain, SEA_LEVEL } from './sim/terrain';
 import { findStart, overrideStart, placeAt } from './sim/terrainStart';
 import { setHour } from './sim/time';
@@ -76,7 +78,24 @@ const camera = createCamera(world.whale, cameraScaleFor(SPECIES[player.species].
 const herd = createHerd(Number(query.get('herd') ?? Date.now()));
 const surroundings = createSurroundings(player.length, player.species);
 const chorus = createChorus(Number(query.get('herd') ?? Date.now()));
-if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, chorus, requestStyle, styles: STYLES } });
+const ability = createAbilityControls({
+  context: {
+    world,
+    herd,
+    around: surroundings,
+    sky: {
+      summonAurora: (toward, strength) => summonAurora(world.sky, toward, strength),
+      summonShootingStar: () => summonShootingStar(world.sky),
+    },
+    get tusk() {
+      return player.tusk;
+    },
+  },
+  chorus,
+  isPlaying: () => screen.name === 'playing',
+  voice: () => choice.seed,
+});
+if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, chorus, abilities: ability.abilities, requestStyle, styles: STYLES } });
 const meshes = createWhaleMeshes();
 /** 初めて描くクジラで止まらないように済ませておく準備 */
 let warmed: Promise<unknown> = Promise.resolve();
@@ -147,6 +166,7 @@ const dispatch = (event: ScreenEvent) => {
   if (screen.name !== 'playing') {
     input.releaseAll();
     touch.releaseAll();
+    ability.button.cancel();
   }
   audio.setMuffled(isMuffled(screen));
   ui.show(screen);
@@ -199,6 +219,7 @@ const ui = createUi({
   },
   openMenu,
   call,
+  ability: ability.button,
   isPointerLocked: () => document.pointerLockElement === canvas,
   toTitle: () => dispatch('toTitle'),
   chooseLanguage(language) {
@@ -287,7 +308,7 @@ function start() {
   const rifts = (stage = createStyleStage({
     renderer,
     createView: (next) =>
-      createPictureBook(() => player, meshes, terrainSource, next, water, chorus, () => photo.hidesWhale),
+      createPictureBook(() => player, meshes, terrainSource, next, water, chorus, ability.abilities, () => photo.hidesWhale),
     load: (next) => meshes.load(player.species, player.variant, next === 'lowPoly' ? 'lowPoly' : 'near'),
     initial: style,
     floor: seabed,
@@ -361,6 +382,7 @@ function start() {
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);
       wakeHerd(world, herd, floor);
+      ability.step(dt);
       stepChorus(chorus, herd, surroundings, dt);
       relayVoices(chorus.sounds, dt);
       world.whale.position.x += herd.nudge.x;

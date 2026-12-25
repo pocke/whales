@@ -67,6 +67,16 @@ describe('swimming with a pod', () => {
     expect(pod.company).toBeDefined();
   });
 
+  it('stops another pod from matching once one has accepted the player', () => {
+    const { herd, around, pod } = scene('orca');
+    swim(herd, around, 30);
+    expect(pod.company).toBeDefined();
+    const other = { ...pod, company: undefined, near: 6, whales: pod.whales.map((w) => ({ ...w, position: { ...w.position } })) };
+    herd.pods.push(other);
+    swim(herd, around, 1);
+    expect(other.near).toBe(0);
+  });
+
   it('is not accepted by a pod of another species', () => {
     const { herd, around, pod } = scene('narwhal', 'orca');
     swim(herd, around, 40);
@@ -200,7 +210,7 @@ describe('swimming with a pod', () => {
     const { player } = around;
     player.speed = speed;
     player.yaw += angle;
-    // 45 秒の半ばで、群れのすぐそばを通る
+    // 5 秒後に群れのすぐそばを通る
     player.x = pod.position.x - Math.cos(player.yaw) * speed * 5 + 30;
     player.z = pod.position.z - Math.sin(player.yaw) * speed * 5 + 30;
     let joined = false;
@@ -247,7 +257,6 @@ describe('swimming with a pod', () => {
     expect(together).toBeGreaterThan(12);
     expect(closest).toBeLessThan(2);
     expect(closest).toBeGreaterThan(0.95);
-    console.log('SHOVE', species, shove.toFixed(2), closest.toFixed(2), together.toFixed(1));
     expect(shove).toBeLessThan(2);
   });
 

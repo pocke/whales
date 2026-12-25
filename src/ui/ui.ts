@@ -19,7 +19,7 @@ import { fillSettings } from './settingsView';
 import type { createSettings } from '../settings/settings';
 import type { Choice } from '../whale/choice';
 
-type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | 'F' | 'P' | 'O' | '1 – 4' | 'Esc';
+type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | 'F' | 'E' | 'P' | 'O' | '1 – 4' | 'Esc';
 
 const CONTROLS: [MessageKey | KeyName, MessageKey][] = [
   ['W / S', 'speed'],
@@ -27,6 +27,7 @@ const CONTROLS: [MessageKey | KeyName, MessageKey][] = [
   ['mouseKey', 'look'],
   ['Space / Shift', 'lift'],
   ['F', 'call'],
+  ['E', 'abilityHelp'],
   ['wheelKey', 'zoom'],
   ['rightDragKey', 'freeLook'],
   ['P', 'photoMode'],
@@ -42,6 +43,7 @@ const TOUCH_CONTROLS: [MessageKey, MessageKey][] = [
   ['twoFingerKey', 'freeLook'],
   ['pinchKey', 'zoom'],
   ['callButtonKey', 'call'],
+  ['abilityButtonKey', 'abilityHelp'],
   ['menuButtonKey', 'pause'],
   ['topButtonsKey', 'photoAndCruise'],
 ];
@@ -53,6 +55,7 @@ export interface UiActions {
   playUnlocked(): void;
   openMenu(): void;
   call(): void;
+  ability: { down(): void; up(): void; cancel(): void };
   isPointerLocked(): boolean;
   toTitle(): void;
   chooseLanguage(language: Language): void;
@@ -102,6 +105,7 @@ export function createUi(actions: UiActions) {
       },
     },
     { id: 'call', label: 'call', icon: ICONS.call, press: () => actions.call() },
+    { id: 'ability', label: 'ability', icon: ICONS.ability, ...actions.ability },
   ];
   fillButtons(element('toolbar'), toolbar.filter((spec) => spec !== undefined), actions.bindHold);
   fillButtons(element('pad-left'), SPEED_BUTTONS, actions.bindHold);
