@@ -14,6 +14,9 @@ function harass(seed: number) {
     Math.hypot(position.x - player.x, position.y - player.y, position.z - player.z);
   let fastest = 0;
   let closest = Infinity;
+  const strength = new Map<number, number>();
+  /** 泳ぎの強さが 1 ティックで変わった量の最大 */
+  let jolt = 0;
   for (let i = 0; i < 600 / DT; i++) {
     const [target] = herd.pods.flatMap((pod) => pod.whales).sort((a, b) => distance(a) - distance(b));
     if (target) {
@@ -33,16 +36,19 @@ function harass(seed: number) {
         const { x, y, z } = whale.position;
         if (before) fastest = Math.max(fastest, Math.hypot(x - before.x, y - before.y, z - before.z) / DT);
         last.set(whale.id, { x, y, z });
+        jolt = Math.max(jolt, Math.abs(whale.swimStrength - (strength.get(whale.id) ?? whale.swimStrength)));
+        strength.set(whale.id, whale.swimStrength);
         closest = Math.min(closest, distance(whale) / minimumGap(whale.individual.length, player.length));
       }
     }
   }
-  return { fastest, closest };
+  return { fastest, closest, jolt };
 }
 
 describe('a player swimming into whales at full speed', () => {
   it.each([1, 2, 3, 4, 5])('makes them swim out of the way instead of flinging them (seed %i)', (seed) => {
-    const { fastest, closest } = harass(seed);
+    const { fastest, closest, jolt } = harass(seed);
+    expect(jolt).toBeLessThan(0.08);
     expect(fastest).toBeLessThan(35);
     expect(closest).toBeGreaterThan(0.95);
   });

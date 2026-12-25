@@ -618,7 +618,7 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
 
   const effort = npc.speed / motion.speed;
   npc.swimPhase += (0.5 + 0.7 * effort + 2 * hard) * dt;
-  npc.swimStrength = 0.8 + 0.2 * effort + 0.5 * hard;
+  npc.swimStrength = approach(npc.swimStrength, 0.8 + 0.2 * effort + 0.5 * hard, dt, 0.3);
 };
 
 /** 母親の少し後ろの横 */
