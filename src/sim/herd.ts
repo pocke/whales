@@ -501,6 +501,19 @@ const DODGE_SPEED = 14;
 const TOP_SPEED = 20;
 /** 重なったプレイヤーからクジラを押し戻す速さの上限 (m/s)。残りはプレイヤーの側をずらす */
 const SHOVE_SPEED = 4;
+/** プレイヤーの側をずらす速さの下限。泳ぐのがこれより速ければ、泳ぐ速さまでずらせる (m/s) */
+const NUDGE_SPEED = 8;
+
+/** 大きい種に替えた直後のような深い重なりは、画面が跳ばないように何フレームかに分けて解く */
+function easeNudge({ nudge }: Herd, { player }: Surroundings, dt: number): void {
+  const length = Math.hypot(nudge.x, nudge.y, nudge.z);
+  const limit = Math.max(NUDGE_SPEED, player.speed) * dt;
+  if (length <= limit) return;
+  nudge.x *= limit / length;
+  nudge.y *= limit / length;
+  nudge.z *= limit / length;
+}
+
 /** プレイヤーの通り道に入っていたら、通り道と直角の向きへ出る速度を out に入れる */
 function dodge(out: Vec3, npc: Npc, { player }: Surroundings): void {
   out.x = out.y = out.z = 0;
@@ -965,6 +978,7 @@ export function stepHerd(herd: Herd, around: Surroundings, dt: number, floor: Fl
     for (const npc of pod.whales) STEER[npc.behavior.kind](herd, pod, npc, around, dt, floor);
   }
   separate(herd, around, dt, floor);
+  easeNudge(herd, around, dt);
   for (const pod of herd.pods) stepSpouts(herd.spouts, pod.whales, herd.time, herd.random);
   fadeAndRemove(herd, around, dt);
 }
