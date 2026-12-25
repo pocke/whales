@@ -12,6 +12,7 @@ import { tuskAxis } from '../whale/tusk';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
 import { orientBody } from './orientation';
+import { RIFT_CLIP_PARS } from './riftClip';
 import { styleDefines, type StyleId } from './style';
 
 /** 描く 1 頭。位置は world.origin からの相対座標 */
@@ -115,13 +116,11 @@ void main() {
   vFinEdge = max(max(f.x * flipperOut, f.y * clamp(abs(p.z) / (.13 * L), 0., 1.)), f.z * dorsalUp);
 
   if (f.w > .5) p += tuskAxis * dot(p - tuskRoot, tuskAxis) * (iShape.w - 1.);
-#if SPECIES == 2
   float pivot = ${HEAD_PIVOT} * L;
   if (p.x > pivot) {
     p.yz *= mix(1., iShape.z, smoothstep(pivot, pivot + .12 * L, p.x));
     p.x = pivot + (p.x - pivot) * iShape.z;
   }
-#endif
   float rise = dorsalUp * parts.y * f.z;
   p.y += rise * (iShape.x - 1.);
   p.x -= rise * dorsalUp * iShape.y;
@@ -154,6 +153,7 @@ void main() {
 const fragmentShader = (species: SpeciesId) => /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 ${COMMON}
+${RIFT_CLIP_PARS}
 ${skinGlsl(species)}
 uniform float bodyLength, eyeRadius;
 uniform vec3 backColor, bellyColor, midColor, scarColor;
@@ -207,6 +207,16 @@ void main() {
   color *= 1. - .6 * clamp(k.line, 0., .8);
 #endif
 
+  float calf = step(vTraits.w, -.5);
+#if SPECIES == 3
+  // シャチの子の白い所は、橙がかった色をしている
+  color *= mix(vec3(1.), vec3(1., .74, .46), calf * clamp(k.light, 0., 1.));
+#elif SPECIES == 4
+  color = mix(color, midColor * vec3(.82, .9, 1.05), calf * .5);
+#else
+  color = mix(color, midColor, calf * .4 * (1. - clamp(k.light, 0., 1.)));
+#endif
+
   vec2 at = vec2(.5 - q.x, q.y) - EYE;
   float onSide = step(.02, abs(q.z)) * (1. - step(.3, vFin.x));
   float d = length(at * vec2(.85, 1.));
@@ -244,8 +254,10 @@ void main() {
   color += sunColor * step(0., l) * (pow(nh, 45.) * .08 + pow(nh, 160.) * .07);
 #endif
   color = mix(color, sunColor * .4 + ambientColor * .5, eye * glint);
-  outColor = vec4(applyFog(color, vWorld), 1);
+  float kept = riftKept(vWorld);
+  outColor = vec4(applyFog(color, vWorld) + riftGlow(kept), 1);
   // 微分は discard の後だと値が定まらないので、最後に捨てる
+  if (kept < 0.) discard;
   if (vOpacity < 1. && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) >= vOpacity) discard;
 }`;
 

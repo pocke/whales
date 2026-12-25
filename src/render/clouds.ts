@@ -4,7 +4,7 @@ import { CLOUD_FADE, createRebuildCheck } from '../sim/cloudMaps';
 import { asFloats } from '../sim/cloudBake';
 import { cloudSpaceOffset } from '../sim/clouds';
 import type { World } from '../sim/world';
-import { cloudBaker } from './cloudBaker';
+import { BAKE_WAIT, cloudBaker } from './cloudBaker';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
 import { noiseTexture } from './noiseTexture';
@@ -21,6 +21,10 @@ export interface CloudsView {
   object: THREE.Object3D;
   /** 静止画でも、画がまとまるまでに描く回数 */
   settleFrames: number;
+  /** しばらく描いていなかった後に、前のフレームから持ち越す状態を捨てる */
+  restart?(): void;
+  /** 次の合成で画面が止まらないように、コンパイルと下準備を何フレームかに分けて済ませる */
+  warmUp?(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera): Promise<void>;
   update(world: World): void;
   prepare(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera): void;
   composite?(
@@ -157,6 +161,15 @@ function createLayer(lighting: Lighting, style: StyleId, detail: number, lumpine
     depthWrite: !soft,
     alphaToCoverage: !soft,
   });
+  // 消えかけの雲の alpha がバッファに残ると、裂け目の合成が被覆率として読む。被覆はブレンドの前の値で決まる
+  if (!soft) {
+    Object.assign(material, {
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.ZeroFactor,
+      blendEquationAlpha: THREE.MaxEquation,
+    });
+  }
   const mesh = new THREE.InstancedMesh(geometry, material, capacity);
   mesh.frustumCulled = false;
   mesh.count = 0;
@@ -213,20 +226,32 @@ function createMeshClouds(lighting: Lighting, style: StyleId): CloudsView {
     );
   }
 
+  function arrange(camera: THREE.Camera) {
+    const offset = cloudSpaceOffset(world.origin, world.clock.weatherSeconds);
+    const x = camera.position.x + offset.x;
+    const y = camera.position.y;
+    const z = camera.position.z + offset.z;
+    sort(x, y, z);
+    object.position.set(anchor.x - offset.x, 0, anchor.z - offset.z);
+    object.updateMatrixWorld();
+  }
+
   return {
     object,
     settleFrames: 1,
+    async warmUp(_renderer, camera) {
+      // 球の並びは Worker から届くので、届く前に裂け目を開くと雲の無い空が見える
+      const deadline = performance.now() + BAKE_WAIT;
+      do {
+        arrange(camera);
+        await new Promise(requestAnimationFrame);
+      } while (baking && performance.now() < deadline);
+    },
     update(state: World) {
       world = state;
     },
     prepare(_renderer, camera) {
-      const offset = cloudSpaceOffset(world.origin, world.clock.weatherSeconds);
-      const x = camera.position.x + offset.x;
-      const y = camera.position.y;
-      const z = camera.position.z + offset.z;
-      sort(x, y, z);
-      object.position.set(anchor.x - offset.x, 0, anchor.z - offset.z);
-      object.updateMatrixWorld();
+      arrange(camera);
     },
   };
 }

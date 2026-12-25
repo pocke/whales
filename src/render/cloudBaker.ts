@@ -5,6 +5,8 @@ type Apply = (maps: Uint8Array<ArrayBuffer>[]) => void;
 
 const RETRIES = 3;
 const RETRY_DELAY = 1000;
+/** 画風を切り替える前に、焼き上がりを待つ上限 (ms)。過ぎたら雲が無いまま切り替える */
+export const BAKE_WAIT = 10_000;
 
 /** 雲の地図を Worker で焼く。焼き上がったら apply を呼ぶ。Worker が壊れたら作り直して頼み直し、直らなければ failed を呼ぶ */
 export function createCloudBaker(createWorker: () => Worker) {

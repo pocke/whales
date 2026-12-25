@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { createLighting } from '../src/render/material';
 import { createRenderer } from '../src/render/renderer';
+import { createRings } from '../src/render/rings';
 import { createSpouts } from '../src/render/spouts';
 import { STYLES } from '../src/render/style';
 import { createWhaleView, type WhaleInstance } from '../src/render/whale';
 import { buildWhaleMesh } from '../src/whale/buildMesh';
+import { createChorus } from '../src/sim/chorus';
 import { createSpoutPool } from '../src/sim/spouts';
 import { individualOf } from '../src/whale/individual';
 import type { WhaleMeshes } from '../src/whale/loadMesh';
@@ -29,6 +31,8 @@ const whales = SPECIES_IDS.flatMap((species) =>
 
 const blows = createSpoutPool();
 blows[0].start = 0;
+const [ring] = createChorus(1).rings;
+ring.start = 0;
 
 let drawn = 0;
 for (const style of STYLES) {
@@ -37,7 +41,9 @@ for (const style of STYLES) {
   view.draw(whales, { x: 0, y: 0, z: 40 });
   const spouts = createSpouts(lighting, style);
   spouts.draw(blows, 1, { x: 0, z: 0 });
-  const scene = new THREE.Scene().add(view.object, spouts.object);
+  const rings = createRings(lighting, style);
+  rings.draw([ring], 1, { x: 0, z: 0 }, { x: 0, y: 0, z: 40 });
+  const scene = new THREE.Scene().add(view.object, spouts.object, rings.object);
   scene.traverseVisible((object) => void (drawn += object instanceof THREE.Mesh ? 1 : 0));
   renderer.render({ scene }, { position: { x: 0, y: 0, z: 40 }, target: { x: 0, y: 0, z: 0 } } as never);
 }

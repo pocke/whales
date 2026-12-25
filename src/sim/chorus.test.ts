@@ -1,0 +1,177 @@
+import { describe, expect, it } from 'vitest';
+import type { SpeciesId } from '../whale/species';
+import { callOut, createChorus, PLAYER_CALL_INTERVAL, SONG_REST, stepChorus, VOICES, type Chorus, type Sound } from './chorus';
+import { createHerd, createSurroundings, stepHerd, type Herd, type Surroundings } from './herd';
+
+const DT = 1 / 20;
+
+/** 指定の種の群れだけを残し、プレイヤーから distance の位置に置く */
+function scene(species: SpeciesId, player: SpeciesId, distance: number) {
+  const around = createSurroundings(14, player);
+  let herd!: Herd;
+  for (let seed = 1; ; seed++) {
+    herd = createHerd(seed);
+    stepHerd(herd, around, DT, () => 0);
+    if (herd.pods.some((pod) => pod.species === species)) break;
+  }
+  herd.pods = herd.pods.filter((pod) => pod.species === species).slice(0, 1);
+  herd.nextSpawn = herd.lastEncounter = Infinity;
+  const [pod] = herd.pods;
+  const [first] = pod.whales;
+  around.player.x = first.position.x - distance;
+  around.player.y = first.position.y;
+  around.player.z = first.position.z;
+  return { herd, around, pod, chorus: createChorus(1) };
+}
+
+function listen(chorus: Chorus, herd: Herd, around: Surroundings, seconds: number) {
+  const heard: (Sound & { at: number })[] = [];
+  for (let i = 0; i < seconds / DT; i++) {
+    herd.time += DT;
+    stepChorus(chorus, herd, around, DT);
+    for (const sound of chorus.sounds) heard.push({ ...sound, at: herd.time });
+    chorus.sounds.length = 0;
+  }
+  return heard;
+}
+
+describe('calling', () => {
+  it('sounds at once and spreads a ring from the player', () => {
+    const { herd, around, chorus } = scene('orca', 'orca', 5000);
+    expect(callOut(chorus, herd, around, 42)).toBe(true);
+    expect(chorus.sounds).toEqual([
+      {
+        species: 'orca',
+        kind: 'call',
+        seed: 42,
+        position: { x: around.player.x, y: around.player.y, z: around.player.z },
+        follow: around.player,
+      },
+    ]);
+    expect(chorus.rings.filter((r) => r.kind === 'call' && r.start === herd.time)).toHaveLength(1);
+  });
+
+  it('ignores calls made again too soon', () => {
+    const { herd, around, chorus } = scene('orca', 'orca', 5000);
+    callOut(chorus, herd, around, 1);
+    herd.time += PLAYER_CALL_INTERVAL - 0.1;
+    expect(callOut(chorus, herd, around, 1)).toBe(false);
+    herd.time += 0.2;
+    expect(callOut(chorus, herd, around, 1)).toBe(true);
+  });
+
+  it('is answered by the same species later the farther it is, with rings at both ends', () => {
+    const answered = (distance: number) => {
+      const { herd, around, chorus } = scene('humpback', 'humpback', distance);
+      callOut(chorus, herd, around, 1);
+      chorus.sounds.length = 0;
+      const start = herd.time;
+      const [reply] = listen(chorus, herd, around, 20).filter((s) => s.kind === 'reply');
+      expect(reply.species).toBe('humpback');
+      expect(chorus.rings.some((r) => r.kind === 'reply')).toBe(true);
+      expect(chorus.rings.some((r) => r.kind === 'toward')).toBe(true);
+      return reply.at - start;
+    };
+    expect(answered(1200) - answered(200)).toBeGreaterThan(2);
+  });
+
+  it('points the ring around the player at the whale which answered', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'humpback', 400);
+    callOut(chorus, herd, around, 1);
+    for (let i = 0; i < 20 / DT && !chorus.rings.some((r) => r.kind === 'toward'); i++) listen(chorus, herd, around, DT);
+    const ring = chorus.rings.find((r) => r.kind === 'toward')!;
+    const { position } = pod.whales[0];
+    const expected = Math.atan2(position.z - around.player.z, position.x - around.player.x);
+    expect(Math.cos(ring.bearing - expected)).toBeGreaterThan(0.95);
+  });
+
+  it('is not answered by whales out of hearing', () => {
+    const { herd, around, chorus } = scene('narwhal', 'narwhal', VOICES.narwhal.range + 200);
+    callOut(chorus, herd, around, 1);
+    chorus.sounds.length = 0;
+    expect(listen(chorus, herd, around, 30)).toEqual([]);
+  });
+
+  it('brings a pod of the same species closer, but not one of another species', () => {
+    const after = (species: SpeciesId, player: SpeciesId) => {
+      const { herd, around, chorus, pod } = scene(species, player, 500);
+      callOut(chorus, herd, around, 1);
+      listen(chorus, herd, around, 20);
+      return pod.drawnUntil > herd.time;
+    };
+    expect(after('sperm', 'sperm')).toBe(true);
+    expect(after('sperm', 'orca')).toBe(false);
+  });
+
+  it('is sometimes answered by other species', () => {
+    let answers = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const { herd, around, chorus } = scene('sperm', 'orca', 300);
+      chorus.random = createChorus(seed).random;
+      callOut(chorus, herd, around, 1);
+      chorus.sounds.length = 0;
+      if (listen(chorus, herd, around, 8).some((s) => s.kind === 'reply')) answers++;
+    }
+    expect(answers).toBeGreaterThan(5);
+    expect(answers).toBeLessThan(30);
+  });
+
+  it('goes on between other whales now and then, without the player', () => {
+    const { herd, around, chorus } = scene('orca', 'blue', 300);
+    const heard = listen(chorus, herd, around, 300);
+    expect(heard.filter((s) => s.kind === 'call').length).toBeGreaterThan(3);
+    expect(heard.filter((s) => s.kind === 'call').length).toBeLessThan(30);
+    expect(heard.some((s) => s.kind === 'reply')).toBe(true);
+    expect(chorus.rings.some((r) => r.kind === 'distant')).toBe(true);
+  });
+
+  it('is not started by a pod which is fading away', () => {
+    const { herd, around, chorus, pod } = scene('orca', 'blue', 300);
+    pod.leaving = true;
+    expect(listen(chorus, herd, around, 300)).toEqual([]);
+  });
+
+  it('includes a long song now and then from a humpback nearby, which follows the singer', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'blue', 300);
+    const songs = listen(chorus, herd, around, 1800).filter((s) => s.kind === 'song');
+    expect(songs.length).toBeGreaterThan(1);
+    for (let i = 1; i < songs.length; i++) expect(songs[i].at - songs[i - 1].at).toBeGreaterThan(SONG_REST);
+    expect(pod.whales.map((w) => w.position)).toContain(songs[0].follow);
+    expect(new Set(songs.map((s) => s.variation)).size).toBe(songs.length);
+  });
+
+  it('has no song from the other species', () => {
+    const { herd, around, chorus } = scene('orca', 'blue', 300);
+    expect(listen(chorus, herd, around, 1800).some((s) => s.kind === 'song')).toBe(false);
+  });
+
+  it('is not answered by a pod which is fading away', () => {
+    const { herd, around, chorus, pod } = scene('orca', 'blue', 300);
+    const whales = pod.whales.map((w) => ({
+      ...w,
+      id: w.id + 1000,
+      position: { ...w.position },
+      individual: { ...w.individual, pattern: w.individual.pattern / 2 },
+    }));
+    const fading = { ...pod, whales, leaving: true };
+    herd.pods.push(fading);
+    const heard = listen(chorus, herd, around, 900);
+    expect(heard.length).toBeGreaterThan(3);
+    const silent = new Set(whales.map((w) => Math.floor(w.individual.pattern * 2 ** 30)));
+    const active = new Set(pod.whales.map((w) => Math.floor(w.individual.pattern * 2 ** 30)));
+    expect(heard.filter((s) => silent.has(s.seed) && !active.has(s.seed))).toEqual([]);
+    expect(chorus.rings.every((r) => r.kind !== 'distant' || whales.every((w) => w.position !== r.follow))).toBe(true);
+  });
+
+  it('has one of a pod call once when it takes the player in, without drawing the pod', () => {
+    const { herd, around, chorus, pod } = scene('orca', 'orca', 60);
+    chorus.turns.set(pod, Infinity);
+    expect(listen(chorus, herd, around, 5)).toEqual([]);
+    pod.company = { slot: { x: 0, y: 0, z: 0 }, strayed: 0 };
+    const heard = listen(chorus, herd, around, 20);
+    expect(heard.map((s) => s.kind)).toEqual(['reply']);
+    expect(chorus.rings.some((r) => r.kind === 'reply')).toBe(true);
+    expect(pod.drawnUntil).toBeLessThanOrEqual(herd.time);
+  });
+});
+

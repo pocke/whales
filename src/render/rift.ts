@@ -1,0 +1,434 @@
+import * as THREE from 'three';
+import type { RiftPose } from '../sim/rift';
+import { riftCracks, riftOutline, type RiftPoint } from '../sim/riftShape';
+import { fullScreenTriangle, shader } from './material';
+import type { RiftPass, View } from './renderer';
+
+/** 裂け目の片側を描く画風の場面 */
+export interface RiftSide extends View {
+  clipped: THREE.Object3D;
+  /** まだシーンに現れていない材質を、先に描いておくための対象 */
+  warmUpTargets?(): THREE.Object3D;
+}
+
+/**
+ * 形の頂点は、半幅と半高を 1 とした平面上の点 point と、そこから across の向きへ offset (m) ずらした位置。
+ * 開いている途中で横に潰れても、縁の太さは変わらない
+ */
+const PLACE = /* glsl */ `
+uniform vec2 halfSize;
+in vec2 point, across;
+in float offset;
+vec4 place() {
+  vec2 n = across * halfSize.yx;
+  float l = length(n);
+  vec2 p = point * halfSize + (l > 0. ? n / l * offset : vec2(0.));
+  return projectionMatrix * viewMatrix * modelMatrix * vec4(p, 0., 1.);
+}`;
+
+interface Vertex {
+  point: RiftPoint;
+  across: RiftPoint;
+  offset: number;
+  /** 縁の光の強さ。0 で消える */
+  glow: number;
+}
+
+function geometryOf(vertices: Vertex[], index: number[]) {
+  const geometry = new THREE.BufferGeometry();
+  const attribute = (name: string, size: number, values: number[]) =>
+    geometry.setAttribute(name, new THREE.Float32BufferAttribute(values, size));
+  attribute('point', 2, vertices.flatMap((v) => [...v.point]));
+  attribute('across', 2, vertices.flatMap((v) => [...v.across]));
+  attribute('offset', 1, vertices.map((v) => v.offset));
+  attribute('glow', 1, vertices.map((v) => v.glow));
+  // three は position が無いと描く頂点数を決められない
+  attribute('position', 3, new Array(vertices.length * 3).fill(0));
+  geometry.setIndex(index);
+  return geometry;
+}
+
+/** 同じ頂点数の列を順に帯でつなぐ */
+function strip(vertices: Vertex[], index: number[], rows: Vertex[][], closed: boolean) {
+  const start = vertices.length;
+  const width = rows[0].length;
+  vertices.push(...rows.flat());
+  for (let r = 0; r < rows.length - (closed ? 0 : 1); r++) {
+    const a = start + r * width;
+    const b = start + ((r + 1) % rows.length) * width;
+    for (let i = 0; i < width - 1; i++) index.push(a + i, b + i, a + i + 1, b + i, b + i + 1, a + i + 1);
+  }
+}
+
+function openingGeometry(outline: RiftPoint[]) {
+  const vertices: Vertex[] = [[0, 0] as RiftPoint, ...outline].map((point) => ({ point, across: point, offset: 0, glow: 0 }));
+  const index = outline.flatMap((_, i) => [0, i + 1, ((i + 1) % outline.length) + 1]);
+  return geometryOf(vertices, index);
+}
+
+/**
+ * 輪郭の角で、両隣の辺から同じ幅になる向きと倍率。
+ * 半径の向きにずらすと、半径に近い向きの辺で帯の幅がなくなる
+ */
+function miter(outline: RiftPoint[], i: number): [RiftPoint, number] {
+  const normal = (from: RiftPoint, to: RiftPoint) => {
+    const x = to[1] - from[1];
+    const y = from[0] - to[0];
+    const l = Math.hypot(x, y);
+    return [x / l, y / l] as const;
+  };
+  const a = normal(outline[(i + outline.length - 1) % outline.length], outline[i]);
+  const b = normal(outline[i], outline[(i + 1) % outline.length]);
+  const x = a[0] + b[0];
+  const y = a[1] + b[1];
+  const l = Math.hypot(x, y);
+  return [[x / l, y / l], Math.min(2.2, l / Math.max(1e-3, x * a[0] + y * a[1]))];
+}
+
+/** 輪郭に沿う光の帯と、そこから外へ走るひび */
+function edgeGeometry(outline: RiftPoint[], cracks: RiftPoint[][]) {
+  const vertices: Vertex[] = [];
+  const index: number[] = [];
+  const profile: [offset: number, glow: number][] = [
+    [-1.6, 0],
+    [-0.45, 0.45],
+    [0, 1],
+    [0.45, 0.45],
+    [2.6, 0],
+  ];
+  strip(
+    vertices,
+    index,
+    outline.map((point, i) => {
+      const [across, stretch] = miter(outline, i);
+      return profile.map(([offset, glow]) => ({ point, across, offset: offset * stretch, glow }));
+    }),
+    true,
+  );
+  for (const crack of cracks) {
+    const rows = crack.map((point, i) => {
+      const [ax, ay] = crack[Math.max(0, i - 1)];
+      const [bx, by] = crack[Math.min(crack.length - 1, i + 1)];
+      const across: RiftPoint = [ay - by, bx - ax];
+      const taper = 1 - i / (crack.length - 0.6);
+      return [-1, 0, 1].map((side) => ({
+        point,
+        across,
+        offset: side * 0.55 * taper,
+        glow: side === 0 ? 0.55 + 0.4 * taper : 0,
+      }));
+    });
+    strip(vertices, index, rows, false);
+  }
+  return geometryOf(vertices, index);
+}
+
+const depthVertex = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+${PLACE}
+void main() {
+  gl_Position = place();
+  #include <logdepthbuf_vertex>
+}`;
+
+const clearFragment = /* glsl */ `
+#include <logdepthbuf_pars_fragment>
+out vec4 outColor;
+void main() {
+  #include <logdepthbuf_fragment>
+  outColor = vec4(0.);
+}`;
+
+const edgeVertex = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+${PLACE}
+in float glow;
+out float vGlow;
+out vec2 vPoint;
+void main() {
+  vGlow = glow;
+  vPoint = point;
+  gl_Position = place();
+  #include <logdepthbuf_vertex>
+}`;
+
+// 明るい空でも暗い海でも見えるように、足し合わせではなく、白い芯と色の付いたにじみを重ねる
+const edgeFragment = /* glsl */ `
+#include <logdepthbuf_pars_fragment>
+uniform float time;
+in float vGlow;
+in vec2 vPoint;
+out vec4 outColor;
+void main() {
+  #include <logdepthbuf_fragment>
+  float angle = atan(vPoint.y, vPoint.x);
+  vec3 violet = vec3(.34, .2, .95), cyan = vec3(.12, .72, 1.), rose = vec3(1., .36, .6);
+  float hue = sin(angle * 3. + time * 2.3);
+  vec3 fringe = mix(violet, hue > 0. ? cyan : rose, abs(hue));
+  float core = smoothstep(.6, .95, vGlow);
+  float shimmer = .85 + .15 * sin(angle * 17. - time * 7.) * sin(length(vPoint) * 23. + time * 5.);
+  vec3 color = mix(fringe, vec3(1.45, 1.5, 1.6), core) * shimmer;
+  outColor = vec4(color, smoothstep(0., .8, vGlow));
+}`;
+
+// 窓の面は通さず、縁の芯だけが深度を残す
+const edgeDepthFragment = /* glsl */ `
+#include <logdepthbuf_pars_fragment>
+in float vGlow;
+out vec4 outColor;
+void main() {
+  #include <logdepthbuf_fragment>
+  if (vGlow < .6) discard;
+  outColor = vec4(0.);
+}`;
+
+/** root 以下の材質のうち change が戻し方を返したものだけを変え、描いた後で戻す */
+function altered(
+  root: THREE.Object3D,
+  change: (material: THREE.Material) => (() => void) | undefined,
+  draw: () => void,
+) {
+  const restores: (() => void)[] = [];
+  // 同じ材質を 2 回変えると、2 回目は変えた後の値を元の値として覚える
+  const materials = new Set<THREE.Material>();
+  root.traverse((object) => {
+    const { material } = object as THREE.Mesh;
+    if (material instanceof THREE.Material) materials.add(material);
+  });
+  for (const material of materials) {
+    const restore = change(material);
+    if (restore) restores.push(restore);
+  }
+  try {
+    draw();
+  } finally {
+    for (const restore of restores) restore();
+  }
+}
+
+/** 深度テストをしない材質 (空) は、裂け目の窓を塗りつぶすので、描く間だけテストさせる */
+const testingDepth = (root: THREE.Object3D, draw: () => void) =>
+  altered(
+    root,
+    (material) => {
+      if (material.depthTest) return undefined;
+      material.depthTest = true;
+      return () => (material.depthTest = false);
+    },
+    draw,
+  );
+
+/** root 以下の、透ける材質の物か、それ以外の物だけを描く */
+function only(root: THREE.Object3D, transparent: boolean, draw: () => void) {
+  const hidden: THREE.Object3D[] = [];
+  root.traverse((object) => {
+    const { material } = object as THREE.Mesh;
+    if (material instanceof THREE.Material && object.visible && material.transparent !== transparent) hidden.push(object);
+  });
+  for (const object of hidden) object.visible = false;
+  try {
+    draw();
+  } finally {
+    for (const object of hidden) object.visible = true;
+  }
+}
+
+/**
+ * 描いた所の色と alpha を 0 に近づける。形と深度は元の材質のまま。
+ * 透ける物は濃さの分だけ削るので、残りの割合で奥の画風が混ざる
+ */
+export const punching = (root: THREE.Object3D, draw: () => void) =>
+  altered(
+    root,
+    (material) => {
+      const { blending, blendSrc, blendDst, transparent } = material;
+      const keep = transparent ? THREE.OneMinusSrcAlphaFactor : THREE.ZeroFactor;
+      Object.assign(material, { blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: keep });
+      return () => Object.assign(material, { blending, blendSrc, blendDst });
+    },
+    draw,
+  );
+
+/** 裂け目の窓と縁。裂け目が開いている間の描画を受け持つ */
+export function createRiftPortal(reversedDepth: boolean) {
+  const halfSize = { value: new THREE.Vector2() };
+  const time = { value: 0 };
+  const near = reversedDepth ? 1 : -1;
+  const far = reversedDepth ? 0 : 1;
+  // 画面の中間バッファ (renderer.ts) と同じ形式。描画の状態は出力先の形式ごとに作られるので揃える
+  const createBuffer = () =>
+    new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.HalfFloatType,
+      samples: 4,
+      resolveDepthBuffer: false,
+      depthTexture: new THREE.DepthTexture(1, 1, THREE.FloatType),
+    });
+  const behind = createBuffer();
+
+  // 手前の画風: 窓の色を透明にして、面の深度を書く。面より奥の物は深度テストで落ちる
+  const punch = new THREE.Mesh(
+    new THREE.BufferGeometry(),
+    shader({
+      uniforms: { halfSize },
+      vertexShader: depthVertex,
+      fragmentShader: clearFragment,
+      side: THREE.DoubleSide,
+      blending: THREE.NoBlending,
+    }),
+  );
+
+  // 奥の画風: 画面全体を一番手前の深度にしてから、窓の中だけを一番奥に戻すと、窓の外の画素は塗られない
+  const depthOnly = {
+    side: THREE.DoubleSide,
+    colorWrite: false,
+    depthFunc: THREE.AlwaysDepth,
+    fragmentShader: 'out vec4 outColor; void main() { outColor = vec4(0.); }',
+  };
+  const blind = fullScreenTriangle(
+    shader({ ...depthOnly, vertexShader: `void main() { gl_Position = vec4(position.xy, ${near}., 1.); }` }),
+  );
+  blind.renderOrder = 0;
+  const opening = new THREE.Mesh(
+    punch.geometry,
+    shader({
+      ...depthOnly,
+      uniforms: { halfSize },
+      vertexShader: `${PLACE}\nvoid main() { gl_Position = place(); gl_Position.z = ${far}. * gl_Position.w; }`,
+    }),
+  );
+  opening.renderOrder = 1;
+
+  const edge = new THREE.Mesh(
+    new THREE.BufferGeometry(),
+    shader({
+      uniforms: { halfSize, time },
+      vertexShader: edgeVertex,
+      fragmentShader: edgeFragment,
+      side: THREE.DoubleSide,
+      transparent: true,
+      depthWrite: false,
+    }),
+  );
+
+  // 写実の雲は深度を読んで打ち切るので、縁の芯の深度がないと、縁が遠景の上の雲に塗りつぶされる
+  const edgeDepth = new THREE.Mesh(
+    edge.geometry,
+    shader({
+      uniforms: { halfSize, time },
+      vertexShader: edgeVertex,
+      fragmentShader: edgeDepthFragment,
+      side: THREE.DoubleSide,
+      colorWrite: false,
+    }),
+  );
+
+  const meshes = [punch, opening, edge, edgeDepth];
+  for (const mesh of meshes) mesh.frustumCulled = false;
+  const punchScene = new THREE.Scene().add(punch);
+  const maskScene = new THREE.Scene().add(blind, opening);
+  const size = new THREE.Vector2();
+
+  function shape(seed: number) {
+    const outline = riftOutline(seed);
+    for (const mesh of meshes) mesh.geometry.dispose();
+    punch.geometry = opening.geometry = openingGeometry(outline);
+    edge.geometry = edgeDepth.geometry = edgeGeometry(outline, riftCracks(seed, outline));
+  }
+
+  function pass(current: RiftSide, next: RiftSide): RiftPass {
+    return {
+      next,
+      buffer: behind,
+      drawNext(webgl, camera) {
+        // 裂け目を越えた体は窓の外からも見えるので、窓の外を塞ぐ前に描いて色を残す
+        webgl.setClearAlpha(0);
+        webgl.render(next.clipped, camera);
+        webgl.setClearAlpha(1);
+        webgl.autoClear = false;
+        webgl.render(maskScene, camera);
+        testingDepth(next.scene, () => webgl.render(next.scene, camera));
+        webgl.autoClear = true;
+      },
+      drawCurrent(webgl, camera) {
+        webgl.render(punchScene, camera);
+        webgl.autoClear = false;
+        // 雲は深度を書かないので、打ち抜きより後に重ねる。潮より上に描くのは、裂け目が無いときの順と同じ
+        const draw = (root: THREE.Object3D, transparent: boolean) => () =>
+          only(root, transparent, () => webgl.render(root, camera));
+        testingDepth(current.scene, draw(current.scene, false));
+        punching(next.clipped, draw(next.clipped, false));
+        punching(next.clipped, draw(next.clipped, true));
+        testingDepth(current.scene, draw(current.scene, true));
+        webgl.render(edge, camera);
+        if (current.composite) webgl.render(edgeDepth, camera);
+        webgl.autoClear = true;
+      },
+    };
+  }
+
+  return {
+    shape,
+    pass,
+    /**
+     * 裂け目を開く瞬間に止まらないように、画面の外へ先に描く。
+     * シェーダーのコンパイルと描画の状態の用意は、物を 1 つ描くたびにフレームを譲って分散する
+     */
+    async warmUp(webgl: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, current: RiftSide, next: RiftSide) {
+      const buffer = createBuffer();
+      const objects: THREE.Object3D[] = [punch, blind, opening, edge, edgeDepth];
+      next.scene.traverse((object) => void ((object as THREE.Mesh).isMesh && objects.push(object)));
+      const samples = next.warmUpTargets?.().children ?? [];
+      objects.push(...samples);
+      try {
+        next.prepare?.(webgl, camera);
+        for (const object of objects) {
+          // シェーダーの種類は出力先で決まるので、描く先を指定してからコンパイルする
+          webgl.setRenderTarget(buffer);
+          const compiled = webgl.compileAsync(object, camera);
+          webgl.setRenderTarget(null);
+          await compiled;
+          webgl.setRenderTarget(buffer);
+          testingDepth(object, () => webgl.render(object, camera));
+          webgl.setRenderTarget(null);
+          await new Promise(requestAnimationFrame);
+        }
+        // 写実の雲は合成する大きさのバッファを持つので、合成まで画面の大きさで 1 回通す
+        const { drawNext, drawCurrent } = pass(current, next);
+        webgl.getDrawingBufferSize(size);
+        behind.setSize(size.x, size.y);
+        behind.resolveDepthBuffer = next.composite !== undefined;
+        webgl.setRenderTarget(behind);
+        drawNext(webgl, camera, behind);
+        next.composite?.(webgl, camera, behind);
+        webgl.setRenderTarget(buffer);
+        drawCurrent(webgl, camera, buffer);
+        webgl.setRenderTarget(null);
+      } finally {
+        buffer.dispose();
+        for (const sample of samples) (sample as THREE.Mesh).geometry.dispose();
+      }
+    },
+    place(pose: RiftPose, origin: { x: number; z: number }, openness: number, seconds: number) {
+      const x = pose.x - origin.x;
+      const z = pose.z - origin.z;
+      // 開き始めは縦の細いひびで、そこから横に広がる
+      halfSize.value.set(pose.halfWidth * (0.015 + 0.985 * openness ** 2), pose.halfHeight * Math.min(1, openness * 2.2));
+      time.value = seconds;
+      for (const mesh of meshes) {
+        mesh.position.set(x, pose.y, z);
+        mesh.rotation.y = Math.PI / 2 - pose.yaw;
+      }
+      // 面と同じ深度にならないように、縁は少し手前に置く
+      for (const mesh of [edge, edgeDepth]) {
+        mesh.position.x -= Math.cos(pose.yaw) * 0.15;
+        mesh.position.z -= Math.sin(pose.yaw) * 0.15;
+      }
+    },
+    /** 切り替えていない間は、奥の画風を描くバッファを持たない */
+    release() {
+      behind.dispose();
+    },
+  };
+}
