@@ -91,6 +91,14 @@ vec4 moon(vec3 d, float pixel) {
 
 void main() {
   vec3 d = normalize(vDir);
+  if (underwaterRay(d)) {
+    outColor = vec4(waterColor(d), 1);
+    return;
+  }
+  if (cameraPosition.y < waterLevel && d.y < 0.) {
+    outColor = vec4(surfaceAhead(d), 1);
+    return;
+  }
   float pixel = length(fwidth(d)) * .7;
   vec3 color = skyColor(d);
   float horizon = smoothstep(-.005, .012, d.y);

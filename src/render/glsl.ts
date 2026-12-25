@@ -12,6 +12,10 @@ uniform vec2 fogParams;
 /** カメラが雲の中にある濃さ */
 uniform float cameraCloud;
 uniform vec3 cloudFogColor;
+/** カメラの真上の水面の高さと、水中の揺らぎを進める秒 */
+uniform float waterLevel, waterTime;
+uniform vec3 waterDeep, waterMid, waterBright;
+uniform sampler2D causticMap;
 
 float hash2(ivec2 p) {
   uint n = uint(p.x) * 1597334677u ^ uint(p.y) * 3812015801u;
@@ -44,7 +48,62 @@ vec3 skyColor(vec3 d) {
   return textureLod(skyTex, vec2(atan(d.z, d.x) * ${1 / (2 * Math.PI)} + .5, .5 + .5 * sign(v) * sqrt(abs(v))), 0.).rgb;
 }
 
+/**
+ * この画素の視線が水中から始まるか。近クリップ面 (renderer.ts の 2 m) を抜ける高さで分けるので、
+ * カメラが水面をまたぐ間は、画面の途中で水中と空中に分かれる
+ */
+bool underwaterRay(vec3 direction) {
+  if (cameraPosition.y - waterLevel > 3.) return false;
+  vec3 forward = -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+  return cameraPosition.y + direction.y * 2. / max(dot(direction, forward), .2) < waterLevel;
+}
+bool underwaterPixel(vec3 worldPosition) { return underwaterRay(normalize(worldPosition - cameraPosition)); }
+
+vec3 waterLight() {
+  return max(sunColor * max(sunDir.y, .15) * .7 + ambientColor * .8, vec3(.05, .08, .14));
+}
+
+/** 水中で、その向きに何も無いときの色。上ほど明るく、深いほど暗い青になる */
+vec3 waterColor(vec3 d) {
+  float depth = max(waterLevel - cameraPosition.y, 0.);
+  vec3 color = mix(waterDeep, waterMid, smoothstep(-.75, .15, d.y));
+  float up = max(d.y, 0.);
+  color = mix(color, waterBright, up * up * .8);
+  color *= exp(-depth * vec3(.028, .013, .008));
+  float toward = max(dot(d, sunDir), 0.);
+  color += waterBright * pow(toward, 5.) * .45 * exp(-depth * .03);
+  return color * waterLight();
+}
+
+/** 水を通して見た物の色。距離とともに赤から先に失われ、水の色に溶ける */
+vec3 applyWater(vec3 color, vec3 worldPosition) {
+  vec3 d = worldPosition - cameraPosition;
+  float l = length(d);
+  float depth = max(waterLevel - worldPosition.y, 0.);
+  color *= exp(-(l * .006 + depth * .01) * vec3(2.6, .9, .55));
+  return mix(color, waterColor(d / l), 1. - exp(-pow(l * .0105, 1.3)));
+}
+
+/** 水中の物に落ちる光の網目の明るさ (0〜1 と少し) */
+float caustic(vec3 p) {
+  float depth = -p.y;
+  if (depth <= 0.) return 0.;
+  vec2 q = p.xz - sunDir.xz * (p.y / max(sunDir.y, .35));
+  float a = texture(causticMap, q / 16. + vec2(.019, .027) * waterTime).r;
+  float b = texture(causticMap, q / 25.6 - vec2(.023, .014) * waterTime).r;
+  return (min(a, b) * 1.6 + a * b * .9) * exp(-depth / 38.) * smoothstep(0., 1.5, depth) * clamp(sunDir.y * 2., .15, 1.);
+}
+
+/** 水面の下にあるカメラの、水面より上の画素に映る海面の色。そこからは海面が遮る */
+vec3 surfaceAhead(vec3 d) {
+  vec3 mirrored = skyColor(normalize(vec3(d.x, abs(d.y) + .06, d.z)));
+  return mix(waterMid * waterLight() * 1.3, mirrored, .55);
+}
+bool lensAboveCamera(vec3 p) { return cameraPosition.y < waterLevel && p.y < waterLevel; }
+
 vec3 applyFog(vec3 color, vec3 worldPosition) {
+  if (underwaterPixel(worldPosition)) return applyWater(color, worldPosition);
+  if (lensAboveCamera(worldPosition)) return surfaceAhead(normalize(worldPosition - cameraPosition));
   vec3 d = worldPosition - cameraPosition;
   float l = length(d);
   d /= l;
