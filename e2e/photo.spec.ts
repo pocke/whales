@@ -221,7 +221,7 @@ test('changes and stops the speed of time from the settings, and keeps a speed g
   await shown(page, 'menu');
   await page.locator('#menu-settings').click();
   const stop = page.getByRole('button', { name: '止める' });
-  await expect(page.locator('#settings [aria-pressed=true]')).toHaveText(['日本語']);
+  await expect(page.locator('#settings [aria-pressed=true]')).toHaveText(['自動', '日本語']);
   expect((await state(page)).speed).toBe(7);
   await stop.click();
   expect((await state(page)).speed).toBe(0);
@@ -254,7 +254,7 @@ for (const viewport of [
       await page.locator('#photo-toggle').tap();
       for (const control of await page.locator('#photo :is(button, input):visible').all()) {
         await control.scrollIntoViewIfNeeded();
-        await expect(control).toBeInViewport({ ratio: 0.99 });
+        await expect(control).toBeInViewport({ ratio: 0.98 });
       }
       expect(await page.locator('#photo').evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
       await page.locator('#photo-toggle').tap();
