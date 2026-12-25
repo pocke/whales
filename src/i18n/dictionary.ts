@@ -24,6 +24,17 @@ const ja = {
   rightDragKey: '右ドラッグ',
   freeLook: '進路を変えずに見回す',
   pause: 'メニュー',
+  faster: 'はやく',
+  slower: 'ゆっくり',
+  rise: '上へ',
+  sink: '下へ',
+  fullscreen: '全画面',
+  dragKey: 'ドラッグ',
+  leftButtonsKey: '左下のボタン',
+  rightButtonsKey: '右下のボタン',
+  twoFingerKey: '2本指でドラッグ',
+  pinchKey: 'ピンチ',
+  menuButtonKey: '右上のボタン',
 };
 
 export type MessageKey = keyof typeof ja;
@@ -52,6 +63,17 @@ const en: Record<MessageKey, string> = {
   rightDragKey: 'Right drag',
   freeLook: 'Look around without steering',
   pause: 'Menu',
+  faster: 'Faster',
+  slower: 'Slower',
+  rise: 'Up',
+  sink: 'Down',
+  fullscreen: 'Full screen',
+  dragKey: 'Drag',
+  leftButtonsKey: 'Bottom left',
+  rightButtonsKey: 'Bottom right',
+  twoFingerKey: 'Two-finger drag',
+  pinchKey: 'Pinch',
+  menuButtonKey: 'Top right button',
 };
 
 export const DICTIONARY: Record<Language, Record<MessageKey, string>> = { ja, en };

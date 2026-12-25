@@ -134,18 +134,145 @@ button:focus-visible {
   opacity: 0;
 }
 
-#open-menu {
+#view {
+  touch-action: none;
+}
+
+html,
+body {
+  overscroll-behavior: none;
+}
+
+body {
+  height: 100dvh;
+  touch-action: manipulation;
+}
+
+body[data-input='touch'] {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#toolbar {
   position: fixed;
-  top: 1rem;
-  right: 1rem;
+  top: max(1rem, env(safe-area-inset-top));
+  right: max(1rem, env(safe-area-inset-right));
+  left: max(1rem, env(safe-area-inset-left));
+  display: flex;
+  flex-flow: row-reverse wrap;
+  gap: 0.4rem;
+  pointer-events: none;
+}
+
+#toolbar button {
+  pointer-events: auto;
   background: var(--paper);
+}
+
+#play-buttons svg {
+  width: 1.5rem;
+  height: 1.5rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+body[data-input='desktop'] #toolbar > :not(#open-menu),
+body[data-input='desktop'] #toolbar svg,
+body[data-input='desktop'] .pad,
+body[data-input='touch'] #toolbar span {
+  display: none;
+}
+
+body[data-input='touch'] #toolbar {
+  top: max(0.6rem, env(safe-area-inset-top));
+  right: max(0.6rem, env(safe-area-inset-right));
+  left: max(0.6rem, env(safe-area-inset-left));
+}
+
+body[data-input='touch'] #toolbar button,
+.pad button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-color: rgb(47 111 159 / 0.55);
+  background: rgb(253 249 238 / 0.62);
+  touch-action: none;
+}
+
+body[data-input='touch'] #toolbar button {
+  width: 2.75rem;
+  height: 2.75rem;
+}
+
+/* 項目が 3 つ以上になったら、画面の内側へ列を増やす */
+.pad {
+  position: fixed;
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(2, auto);
+  gap: 0.6rem;
+}
+
+#pad-left {
+  left: max(0.8rem, env(safe-area-inset-left));
+}
+
+#pad-right {
+  right: max(0.8rem, env(safe-area-inset-right));
+  direction: rtl;
+}
+
+.pad button {
+  width: 4.25rem;
+  height: 4.25rem;
+}
+
+.pad span {
+  font-size: 0.68rem;
+  line-height: 1.1;
+}
+
+#play-buttons button.held {
+  background: var(--accent);
+  color: #fff;
+}
+
+body[data-input='touch'] #hud {
+  left: 50%;
+  bottom: calc(max(1rem, env(safe-area-inset-bottom)) + 10rem);
+  translate: -50% 0;
+  width: max-content;
+  max-width: calc(100vw - 2rem);
+  box-sizing: border-box;
+  background: rgb(253 249 238 / 0.8);
+}
+
+/* 縦長の画面は空が広いので、クジラに重ならない上側に置く。上の 2 段はボタンの列のために空ける */
+@media (orientation: portrait) {
+  body[data-input='touch'] #hud {
+    top: calc(max(0.6rem, env(safe-area-inset-top)) + 7rem);
+    bottom: auto;
+  }
+}
+
+#menu {
+  touch-action: pan-y;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
 @media (max-width: 480px) {
   #title {
     left: 1rem;
     right: 1rem;
-    bottom: 1rem;
+    bottom: max(1rem, env(safe-area-inset-bottom));
   }
 
   .panel {
@@ -155,16 +282,22 @@ button:focus-visible {
 
 @media (max-height: 420px) {
   #title {
-    left: 1rem;
-    bottom: 1rem;
+    left: max(1rem, env(safe-area-inset-left));
+    bottom: max(1rem, env(safe-area-inset-bottom));
     max-width: 17rem;
-    max-height: calc(100vh - 4rem);
+    max-height: calc(100dvh - 4rem);
     padding: 0.8rem 1.2rem;
     overflow: auto;
   }
 
   h1 {
     font-size: 2rem;
+  }
+
+  /* 横向きの端末では、左右のボタンの間に置く */
+  body[data-input='touch'] #hud {
+    bottom: max(0.6rem, env(safe-area-inset-bottom));
+    font-size: 0.85rem;
   }
 
   #title p {

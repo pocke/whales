@@ -2,7 +2,7 @@
 <html lang="ja">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="icon" href="data:," />
     <title>whales</title>
   </head>
@@ -20,7 +20,11 @@
       <dl class="controls"></dl>
     </aside>
 
-    <button id="open-menu" type="button" data-i18n="pause" hidden></button>
+    <div id="play-buttons" hidden>
+      <div id="toolbar"></div>
+      <div id="pad-left" class="pad"></div>
+      <div id="pad-right" class="pad"></div>
+    </div>
 
     <section id="menu" role="dialog" aria-modal="true" aria-labelledby="menu-heading" hidden>
       <div class="panel">

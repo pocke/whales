@@ -2,6 +2,8 @@ import './ui/style.css';
 import { createAudio } from './audio/audio';
 import { loadLanguage, saveLanguage } from './i18n/language';
 import { createDesktopInput } from './input/desktop';
+import { watchInputMode } from './input/mode';
+import { createTouchInput, mergeInputs } from './input/touch';
 import { createPictureBook } from './render/pictureBook';
 import { createRenderer } from './render/renderer';
 import { createCamera, stepCamera } from './sim/camera';
@@ -25,12 +27,20 @@ const query = new URLSearchParams(location.search);
 const requested = query.get('species');
 const player = individualOf(isSpeciesId(requested) ? requested : DEFAULT_SPECIES, Number(query.get('seed') ?? 1));
 const camera = createCamera(world.whale);
+// 画面テストとデバッグで状態を読めるようにする
+if (query.has('debug')) Object.assign(window, { whales: { world, camera } });
 let screen = INITIAL_SCREEN;
 const audio = createAudio();
 
+const mode = watchInputMode(matchMedia('(pointer: coarse)').matches, (next) => ui.setInputMode(next));
+const touch = createTouchInput(canvas, { isPlaying: () => screen.name === 'playing' });
+
 const dispatch = (event: ScreenEvent) => {
   screen = nextScreen(screen, event);
-  if (screen.name !== 'playing') input.releaseAll();
+  if (screen.name !== 'playing') {
+    input.releaseAll();
+    touch.releaseAll();
+  }
   audio.setMuffled(screen.name === 'menu');
   ui.show(screen);
 };
@@ -40,7 +50,8 @@ const ui = createUi({
     audio.unlock();
     if (screen.pending) return;
     dispatch('request');
-    if (input.canLockPointer) void input.requestLock();
+    // タッチの端末でロックを要求すると、拒否されてメニューに戻ることがある
+    if (input.canLockPointer && mode.current !== 'touch') void input.requestLock();
     else dispatch('granted');
   },
   playUnlocked() {
@@ -55,6 +66,7 @@ const ui = createUi({
     saveLanguage(storage, language);
     ui.setLanguage(language);
   },
+  bindHold: touch.hold,
 });
 
 const input = createDesktopInput(canvas, {
@@ -74,6 +86,7 @@ function openMenu() {
 }
 
 ui.setLanguage(loadLanguage(storage, navigator.language));
+ui.setInputMode(mode.current);
 ui.show(screen);
 
 function start() {
@@ -109,7 +122,7 @@ function start() {
     const dt = Math.min(Math.max(0, now - last) / 1000, MAX_DT);
     last = now;
     if (screen.name !== 'menu') {
-      const played = screen.name === 'playing' ? input.read() : IDLE_INPUT;
+      const played = screen.name === 'playing' ? mergeInputs(input.read(), touch.read()) : IDLE_INPUT;
       applyPlayerInput(world.whale, camera, played);
       stepWorld(world, played, dt, seaLevel);
       const cameraInput = { freeLook: played.lookingAround, title: screen.name === 'title' };
