@@ -35,7 +35,7 @@ interface Motion {
   /** 上下のうねりの幅 (m) と周期 (s) */
   bob: number;
   period: number;
-  /** 群れの頭数。species.md の群れの大きさを、負荷に合わせて減らした値 */
+  /** 群れの頭数。実際の群れより大きい種は、負荷に合わせて減らしてある */
   pod: [min: number, max: number];
 }
 
@@ -185,7 +185,6 @@ function formation(random: () => number, count: number, length: number): Vec3[] 
 }
 
 function chooseSize(random: () => number, [min, max]: [number, number], room: number) {
-  // 小さい群れを多めにする
   const size = min + Math.floor(random() ** 1.5 * (max - min + 1));
   return Math.min(size, room);
 }
@@ -310,10 +309,8 @@ function steerPod(herd: Herd, pod: Pod, around: Surroundings, dt: number, floor:
   position.x += cos * motion.speed * dt;
   position.z += sin * motion.speed * dt;
 
-  // 遠くの群れはプレイヤーの高さへ寄せて、高く飛んでいても出会えるようにする
   const far = Math.hypot(position.x - around.player.x, position.z - around.player.z) > 1000;
   if (far) pod.altitude = approach(pod.altitude, around.player.y + pod.offset, dt, 60);
-  // 登り斜面は手前から避ける
   const ground = Math.max(
     floor(position.x, position.z),
     floor(position.x + cos * motion.speed * 8, position.z + sin * motion.speed * 8),
@@ -589,7 +586,6 @@ export function stepHerd(herd: Herd, around: Surroundings, dt: number, floor: Fl
   }
   herd.time += dt;
   if (herd.time >= herd.nextSpawn) {
-    // まとめて消えた直後は、すぐに補充する
     herd.nextSpawn = herd.time + (countOf(herd) < MAX_WHALES * 0.7 ? 0.25 : 3);
     spawn(herd, around, floor, 'passing');
   }

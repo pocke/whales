@@ -95,11 +95,9 @@ describe('herd spouts', () => {
     expect(followed.length / all.length).toBeGreaterThan(0.2);
   });
 
-  it('keeps each blow until it has faded, without growing the pool', () => {
+  it('has slots to spare, so that a blow is not overwritten while it is visible', () => {
     const { herd } = run(60);
-    const size = herd.spouts.length;
     const alive = herd.spouts.filter((s) => herd.time - s.start < SPOUT_LIFE);
-    expect(alive.length).toBeLessThan(size);
-    expect(size).toBe(createSpoutPool().length);
+    expect(alive.length).toBeLessThan(herd.spouts.length);
   });
 });

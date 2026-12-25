@@ -105,7 +105,7 @@ describe('camera', () => {
   it('keeps the humpback framing and scales with the body length', () => {
     expect(cameraScaleFor(14)).toBe(1);
     expect(cameraScaleFor(26)).toBeGreaterThan(1.4);
-    // 体長に比例させるより寄せ方を弱め、小さい種が小さく映る差は残しすぎない
+    // 体長に比例させるより緩く寄せる
     expect(cameraScaleFor(4.6)).toBeGreaterThan(4.6 / 14);
     expect(cameraScaleFor(4.6)).toBeLessThan(0.6);
   });

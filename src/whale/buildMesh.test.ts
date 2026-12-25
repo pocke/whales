@@ -129,7 +129,7 @@ describe('species meshes', () => {
     expect(Math.max(...fast.positions.map((v, i) => Math.abs(v - full.positions[i])))).toBeLessThan(0.005);
   });
 
-  it.each(every)('%s %s has its mouth corner, eye and blowhole on its own surface', (id, variant) => {
+  it.each(every)('%s %s has its eye and blowhole on its own surface and its mouth inside its outline', (id, variant) => {
     const shape = shapeOf(id, variant);
     const { sdf } = shapeField(shape, 0);
     const { mouth, eye, blowhole } = SPECIES[id].variants.find((v) => v.id === variant)!;
@@ -138,6 +138,8 @@ describe('species meshes', () => {
     const L = shape.length;
     expect(eye).toEqual([xOf(shape, eyeS), eyeY * L, sideAt(shape, eyeS, eyeY)]);
     expect(mouth).toEqual([xOf(shape, mouthS), mouthY * L, 0]);
+    expect(sdf(...mouth)).toBeLessThan(L * 0.01);
+    expect(Math.abs(sdf(...eye))).toBeLessThan(L * 0.01);
     expect(Math.abs(sdf(...blowhole.position))).toBeLessThan(L * 0.002);
   });
 });

@@ -29,8 +29,6 @@ export interface Species {
   id: SpeciesId;
   /** 既定の変種の体長 (m) */
   length: number;
-  /** 胴の最も太いところの半径 (m)。衝突を避ける距離とカメラ距離に使う */
-  girth: number;
   /** 泳ぎのしなり。amplitude は体長あたりの振れ幅の倍率、tempo は周期の速さの倍率 */
   swim: { amplitude: number; tempo: number };
   features: Features;
@@ -87,10 +85,7 @@ function define(
   lengths: Record<string, [number, number]>,
 ): Species {
   const variants = Object.entries(lengths).map(([variant, range]) => variantOf(id, variant, features, range));
-  const shape = shapeOf(id, variants[0].id);
-  const L = shape.length;
-  const girth = Math.max(...shape.body.map(([, top, bottom, side]) => Math.max((top - bottom) / 2, side))) * L;
-  return { id, length: L, girth, swim, features, variants };
+  return { id, length: shapeOf(id, variants[0].id).length, swim, features, variants };
 }
 
 export const SPECIES: Record<SpeciesId, Species> = {
