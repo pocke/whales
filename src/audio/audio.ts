@@ -188,11 +188,16 @@ function buildGraph(context: BaseAudioContext) {
   const drops = context.createBuffer(1, context.sampleRate * 4, context.sampleRate);
   drops.copyToChannel(rainSamples(4, context.sampleRate, 7), 0);
   const patterGain = gain(0, out);
-  const patter = context.createBufferSource();
-  patter.buffer = drops;
-  patter.loop = true;
-  patter.connect(filter('highpass', 900, 0, patterGain));
-  patter.start();
+  const patterFilter = filter('highpass', 900, 0, patterGain);
+  // 環境音と同じく、周期の違う 2 本を重ねて繰り返しを目立たなくする
+  for (const rate of [1, 0.83]) {
+    const patter = context.createBufferSource();
+    patter.buffer = drops;
+    patter.loop = true;
+    patter.playbackRate.value = rate;
+    patter.connect(patterFilter);
+    patter.start();
+  }
 
   return {
     master,
