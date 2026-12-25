@@ -1,0 +1,32 @@
+import { MAX_SPEED, MIN_SPEED } from '../sim/flight';
+import { clamp, smoothstep } from '../sim/math';
+import { periodWeights } from './music';
+
+export interface Surroundings {
+  speed: number;
+  /** 海面からの高さ */
+  altitude: number;
+  /** 0 で雲の外、1 で雲の真ん中 */
+  cloud: number;
+  underwater: boolean;
+  /** 0 以上 24 未満の時刻 */
+  hour: number;
+}
+
+export function ambienceLevels({ speed, altitude, cloud, underwater, hour }: Surroundings) {
+  const fast = clamp((speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED), 0, 1);
+  const high = clamp(altitude / 2000, 0, 1);
+  const night = periodWeights(hour).night;
+  const nearSea = 1 - smoothstep((altitude - 10) / 290);
+  return {
+    windGain: underwater ? 0 : 0.05 + 0.13 * fast * fast + 0.05 * high,
+    windFrequency: (260 + 420 * fast + 260 * high) * (1 - 0.15 * night),
+    hissGain: underwater ? 0 : (0.004 + 0.022 * fast * fast) * (1 - 0.4 * night),
+    seaGain: underwater ? 0 : 0.22 * nearSea * nearSea,
+    seaFrequency: (380 + 500 * nearSea) * (1 - 0.15 * night),
+    surfGain: underwater ? 0 : 0.035 * nearSea ** 3,
+    deepGain: underwater ? 0.2 : 0,
+    /** 風、海、鳴き声、効果音にかけるローパスの周波数 */
+    worldCutoff: underwater ? 550 : 18000 * (1400 / 18000) ** clamp(cloud, 0, 1),
+  };
+}
