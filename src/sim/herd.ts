@@ -526,7 +526,7 @@ function dodge(out: Vec3, npc: Npc, { player }: Surroundings): void {
 /** 身をかわすときに、ふだんの旋回に上乗せする速さ (rad/s) */
 const STARTLE_TURN = 0.8;
 /** プレイヤーと並んで泳ぐあいだの、曲がる速さ (rad/s) と速さの上限 (m/s) */
-const COMPANY_TURN = 0.4;
+const COMPANY_TURN = 0.6;
 const COMPANY_SPEED = CRUISE_SPEED + 1.5;
 /** 子は体が小さいので、大人よりずっと速く曲がる (rad/s) */
 const CALF_TURN = 0.9;
@@ -553,7 +553,7 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
   const base = Math.max(motion.speed, Math.hypot(pod.velocity.x, pod.velocity.z));
   // シャチの仲間は、シャチのプレイヤーの動きに順に遅れて続く
   const echo =
-    accompanying && pod.species === 'orca'
+    pod.company?.strayed === 0 && pod.species === 'orca'
       ? recall(herd.trail, herd.time - ECHO_DELAY * (pod.whales.indexOf(npc) + 1))
       : undefined;
   const cos = Math.cos(pod.yaw);

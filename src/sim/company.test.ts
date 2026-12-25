@@ -160,6 +160,27 @@ describe('swimming with a pod', () => {
     expect(worst).toBeLessThan(8);
   });
 
+  it('keeps together through a full turn made with the keys', () => {
+    const { herd, around, pod } = scene('orca');
+    swim(herd, around, 30);
+    let together = true;
+    swim(herd, around, 6, { turn: 0.6, each: () => (together &&= pod.company !== undefined) });
+    swim(herd, around, 15, { each: () => (together &&= pod.company !== undefined) });
+    expect(together).toBe(true);
+    for (const whale of pod.whales) expect(Math.cos(whale.yaw - around.player.yaw)).toBeGreaterThan(0.9);
+  });
+
+  it('stops copying the player once it is leaving', () => {
+    const { herd, around, pod } = scene('orca');
+    swim(herd, around, 30);
+    // よける動きが混ざらないように、群れの上で向きを変える
+    around.player.y += 100;
+    around.player.yaw += 2;
+    swim(herd, around, 1.9);
+    expect(pod.company).toBeDefined();
+    for (const whale of pod.whales) expect(Math.abs(wrapAngle(whale.yaw - pod.yaw))).toBeLessThan(0.3);
+  });
+
   it('is not joined by only swimming past', () => {
     const { herd, around, pod } = scene('orca');
     around.player.speed = 14;

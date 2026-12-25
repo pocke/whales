@@ -13,7 +13,7 @@ const MAX_ANSWERS = 3;
 const DRAWN_SECONDS = 75;
 const RING_POOL = 24;
 export const RING_LIFE = 4;
-/** ザトウの長い歌が終わってから次の歌を始めるまで、少なくとも空ける秒数 */
+/** ザトウが長い歌を歌い始めてから次の歌を始めるまで、少なくとも空ける秒数 */
 export const SONG_REST = 150;
 const SONG_CHANCE = 0.5;
 
@@ -187,7 +187,7 @@ function converse(chorus: Chorus, herd: Herd, around: Surroundings): void {
     }
     utter(chorus, herd, around, { at: herd.time, npc: caller, pod, toPlayer: false, kind: 'call' });
     const other = herd.pods
-      .filter((p) => p.species === pod.species && distanceTo(p.position, pod.position) < range)
+      .filter((p) => !p.leaving && p.species === pod.species && distanceTo(p.position, pod.position) < range)
       .flatMap((p) => p.whales.map((npc) => ({ npc, pod: p })))
       .filter(({ npc }) => npc !== caller);
     if (other.length === 0 || chorus.random() >= 0.6) continue;
@@ -203,7 +203,7 @@ export function stepChorus(chorus: Chorus, herd: Herd, around: Surroundings, dt:
     const pending = chorus.pending[i];
     if (herd.time < pending.at) continue;
     chorus.pending.splice(i, 1);
-    if (herd.pods.includes(pending.pod)) utter(chorus, herd, around, pending);
+    if (herd.pods.includes(pending.pod) && !pending.pod.leaving) utter(chorus, herd, around, pending);
   }
   converse(chorus, herd, around);
   for (const ring of chorus.rings) {

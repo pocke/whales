@@ -144,4 +144,23 @@ describe('calling', () => {
     const { herd, around, chorus } = scene('orca', 'blue', 300);
     expect(listen(chorus, herd, around, 1800).some((s) => s.kind === 'song')).toBe(false);
   });
+
+  it('is not answered by a pod which is fading away', () => {
+    const { herd, around, chorus, pod } = scene('orca', 'blue', 300);
+    const whales = pod.whales.map((w) => ({
+      ...w,
+      id: w.id + 1000,
+      position: { ...w.position },
+      individual: { ...w.individual, pattern: w.individual.pattern / 2 },
+    }));
+    const fading = { ...pod, whales, leaving: true };
+    herd.pods.push(fading);
+    const heard = listen(chorus, herd, around, 900);
+    expect(heard.length).toBeGreaterThan(3);
+    const silent = new Set(whales.map((w) => Math.floor(w.individual.pattern * 2 ** 30)));
+    const active = new Set(pod.whales.map((w) => Math.floor(w.individual.pattern * 2 ** 30)));
+    expect(heard.filter((s) => silent.has(s.seed) && !active.has(s.seed))).toEqual([]);
+    expect(chorus.rings.every((r) => r.kind !== 'distant' || whales.every((w) => w.position !== r.follow))).toBe(true);
+  });
 });
+
