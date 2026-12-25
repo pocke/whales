@@ -272,6 +272,22 @@ void main() {
   // 雲の影の中は、空の色だけが届くので冷たくする
   color *= mix(vec3(1.), vec3(.7, .86, 1.05), cover * cloudShadowFrame.w);
 
+  // 浅瀬は底の砂が透けて、光の網目が揺れる
+  float shoal = exp(h / 6.) * (1. - smoothstep(600., 1400., dist));
+  if (shoal > .02) {
+    vec2 q = p + n.xz * 14. - sunDir.xz * h / max(sunDir.y, .35);
+    float spread = log2(max(footprint * 16., 1.));
+    float a = textureLod(causticMap, q / 16. + vec2(.019, .027) * time, spread).r;
+    float b = textureLod(causticMap, mat2(2., 1., -1., 2.) * q / 57. - vec2(.023, .014) * time, spread).r;
+    float web = (min(a, b) * 1.6 + a * b * .9) * smoothstep(.1, .7, sunDir.y) * lit;
+#if STYLE == 3
+    vec3 sand = vec3(.12, .23, .18);
+#else
+    vec3 sand = lin(vec3(.66, .90, .76));
+#endif
+    color = mix(color, sand * sunlight + sunColor * web * (STYLE == 3 ? .16 : .34), shoal * .68);
+  }
+
   vec3 R = reflect(-V, n);
   R.y = abs(R.y);
   float fresnel = min(.02 + .98 * pow(1. - max(dot(n, V), 0.), 5.), STYLE == 3 ? .75 : .5);
