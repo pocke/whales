@@ -30,7 +30,7 @@ Node.js は 22.12 以降の 22 系、24、26 以降を使う (vitest の要件)�
 | `npm test` | 単体テスト (Vitest) |
 | `npm run test:e2e` | ビルドして `/whales/` の下で配信し、画面テスト (Playwright) をする |
 
-画面テストは CPU で描き、描画を 2 秒に 1 回に間引く。環境変数 `DRAW_INTERVAL` でミリ秒の間隔を変えられる。GPU のある PC では `GPU=1` を付けると、窓を開いて GPU で間引かずに描く。窓どうしがマウスの固定を取り合って失敗するので、`GPU=1` で同時に走らせるのは 1 つだけにする。描画の重い `rift sky sleep dive` を `GPU=1` で、残りを CPU で分けて走らせると速い。WSL2 では `GALLIUM_DRIVER=d3d12` も要る。その場合は先に `npx playwright install chromium` を実行する。
+画面テストは CPU で描き、描画を 2 秒に 1 回に間引く。環境変数 `DRAW_INTERVAL` でミリ秒の間隔を変えられる。GPU のある PC では `GPU=1` を付けると、窓を開いて GPU で間引かずに描く。窓どうしがマウスの固定を取り合って失敗するので、`GPU=1` で同時に走らせるのは 1 つだけにする。裂け目の `rift` と `dive` を `GPU=1` で、残りを CPU で分けて走らせると速い。WSL2 では `GALLIUM_DRIVER=d3d12` も要る。その場合は先に `npx playwright install chromium` を実行する。
 
 画面テストを初めて走らせる前に `npx playwright install chromium-headless-shell` を実行する。ポートは環境変数 `PORT` で変えられる (既定は 4317)。`SKIP_BUILD=1` を付けるとビルドを省くので、先に `npm run build` をしておけば、`npm run test:e2e -- --shard=1/3` のように分けて、別のポートで同時に走らせられる。`AUDIO_SHOTS=<ディレクトリ>` を付けると、合成した音のスペクトログラムを書き出す。
 
