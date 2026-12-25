@@ -99,7 +99,10 @@ vec3 surfaceAhead(vec3 d) {
   vec3 mirrored = skyColor(normalize(vec3(d.x, abs(d.y) + .06, d.z)));
   return mix(waterMid * waterLight() * 1.3, mirrored, .55);
 }
-bool hiddenBySurface(vec3 p) { return p.y < waterLevel - (cameraPosition.y < waterLevel ? 0. : .35); }
+bool hiddenBySurface(vec3 p) {
+  // しきい値は波の谷 (-0.6) より下。浅くすると、空から見た海面まで塗りつぶす
+  return cameraPosition.y < waterLevel + 3. && p.y < -.65;
+}
 
 vec3 applyFog(vec3 color, vec3 worldPosition) {
   if (underwaterPixel(worldPosition)) return applyWater(color, worldPosition);
