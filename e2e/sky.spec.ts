@@ -40,7 +40,7 @@ for (const [number, style] of STYLES.entries()) {
 }
 
 for (const [number, style] of STYLES.entries()) {
-  test(`draws rain, mist, the aurora and shooting stars in the ${style} style`, async ({ page }) => {
+  test(`compiles the shaders for rain, mist, the aurora and shooting stars in the ${style} style`, async ({ page }) => {
     await play(page, `?style=${number}&weather=rain`);
     await play(page, `?style=${number}&weather=fog`);
     await play(page, `?style=${number}&debug&weather=rainbow&time=17`);
@@ -76,7 +76,7 @@ test('draws the realistic clouds with a logarithmic depth buffer', async ({ page
       },
     });
   });
-  await play(page, '?style=3');
+  await play(page, '?style=3&weather=rain');
   await cloudsDrawn(page);
   await expect(page.locator('body')).toHaveAttribute('data-depth', 'logarithmic');
 });

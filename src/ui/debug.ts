@@ -1,8 +1,8 @@
-// ?debug で出す時刻のパネル。メニューの中に置く
+// ?debug で出す時刻と天気のパネル。メニューの中に置く
 import { forwardVector } from '../sim/flight';
 import { summonAurora, summonShootingStar } from '../sim/nightSky';
 import { formatHour, MAX_SPEED, parseHour, setHour, setSpeed } from '../sim/time';
-import { WEATHER_KINDS, type WeatherKind } from '../sim/weather';
+import { WEATHER_KINDS, type WeatherMode } from '../sim/weather';
 import { refreshWeather, type World } from '../sim/world';
 
 export function createDebugPanel(world: World, changed: () => void) {
@@ -18,7 +18,7 @@ export function createDebugPanel(world: World, changed: () => void) {
       <button id="debug-stop" type="button">stop</button>
     </p>
     <p>
-      <label>weather <select id="debug-weather">${['', ...WEATHER_KINDS].map((kind) => `<option value="${kind}">${kind || 'setting'}</option>`).join('')}</select></label>
+      <label>weather <select id="debug-weather">${['', 'auto', ...WEATHER_KINDS].map((kind) => `<option value="${kind}">${kind || 'setting'}</option>`).join('')}</select></label>
       <button id="debug-aurora" type="button">aurora</button>
       <button id="debug-meteor" type="button">meteor</button>
     </p>`;
@@ -33,7 +33,7 @@ export function createDebugPanel(world: World, changed: () => void) {
   let resumeSpeed = 1;
   const weather = panel.querySelector<HTMLSelectElement>('#debug-weather')!;
   weather.addEventListener('change', () => {
-    world.weather.override = (weather.value || null) as WeatherKind | null;
+    world.weather.override = (weather.value || null) as WeatherMode | null;
     refreshWeather(world);
     changed();
   });
