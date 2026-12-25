@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 
 // ゲームの画面から選べない画風があるので、描画の部品を直接まとめて読み込む
-test('compiles the whale shaders of every style and species', async ({ page }) => {
+test('compiles the whale and spout shaders of every style and species', async ({ page }) => {
   const output = await build({
     configFile: false,
     logLevel: 'error',
@@ -20,6 +20,6 @@ test('compiles the whale shaders of every style and species', async ({ page }) =
   });
   await page.setContent('<body></body>');
   await page.addScriptTag({ content: chunks[0].code });
-  await expect(page.locator('body')).toHaveAttribute('data-compiled', '28');
+  await expect(page.locator('body')).toHaveAttribute('data-compiled', '32');
   expect(errors).toEqual([]);
 });

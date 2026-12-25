@@ -62,7 +62,23 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
   const { reversedDepthBuffer, logarithmicDepthBuffer } = renderer.capabilities;
 
+  const aim = (view: CameraState) => {
+    camera.position.set(view.position.x, view.position.y, view.position.z);
+    camera.lookAt(view.target.x, view.target.y, view.target.z);
+    camera.updateMatrixWorld();
+    return camera;
+  };
+
   return {
+    /** 描く前に視界を調べるためのカメラ */
+    aim,
+    /** シェーダーのコンパイルは出力先で変わるので、描くときと同じ出力先を指定する */
+    compile(object: THREE.Object3D) {
+      renderer.setRenderTarget(target);
+      const compiled = renderer.compileAsync(object, camera);
+      renderer.setRenderTarget(null);
+      return compiled;
+    },
     depthMode: reversedDepthBuffer ? 'reversed' : logarithmicDepthBuffer ? 'logarithmic' : 'standard',
     resize(width: number, height: number, pixelRatio: number) {
       renderer.setPixelRatio(pixelRatio);
@@ -72,8 +88,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       camera.updateProjectionMatrix();
     },
     render(scene: THREE.Scene, view: CameraState) {
-      camera.position.set(view.position.x, view.position.y, view.position.z);
-      camera.lookAt(view.target.x, view.target.y, view.target.z);
+      aim(view);
       renderer.setRenderTarget(target);
       renderer.render(scene, camera);
       renderer.setRenderTarget(null);

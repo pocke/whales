@@ -1,10 +1,10 @@
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { buildWhaleMesh } from '../whale/buildMesh';
 import { individualOf } from '../whale/individual';
 import type { LoadedMesh, WhaleMeshes } from '../whale/loadMesh';
 import { createLighting } from './material';
-import { createWhaleView, type WhaleInstance } from './whale';
+import { createWhaleView, lodFor, type WhaleInstance } from './whale';
 
 const whale: WhaleInstance = {
   individual: individualOf('humpback', 1),
@@ -79,5 +79,40 @@ describe('createWhaleView', () => {
       console.error = original;
     }
     expect(calls).toBe(1);
+  });
+
+  it('does not draw whales outside the camera frustum', () => {
+    const view = createWhaleView(lighting(), 'pictureBook', loadedMeshes());
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 2, 40000);
+    camera.position.set(0, 0, 30);
+    camera.updateMatrixWorld();
+    const at = (x: number, y: number, z: number): WhaleInstance => ({ ...whale, position: { x, y, z } });
+    view.draw([at(0, 0, 0), at(0, 0, 100), at(500, 0, 0), at(0, -500, 0), at(30, 0, 0)], viewpoint, camera);
+    expect((geometryOf(view.object) as THREE.InstancedBufferGeometry).instanceCount).toBe(2);
+    view.draw([at(0, 0, 100)], viewpoint, camera);
+    expect(view.object.children.every((child) => !child.visible)).toBe(true);
+  });
+
+  it('has a material ready to compile for every species and variant before any whale is drawn', () => {
+    const view = createWhaleView(lighting(), 'pictureBook', loadedMeshes());
+    const prepared = view.compileTargets().children.map((child) => (child as THREE.Mesh).material);
+    view.draw([whale], viewpoint);
+    expect(prepared).toHaveLength(7);
+    expect(prepared).toContain((view.object.children[0] as THREE.Mesh).material);
+  });
+});
+
+describe('lodFor', () => {
+  it('chooses by distance in body lengths', () => {
+    expect([lodFor(90, 10), lodFor(200, 10), lodFor(500, 10), lodFor(200, 26)]).toEqual(['near', 'mid', 'far', 'near']);
+  });
+
+  it('keeps the previous level around a boundary', () => {
+    expect(lodFor(105, 10, 'near')).toBe('near');
+    expect(lodFor(105, 10, 'mid')).toBe('mid');
+    expect(lodFor(420, 10, 'mid')).toBe('mid');
+    expect(lodFor(420, 10, 'far')).toBe('far');
+    expect(lodFor(115, 10, 'near')).toBe('mid');
+    expect(lodFor(95, 10, 'mid')).toBe('near');
   });
 });

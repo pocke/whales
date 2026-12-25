@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { bodyPitch, swimAmplitude, type Vec3, type WhaleState } from '../sim/flight';
+import type { Npc } from '../sim/herd';
 import { clamp } from '../sim/math';
 import { HEAD_PIVOT, type Individual } from '../whale/individual';
 import type { Lod, WhaleMeshData } from '../whale/buildMesh';
-import type { LoadedMesh, WhaleMeshes } from '../whale/loadMesh';
+import type { WhaleMeshes } from '../whale/loadMesh';
 import { bladeFrame, type FinKind } from '../whale/shape';
 import { PALETTES, skinGlsl, type Palette, type Rgb } from '../whale/skin';
-import { shapeOf, SPECIES, type SpeciesId } from '../whale/species';
+import { shapeOf, SPECIES, SPECIES_IDS, type SpeciesId } from '../whale/species';
 import { tuskAxis } from '../whale/tusk';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
@@ -33,22 +34,61 @@ export interface WhaleInstance {
   extra?: [number, number, number, number];
 }
 
-export const playerInstance = (whale: WhaleState, individual: Individual): WhaleInstance => ({
+const turnBendOf = (yawRate: number) => clamp(yawRate, -0.6, 0.6) * 0.7;
+
+export const createInstance = (individual: Individual): WhaleInstance => ({
   individual,
-  position: whale.position,
-  yaw: whale.yaw,
-  pitch: bodyPitch(whale),
-  roll: whale.roll,
-  swimPhase: whale.swimPhase,
-  swimStrength: swimAmplitude(whale.speed),
-  turnBend: clamp(whale.yawRate, -0.6, 0.6) * 0.7,
+  position: { x: 0, y: 0, z: 0 },
+  yaw: 0,
+  pitch: 0,
+  roll: 0,
+  swimPhase: 0,
+  swimStrength: 1,
+  turnBend: 0,
   opacity: 1,
-  lod: 'near',
 });
 
-/** 距離が体長の何倍かで粗さを選ぶ */
-export const lodFor = (distance: number, length: number) =>
-  distance < 10 * length ? 'near' : distance < 40 * length ? 'mid' : 'far';
+/** 毎フレーム呼ぶので、createInstance で作った 1 つを書き換える */
+export function writePlayer(out: WhaleInstance, whale: WhaleState): WhaleInstance {
+  out.position = whale.position;
+  out.yaw = whale.yaw;
+  out.pitch = bodyPitch(whale);
+  out.roll = whale.roll;
+  out.swimPhase = whale.swimPhase;
+  out.swimStrength = swimAmplitude(whale.speed);
+  out.turnBend = turnBendOf(whale.yawRate);
+  out.lod = 'near';
+  return out;
+}
+
+export function writeNpc(out: WhaleInstance, npc: Npc, origin: { x: number; z: number }): WhaleInstance {
+  out.individual = npc.individual;
+  out.position.x = npc.position.x - origin.x;
+  out.position.y = npc.position.y;
+  out.position.z = npc.position.z - origin.z;
+  out.yaw = npc.yaw;
+  out.pitch = npc.pitch;
+  out.roll = npc.roll;
+  out.swimPhase = npc.swimPhase;
+  out.swimStrength = npc.swimStrength;
+  out.turnBend = turnBendOf(npc.yawRate);
+  out.opacity = npc.opacity;
+  return out;
+}
+
+const LODS = ['near', 'mid', 'far', 'lowPoly'] as const;
+/** 粗さを切り替える距離 (体長の何倍か)。前の粗さからは 1 割の余裕を超えるまで変えない */
+const LOD_LIMITS = [10, 40];
+const HYSTERESIS = 1.1;
+
+export function lodFor(distance: number, length: number, previous?: Lod): 'near' | 'mid' | 'far' {
+  const was = previous ? LODS.indexOf(previous) : -1;
+  for (let level = 0; level < LOD_LIMITS.length; level++) {
+    const margin = was >= 0 && was <= level ? HYSTERESIS : 1;
+    if (distance < LOD_LIMITS[level] * length * margin) return level === 0 ? 'near' : 'mid';
+  }
+  return 'far';
+}
 
 const vertexShader = /* glsl */ `
 #include <common>
@@ -275,15 +315,37 @@ function attributesOf(data: WhaleMeshData): Shared {
 interface Batch {
   mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   buffer: THREE.InstancedInterleavedBuffer;
+  capacity: number;
+}
+
+/** 同じ種、変種、粗さの個体をまとめる単位 */
+interface Bucket {
+  species: SpeciesId;
+  variant: string;
+  lod: Lod;
+  material: number;
+  data?: WhaleMeshData;
+  requested: boolean;
+  batch?: Batch;
+  list: WhaleInstance[];
   count: number;
 }
 
 export function createWhaleView(lighting: Lighting, style: StyleId, meshes: WhaleMeshes) {
   const group = new THREE.Group();
-  const materials = new Map<string, THREE.ShaderMaterial>();
-  const batches = new Map<string, Batch>();
+  const variants = SPECIES_IDS.flatMap((species) => SPECIES[species].variants.map((v) => ({ species, variant: v.id })));
+  const materials: (THREE.ShaderMaterial | undefined)[] = variants.map(() => undefined);
+  const buckets: Bucket[] = variants.flatMap(({ species, variant }, material) =>
+    LODS.map((lod) => ({ species, variant, lod, material, requested: false, list: [], count: 0 })),
+  );
   const orientation = new THREE.Object3D();
-  const requested = new Set<string>();
+  const frustum = new THREE.Frustum();
+  const projection = new THREE.Matrix4();
+  const sphere = new THREE.Sphere();
+  const drawnLod = new WeakMap<Individual, Lod>();
+
+  const materialAt = (index: number) =>
+    (materials[index] ??= materialFor(lighting, style, variants[index].species, variants[index].variant));
 
   const createBatch = (data: WhaleMeshData, material: THREE.ShaderMaterial, capacity: number): Batch => {
     const geometry = new THREE.InstancedBufferGeometry();
@@ -294,9 +356,10 @@ export function createWhaleView(lighting: Lighting, style: StyleId, meshes: Whal
     buffer.setUsage(THREE.DynamicDrawUsage);
     ATTRIBUTES.forEach((name, i) => geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(buffer, 4, i * 4)));
     const mesh = new THREE.Mesh(geometry, material);
+    // 1 頭ごとに draw で調べるので、まとめた単位では省かない
     mesh.frustumCulled = false;
     group.add(mesh);
-    return { mesh, buffer, count: 0 };
+    return { mesh, buffer, capacity };
   };
 
   const disposeGeometry = ({ mesh }: Batch) => {
@@ -306,92 +369,114 @@ export function createWhaleView(lighting: Lighting, style: StyleId, meshes: Whal
     mesh.geometry.dispose();
   };
 
+  const loadedData = (bucket: Bucket) =>
+    (bucket.data ??= meshes.get(bucket.species, bucket.variant, bucket.lod)?.mesh);
+
   // 目当ての粗さがまだ無ければ生成を頼み、できている中で近いもので描く
-  const meshFor = (species: SpeciesId, variant: string, lod: Lod): [Lod, LoadedMesh] | undefined => {
-    const wanted = meshes.get(species, variant, lod);
-    if (wanted) return [lod, wanted];
-    const key = `${species} ${variant} ${lod}`;
-    if (!requested.has(key)) {
-      requested.add(key);
-      meshes.load(species, variant, lod).catch((error: unknown) => console.error(error));
+  const resolve = (first: number, lod: number): Bucket | undefined => {
+    const wanted = buckets[first + lod];
+    if (loadedData(wanted)) return wanted;
+    if (!wanted.requested) {
+      wanted.requested = true;
+      meshes.load(wanted.species, wanted.variant, wanted.lod).catch((error: unknown) => console.error(error));
     }
-    for (const other of ['mid', 'far', 'near', 'lowPoly'] as const) {
-      const found = meshes.get(species, variant, other);
-      if (found) return [other, found];
+    for (const other of [1, 2, 0, 3]) {
+      if (loadedData(buckets[first + other])) return buckets[first + other];
     }
     return undefined;
   };
 
-  function write(batch: Batch, whale: WhaleInstance) {
-    const { individual } = whale;
+  function write(array: Float32Array, at: number, whale: WhaleInstance) {
+    const { individual, position, extra } = whale;
     const species = SPECIES[individual.species];
-    const array = batch.buffer.array as Float32Array;
     orientBody(orientation, whale.yaw, whale.pitch, whale.roll);
-    const { x, y, z, w } = orientation.quaternion;
-    const { position } = whale;
-    array.set(
-      [
-        position.x, position.y, position.z, individual.scale,
-        x, y, z, w,
-        (whale.swimPhase * species.swim.tempo) % (4 * Math.PI), whale.swimStrength * species.swim.amplitude,
-        whale.turnBend, whale.opacity,
-        individual.pattern, individual.strength, individual.white, individual.age,
-        individual.dorsalHeight, individual.dorsalLean, individual.headScale,
-        individual.tusk,
-        ...(whale.extra ?? [0, 0, 0, 0]),
-      ],
-      batch.count * STRIDE,
-    );
-    batch.count++;
+    const q = orientation.quaternion;
+    array[at] = position.x;
+    array[at + 1] = position.y;
+    array[at + 2] = position.z;
+    array[at + 3] = individual.scale;
+    array[at + 4] = q.x;
+    array[at + 5] = q.y;
+    array[at + 6] = q.z;
+    array[at + 7] = q.w;
+    array[at + 8] = (whale.swimPhase * species.swim.tempo) % (4 * Math.PI);
+    array[at + 9] = whale.swimStrength * species.swim.amplitude;
+    array[at + 10] = whale.turnBend;
+    array[at + 11] = whale.opacity;
+    array[at + 12] = individual.pattern;
+    array[at + 13] = individual.strength;
+    array[at + 14] = individual.white;
+    array[at + 15] = individual.age;
+    array[at + 16] = individual.dorsalHeight;
+    array[at + 17] = individual.dorsalLean;
+    array[at + 18] = individual.headScale;
+    array[at + 19] = individual.tusk;
+    for (let i = 0; i < 4; i++) array[at + 20 + i] = extra ? extra[i] : 0;
   }
 
   return {
     object: group,
-    dispose() {
-      for (const batch of batches.values()) disposeGeometry(batch);
-      for (const material of materials.values()) material.dispose();
-      group.clear();
-      batches.clear();
-      materials.clear();
+    /** 初めて現れた種で止まらないように、描く前にシェーダーをコンパイルするための対象 */
+    compileTargets() {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+      return new THREE.Group().add(...variants.map((_, i) => new THREE.Mesh(geometry, materialAt(i))));
     },
-    /** 同じ種、変種、粗さの個体は 1 回の描画にまとめる */
-    draw(whales: readonly WhaleInstance[], viewpoint: Vec3) {
-      const groups = new Map<string, { data: WhaleMeshData; material: THREE.ShaderMaterial; whales: WhaleInstance[] }>();
+    dispose() {
+      for (const bucket of buckets) {
+        if (bucket.batch) disposeGeometry(bucket.batch);
+        bucket.batch = undefined;
+      }
+      for (const material of materials) material?.dispose();
+      materials.fill(undefined);
+      group.clear();
+    },
+    /** 同じ種、変種、粗さの個体は 1 回の描画にまとめる。camera を渡すと視界の外の個体を省く */
+    draw(whales: readonly WhaleInstance[], viewpoint: Vec3, camera?: THREE.Camera) {
+      if (camera) {
+        projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        frustum.setFromProjectionMatrix(projection);
+      }
+      for (const bucket of buckets) bucket.count = 0;
       for (const whale of whales) {
         if (whale.opacity <= 0) continue;
-        const { species, variant, length } = whale.individual;
-        const { x, y, z } = whale.position;
-        const distance = Math.hypot(x - viewpoint.x, y - viewpoint.y, z - viewpoint.z);
-        const near = whale.lod ?? lodFor(distance, length);
-        const lod = style === 'lowPoly' && near !== 'far' ? 'lowPoly' : near;
-        const found = meshFor(species, variant, lod);
-        if (!found) continue;
-        const [actual, { mesh }] = found;
-        const key = `${species} ${variant} ${actual}`;
-        let entry = groups.get(key);
-        if (!entry) {
-          const materialKey = `${species} ${variant}`;
-          let material = materials.get(materialKey);
-          if (!material) materials.set(materialKey, (material = materialFor(lighting, style, species, variant)));
-          groups.set(key, (entry = { data: mesh, material, whales: [] }));
+        const { individual, position } = whale;
+        const { species, variant, length } = individual;
+        if (camera) {
+          sphere.center.set(position.x, position.y, position.z);
+          sphere.radius = length;
+          // 奥行きの 2 面は反転深度で意味が変わるので、上下左右の 4 面だけを見る
+          let outside = false;
+          for (let i = 0; i < 4; i++) outside ||= frustum.planes[i].distanceToPoint(sphere.center) < -sphere.radius;
+          if (outside) continue;
         }
-        entry.whales.push(whale);
+        const distance = Math.hypot(position.x - viewpoint.x, position.y - viewpoint.y, position.z - viewpoint.z);
+        const near = whale.lod ?? lodFor(distance, length, drawnLod.get(individual));
+        drawnLod.set(individual, near);
+        const lod = style === 'lowPoly' && near !== 'far' ? 'lowPoly' : near;
+        let first = 0;
+        while (buckets[first].species !== species || buckets[first].variant !== variant) first += LODS.length;
+        const bucket = resolve(first, LODS.indexOf(lod));
+        if (bucket) bucket.list[bucket.count++] = whale;
       }
-      for (const batch of batches.values()) batch.mesh.visible = false;
-      for (const [key, { data, material, whales: list }] of groups) {
-        let batch = batches.get(key);
-        const capacity = batch ? batch.buffer.array.length / STRIDE : 0;
-        if (!batch || capacity < list.length) {
+      for (const bucket of buckets) {
+        const { count, list } = bucket;
+        let { batch } = bucket;
+        if (count === 0) {
+          if (batch) batch.mesh.visible = false;
+          continue;
+        }
+        if (!batch || batch.capacity < count) {
           if (batch) {
             group.remove(batch.mesh);
             disposeGeometry(batch);
           }
-          batch = createBatch(data, material, Math.max(list.length, capacity * 2));
-          batches.set(key, batch);
+          const capacity = Math.max(count, (batch?.capacity ?? 0) * 2);
+          batch = bucket.batch = createBatch(bucket.data!, materialAt(bucket.material), capacity);
         }
-        batch.count = 0;
-        for (const whale of list) write(batch, whale);
-        batch.mesh.geometry.instanceCount = batch.count;
+        const array = batch.buffer.array as Float32Array;
+        for (let i = 0; i < count; i++) write(array, i * STRIDE, list[i]);
+        batch.mesh.geometry.instanceCount = count;
         batch.mesh.visible = true;
         batch.buffer.needsUpdate = true;
       }

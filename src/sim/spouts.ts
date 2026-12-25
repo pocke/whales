@@ -17,6 +17,8 @@ export interface Spout {
   species: SpeciesId;
   position: Vec3;
   direction: Vec3;
+  /** 吹いた個体の向き */
+  yaw: number;
   /** 種の基準の体長に対する、吹いた個体の体長の比 */
   size: number;
   start: number;
@@ -28,6 +30,7 @@ export const createSpoutPool = (): Spout[] =>
     species: 'humpback',
     position: { x: 0, y: 0, z: 0 },
     direction: { x: 0, y: 1, z: 0 },
+    yaw: 0,
     size: 1,
     start: -Infinity,
     seed: 0,
@@ -62,6 +65,7 @@ export function emitSpout(pool: Spout[], npc: Npc, time: number): void {
   spout.position.z += npc.position.z;
   rotate(spout.direction, ...blowhole.direction, npc);
   spout.species = individual.species;
+  spout.yaw = npc.yaw;
   spout.size = individual.length / species.length;
   spout.start = time;
   spout.seed = npc.id;

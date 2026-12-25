@@ -5,6 +5,7 @@ import { createPictureBook } from './render/pictureBook';
 import { createRenderer } from './render/renderer';
 import { cameraScaleFor, createCamera, stepCamera } from './sim/camera';
 import { MAX_DT } from './sim/flight';
+import { createHerd, createSurroundings, observe, stepHerd } from './sim/herd';
 import { applyPlayerInput, IDLE_INPUT } from './sim/input';
 import { createWorld, stepWorld } from './sim/world';
 import { INITIAL_SCREEN, nextScreen, type ScreenEvent } from './ui/screen';
@@ -24,6 +25,8 @@ const query = new URLSearchParams(location.search);
 const requested = query.get('species');
 const player = individualOf(isSpeciesId(requested) ? requested : DEFAULT_SPECIES, Number(query.get('seed') ?? 1));
 const camera = createCamera(world.whale, cameraScaleFor(SPECIES[player.species].length));
+const herd = createHerd(Number(query.get('herd') ?? Date.now()));
+const surroundings = createSurroundings(player.length);
 let screen = INITIAL_SCREEN;
 
 const dispatch = (event: ScreenEvent) => {
@@ -88,6 +91,7 @@ function start() {
   resize();
 
   meshes.onLoad(() => (needsRender = true));
+  void renderer.compile(view.compileTargets());
   meshes.load(player.species, player.variant, 'near').then(
     ({ milliseconds }) => {
       document.body.dataset.meshMilliseconds = String(Math.round(milliseconds));
@@ -109,11 +113,13 @@ function start() {
       stepWorld(world, played, dt, seaLevel);
       const cameraInput = { freeLook: played.lookingAround, title: screen.name === 'title' };
       stepCamera(camera, world.whale, cameraInput, dt, seaLevel);
+      observe(surroundings, world, camera);
+      stepHerd(herd, surroundings, dt, seaLevel);
       ui.tick(dt);
       needsRender = true;
     }
     if (needsRender) {
-      view.update(world, camera.position);
+      view.update(world, herd, renderer.aim(camera));
       renderer.render(view.scene, camera);
       needsRender = false;
     }

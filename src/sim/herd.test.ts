@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { SPECIES } from '../whale/species';
-import { CEILING, type FloorHeight } from './flight';
+import { CEILING, NO_CONTROLS, type FloorHeight } from './flight';
+import { createWorld, stepWorld } from './world';
 import {
   createHerd,
   createSurroundings,
   floorClearance,
   MAX_WHALES,
   minimumGap,
+  observe,
   SPAWN_VISIBLE_DISTANCE,
   stepHerd,
   VIEW_COS,
@@ -224,5 +226,19 @@ describe('herd', () => {
     const limit = (id: keyof typeof SPECIES) => fastest.get(id)! * SPECIES[id].length;
     for (const id of fastest.keys()) expect(limit(id as keyof typeof SPECIES)).toBeLessThan(2);
     expect(jump).toBeLessThan(25);
+  });
+
+  it('sees the player at the same place in the world after the origin moves', () => {
+    const world = createWorld();
+    const around = createSurroundings(14);
+    const camera = { position: { x: 0, y: 128, z: 0 }, target: { x: 30, y: 120, z: 0 } };
+    const travelled: number[] = [];
+    for (let i = 0; i < 200 * 10; i++) {
+      stepWorld(world, NO_CONTROLS, 0.1, sea);
+      observe(around, world, camera);
+      travelled.push(around.player.x);
+    }
+    expect(world.origin.x).toBeGreaterThan(0);
+    expect(Math.max(...travelled.slice(1).map((x, i) => Math.abs(x - travelled[i])))).toBeLessThan(2);
   });
 });

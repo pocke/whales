@@ -1,6 +1,7 @@
 import { individualOf, type Individual } from '../whale/individual';
 import { SPECIES, SPECIES_IDS, type SpeciesId } from '../whale/species';
 import { CEILING, type FloorHeight, type Vec3 } from './flight';
+import type { World } from './world';
 import { approach, clamp, createRandom, wrapAngle } from './math';
 import { createSpoutPool, spoutInterval, stepSpouts, type Spout } from './spouts';
 
@@ -113,6 +114,28 @@ export const createSurroundings = (length: number): Surroundings => ({
   player: { x: 0, y: 120, z: 0, yaw: 0, speed: 14, length },
   view: { x: -30, y: 128, z: 0, dx: 1, dy: 0, dz: 0 },
 });
+
+/** 原点の移動を含むワールド座標で、いまのプレイヤーとカメラを写し取る */
+export function observe(out: Surroundings, world: World, camera: { position: Vec3; target: Vec3 }): void {
+  const { whale, origin } = world;
+  const { player, view } = out;
+  player.x = whale.position.x + origin.x;
+  player.y = whale.position.y;
+  player.z = whale.position.z + origin.z;
+  player.yaw = whale.yaw;
+  player.speed = whale.speed;
+  const { position, target } = camera;
+  const dx = target.x - position.x;
+  const dy = target.y - position.y;
+  const dz = target.z - position.z;
+  const length = Math.hypot(dx, dy, dz) || 1;
+  view.x = position.x + origin.x;
+  view.y = position.y;
+  view.z = position.z + origin.z;
+  view.dx = dx / length;
+  view.dy = dy / length;
+  view.dz = dz / length;
+}
 
 export const createHerd = (seed: number): Herd => ({
   pods: [],
