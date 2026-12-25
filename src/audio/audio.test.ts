@@ -207,6 +207,20 @@ describe('createAudio', () => {
     expect(a).not.toBe(b);
   });
 
+  it('makes the context ahead of time and starts it on unlock', () => {
+    const context = fakeContext();
+    context.state = 'suspended';
+    const createContext = vi.fn(use(context));
+    const audio = createAudio({ createContext });
+    audio.prepare();
+    expect(createContext).toHaveBeenCalledOnce();
+    expect(audio.playEffect('button')).toBeNull();
+    expect(context.resume).not.toHaveBeenCalled();
+    audio.unlock();
+    expect(createContext).toHaveBeenCalledOnce();
+    expect(context.state).toBe('running');
+  });
+
   it('starts over after being disposed', () => {
     const contexts = [fakeContext(), fakeContext()];
     let created = 0;

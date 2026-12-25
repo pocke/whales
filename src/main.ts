@@ -287,6 +287,7 @@ ui.show(screen);
 function start() {
   const renderer = createRenderer(canvas);
   document.body.dataset.depth = renderer.depthMode;
+  audio.prepare();
   const terrainSource = createTerrainSource(terrain, renderer.maxTextureLayers);
   let settling = 0;
   if (options.debug) debugPanel = createDebugPanel(world, () => (needsRender = true));
