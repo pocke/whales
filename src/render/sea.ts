@@ -315,6 +315,14 @@ void main() {
   vec4 foamNoise = texture(detailMap, p / 256.);
   float surf = 1. - smoothstep(4., 14., offshore + 7. * sin(time + foamNoise.r * 14.) * foamNoise.g);
   surf *= 1. - smoothstep(2000., 6000., dist);
+  // 岸へ寄せる、切れ切れの泡の線
+  if (offshore < 32. && dist < 900.) {
+    float lace = textureLod(detailMap, (p + time * vec2(.8, .4)) / 32., log2(max(footprint * 8., 1.))).g;
+    float phase = fract(time * .09 + foamNoise.r * .6);
+    float line = (1. - smoothstep(0., 2.2, abs(offshore - 30. * (1. - phase) - 4.))) * smoothstep(.4, .6, lace) * phase;
+    surf = max(surf * (.6 + .8 * smoothstep(.3, .7, lace)), line * .75 * (1. - smoothstep(400., 900., dist)));
+    surf = min(surf, 1.);
+  }
 #if STYLE == 3
   color = mix(color, vec3(.7) * (sunColor * .7 * lit + ambientColor), surf * .6);
 #else
