@@ -19,6 +19,7 @@ export type BindHold = (button: HTMLElement, control: keyof Controls, direction:
 
 export const ICONS = {
   menu: 'M5 7h14M5 12h14M5 17h14',
+  sleep: 'M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z',
   fullscreen: 'M9 4H4v5M15 4h5v5M20 15v5h-5M9 20H4v-5',
   photo: 'M4 8h4l2-3h4l2 3h4v11H4zM12 10.5a3 3 0 1 0 .01 0z',
   auto: 'M3 13q3-6 9-6t9 6M3 18q3-2 4.5 0t4.5 0t4.5 0t4.5 0',

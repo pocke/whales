@@ -9,6 +9,8 @@ import type { Individual } from '../whale/individual';
 import type { WhaleMeshes } from '../whale/loadMesh';
 import { createAbilityFx } from './abilityFx';
 import { createClouds } from './clouds';
+import { createRestingWhales } from './restingWhales';
+import { createSleep, type Sleep } from '../sim/sleep';
 import { createLighting } from './material';
 import { createRings } from './rings';
 import { createRiftClip } from './riftClip';
@@ -30,6 +32,7 @@ export function createPictureBook(
   chorus: Chorus,
   abilities: Abilities,
   hidesPlayer: () => boolean = () => false,
+  sleep: Sleep = createSleep(),
 ) {
   const scene = new THREE.Scene();
   const clip = createRiftClip();
@@ -48,6 +51,7 @@ export function createPictureBook(
   scene.add(sky.object, terrain.object, underwater.object, clouds.object, clipped);
 
   const own = createInstance(player());
+  const rest = createRestingWhales(sleep);
   const instances = new WeakMap<Npc, WhaleInstance>();
   const list: WhaleInstance[] = [];
   return {
@@ -92,6 +96,7 @@ export function createPictureBook(
         }
       }
       list.length = count;
+      rest(list, own);
       whales.draw(list, camera.position, camera);
       spouts.draw(herd.spouts, herd.time, state.origin);
       splash.draw(state.origin, state.time);

@@ -74,3 +74,19 @@ describe('screen', () => {
     expect(isMuffled(after(...playing, 'openPhoto'))).toBe(false);
   });
 });
+
+describe('sleeping', () => {
+  const run = (...events: ScreenEvent[]) => events.reduce(nextScreen, INITIAL_SCREEN);
+
+  it('is chosen while swimming or in the menu, and returns to where it was opened when given up', () => {
+    expect(run('request', 'granted', 'openSleep').name).toBe('bed');
+    expect(run('request', 'granted', 'openSleep', 'back').name).toBe('playing');
+    expect(run('request', 'granted', 'paused', 'openSleep', 'back').name).toBe('menu');
+    expect(run('openSleep').name).toBe('title');
+  });
+
+  it('wakes into swimming, and is not interrupted by losing the pointer lock', () => {
+    expect(run('request', 'granted', 'openSleep', 'sleep', 'paused').name).toBe('sleeping');
+    expect(run('request', 'granted', 'paused', 'openSleep', 'sleep', 'woke').name).toBe('playing');
+  });
+});
