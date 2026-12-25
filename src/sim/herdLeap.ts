@@ -1,4 +1,4 @@
-import type { FloorHeight, Vec3 } from './flight';
+import { leapRoll, type FloorHeight, type Vec3 } from './flight';
 import type { Npc } from './herd';
 import { approach } from './math';
 import { LEAP_GRAVITY } from './water';
@@ -9,6 +9,8 @@ export interface LeapBehavior {
   phase: 'dive' | 'rise' | 'air' | 'return';
   /** 跳ねている間の上下の速さ */
   vy: number;
+  /** 水面から飛び出したときの上向きの速さ */
+  launch?: number;
   /** phase に入ってからの秒数 */
   time: number;
 }
@@ -26,7 +28,13 @@ export function leapDue(npc: Npc, time: number, dt: number, player: Vec3, seabed
   const turn = (t: number) => Math.floor(t / PERIOD + npc.id * 0.618);
   if (turn(time) === turn(time - dt)) return false;
   const { x, y, z } = npc.position;
-  return y < LOW_ENOUGH && seabed(x, z) < -DEPTH - 12 && Math.hypot(x - player.x, z - player.z) < NEAR_PLAYER;
+  if (y >= LOW_ENOUGH || Math.hypot(x - player.x, z - player.z) >= NEAR_PLAYER) return false;
+  // 潜って跳ねて空へ戻るまで向きは変えないので、その道のりがすべて深い海かを先に調べる
+  const reach = y * 1.3 + 250;
+  for (let distance = 0; distance <= reach; distance += 25) {
+    if (seabed(x + Math.cos(npc.yaw) * distance, z + Math.sin(npc.yaw) * distance) >= -DEPTH - 12) return false;
+  }
+  return true;
 }
 
 export function stepLeap(npc: Npc, dt: number): void {
@@ -40,7 +48,7 @@ export function stepLeap(npc: Npc, dt: number): void {
   if (behavior.phase === 'air') {
     behavior.vy -= LEAP_GRAVITY * dt;
     npc.pitch = Math.max(-1, Math.min(1, Math.atan2(behavior.vy, npc.speed)));
-    npc.roll += 1.1 * dt;
+    npc.roll = approach(npc.roll, leapRoll(behavior.vy, behavior.launch!), dt, 0.3);
     position.y += behavior.vy * dt;
     if (position.y < 0 && behavior.vy < 0) enter('return');
   } else {
@@ -51,7 +59,7 @@ export function stepLeap(npc: Npc, dt: number): void {
     position.y += npc.speed * Math.sin(npc.pitch) * dt;
     if (behavior.phase === 'dive' && position.y < -DEPTH) enter('rise');
     else if (behavior.phase === 'rise' && position.y >= 0) {
-      behavior.vy = 13 + 0.2 * npc.individual.length;
+      behavior.vy = behavior.launch = 13 + 0.2 * npc.individual.length;
       enter('air');
     } else if (behavior.phase === 'return' && position.y > RETURN_HEIGHT) {
       npc.climb = npc.speed * Math.sin(npc.pitch);

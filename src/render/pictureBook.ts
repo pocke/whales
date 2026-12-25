@@ -35,7 +35,7 @@ export function createPictureBook(
   const terrain = createTerrainView(lighting, style, terrainSource);
   const sky = createSky(lighting, style);
   const clouds = createClouds(lighting, style);
-  const underwater = createUnderwater(lighting, style, water.seabed);
+  const underwater = createUnderwater(lighting, style, water.items);
   const splash = createSplash(lighting, style, water.fx);
   /** 裂け目の面で切って描く物。裂け目の奥にある分は、窓の外からも見える */
   const clipped = new THREE.Group().add(whales.object, spouts.object, splash.object, rings.object);

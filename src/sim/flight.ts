@@ -19,6 +19,8 @@ const FLOOR_SOFT_ZONE = 40;
 const CEILING_SOFT_ZONE = 100;
 /** この距離だけ先の地面を見て、届く前に越えられる速さで浮き始める */
 const LOOK_AHEAD = [10, 30, 60, 100, 160, 240, 340, 460];
+/** 海へ潜る間は、この距離より先の陸は避けない。先まで見ると、岸を向いただけで潜れなくなる */
+const DIVING_LOOK_AHEAD = 100;
 const HARD_CLEARANCE = 4;
 
 /** 入力機器に依存しない操作量。どれも -1〜1 */
@@ -62,8 +64,8 @@ export interface WhaleState {
   swimPhase: number;
   /** 体長。跳ねる高さが変わる */
   bodyLength: number;
-  /** 水面から跳ねて、弧を描いている間の速度 */
-  leap: Vec3 | null;
+  /** 水面から跳ねて、弧を描いている間の速度と、飛び出したときの上向きの速さ */
+  leap: (Vec3 & { launch: number }) | null;
 }
 
 /** 地面の高さ。海の上では海底を返す (0 以下) */
@@ -126,9 +128,12 @@ function nextSpeed(speed: number, controls: Controls, idleBefore: number, dt: nu
 
 function climbNeeded(whale: WhaleState, yaw: number, speed: number, floor: FloorHeight) {
   let needed = 0;
+  const diving =
+    (whale.position.y < 0 || whale.targetPitch < -0.05) && floor(whale.position.x, whale.position.z) < 0;
   for (const distance of LOOK_AHEAD) {
+    if (diving && distance > DIVING_LOOK_AHEAD) break;
     const ground = floor(whale.position.x + Math.cos(yaw) * distance, whale.position.z + Math.sin(yaw) * distance);
-    needed = Math.max(needed, ((ground + clearanceOver(ground, FLOOR_CLEARANCE) - whale.position.y) * speed) / distance);
+    needed = Math.max(needed, ((ground + clearanceOver(ground, FLOOR_CLEARANCE, whale.bodyLength) - whale.position.y) * speed) / distance);
   }
   return needed;
 }
@@ -157,8 +162,8 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
   whale.yawRate = (yaw - whale.yaw) / dt;
 
   const ground = floor(whale.position.x, whale.position.z);
-  const floorY = ground + clearanceOver(ground, FLOOR_CLEARANCE);
-  const softZone = overGround(ground, FLOOR_SOFT_ZONE, 16);
+  const floorY = ground + clearanceOver(ground, FLOOR_CLEARANCE, whale.bodyLength);
+  const softZone = overGround(ground, FLOOR_SOFT_ZONE, Math.min(16, whale.bodyLength * 1.2));
   const height = whale.position.y - floorY;
   if (whale.idleTime > IDLE_DELAY) whale.targetPitch = approach(whale.targetPitch, 0, dt, 6);
   const headroom = CEILING - whale.position.y;
@@ -215,31 +220,39 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
 function launch(whale: WhaleState) {
   const size = Math.sqrt(clamp(whale.bodyLength / 14, 0.5, 1.8));
   const forward = whale.speed * Math.cos(whale.pitch);
-  whale.leap = {
-    x: Math.cos(whale.yaw) * forward,
-    y: (5 + 1.2 * whale.verticalSpeed) * size,
-    z: Math.sin(whale.yaw) * forward,
-  };
+  const up = (5 + 1.2 * whale.verticalSpeed) * size;
+  whale.leap = { x: Math.cos(whale.yaw) * forward, y: up, z: Math.sin(whale.yaw) * forward, launch: up };
 }
 
+/** 跳ねている間の体のひねり。飛び出しと着水で 0 になるので、着水した後に巻き戻らない */
+export const leapRoll = (vy: number, launch: number) => 1.4 * Math.sin(Math.PI * clamp((1 - vy / launch) / 2, 0, 1));
+
 /** 弧を描いて落ちる。上昇の操作をしていれば、頂点の手前でそのまま空を泳ぎ出す */
-function stepLeap(whale: WhaleState, leap: Vec3, controls: Controls, dt: number, floor: FloorHeight) {
+function stepLeap(
+  whale: WhaleState,
+  leap: NonNullable<WhaleState['leap']>,
+  controls: Controls,
+  dt: number,
+  floor: FloorHeight,
+) {
   leap.y -= LEAP_GRAVITY * dt;
   whale.position.x += leap.x * dt;
   whale.position.y += leap.y * dt;
   whale.position.z += leap.z * dt;
   whale.pitch = clamp(Math.atan2(leap.y, Math.hypot(leap.x, leap.z)), -PITCH_LIMIT, PITCH_LIMIT);
   whale.verticalSpeed = leap.y;
-  whale.roll += 1.1 * dt;
+  whale.roll = approach(whale.roll, leapRoll(leap.y, leap.launch), dt, 0.3);
   whale.yawRate = 0;
   whale.swimPhase += 1.2 * dt;
 
   const ground = floor(whale.position.x, whale.position.z);
   const swimAway = controls.climb > 0 && leap.y < 3;
   const splashed = whale.position.y < 0 && leap.y < 0;
-  if (!swimAway && !splashed && whale.position.y > ground + FLOOR_CLEARANCE) return;
+  // 上りは地面を調べない。浅い海では、水面のすぐ上が地面からの余白の内側になる
+  const grounded = leap.y < 0 && whale.position.y < ground + clearanceOver(ground, FLOOR_CLEARANCE, whale.bodyLength);
+  if (!swimAway && !splashed && !grounded) return;
   whale.leap = null;
   whale.targetPitch = swimAway ? Math.max(0, whale.pitch) : whale.pitch * 0.6;
-  whale.targetYaw = whale.yaw;
+  limitTarget(whale);
   whale.lift = whale.avoid = 0;
 }

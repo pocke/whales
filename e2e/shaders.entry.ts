@@ -9,6 +9,7 @@ import { createUnderwater } from '../src/render/underwater';
 import { createWhaleView, type WhaleInstance } from '../src/render/whale';
 import { buildWhaleMesh } from '../src/whale/buildMesh';
 import { createChorus } from '../src/sim/chorus';
+import { createSeabed } from '../src/sim/seabed';
 import { createSpoutPool } from '../src/sim/spouts';
 import { createWaterFx, stepWaterFx } from '../src/sim/waterFx';
 import { createWorld } from '../src/sim/world';
@@ -53,7 +54,7 @@ for (const style of STYLES) {
   spouts.draw(blows, 1, { x: 0, z: 0 });
   const splash = createSplash(lighting, style, fx);
   splash.draw({ x: 0, z: 0 });
-  const underwater = createUnderwater(lighting, style, () => -30);
+  const underwater = createUnderwater(lighting, style, createSeabed(() => -30));
   underwater.update(createWorld(), diver);
   const rings = createRings(lighting, style);
   rings.draw([ring], 1, { x: 0, z: 0 }, { x: 0, y: 0, z: 40 });

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { cellHash, createSeabed, KINDS, stepSeabed, type Seabed, type SeabedKind } from '../sim/seabed';
+import { cellHash, KINDS, stepSeabed, type Seabed, type SeabedKind } from '../sim/seabed';
 import { PATTERN_PERIOD, waveHeight } from '../sim/terrainWaves';
 import type { World } from '../sim/world';
 import { COMMON } from './glsl';
@@ -10,6 +10,8 @@ import { styleDefines, type StyleId } from './style';
 
 /** カメラがこの高さより下にある間だけ、海の中の物を描く。海面は不透明なので、上からは見えない */
 const VISIBLE_HEIGHT = 2.5;
+/** カメラがこの高さより下に来たら、潜る前から海底を用意し始める */
+const PREPARE_HEIGHT = 25;
 const SNOW = 700;
 const SHAFTS = 44;
 const SCHOOLS = 10;
@@ -51,8 +53,9 @@ void main() {
 #elif STYLE == 2
   l = smoothstep(-.1, .9, l);
 #endif
-  vec3 color = vColor * (sunColor * l * .8 + ambientColor * (.6 + .4 * n.y) + .02);
-  color *= 1. + caustic(vWorld) * 2. * clamp(n.y, 0., 1.);
+  float lit = 1. - cloudShadow(vWorld);
+  vec3 color = vColor * (sunColor * l * lit * .8 + ambientColor * (.6 + .4 * n.y) + .02);
+  color *= 1. + caustic(vWorld) * lit * 2. * clamp(n.y, 0., 1.);
   // 葉や扇は光が透けるので、影の側も真っ暗にしない
   color += vColor * waterBright * waterLight() * .35 * (1. - l);
 #if STYLE == 2
@@ -134,13 +137,13 @@ out float vAlpha;
 void main() {
   const float box = 36.;
   vec3 anchor = vec3(patternOffset.x, 0., patternOffset.y);
-  vec3 drift = vec3(sin(waterTime * .13 + seed.y * 30.), -.12 + .05 * sin(waterTime * .2 + seed.x * 20.), cos(waterTime * .11 + seed.z * 30.));
-  vec3 p = seed * box + drift * vec3(1.2, waterTime, 1.2) - anchor;
+  vec3 drift = vec3(1.2 * sin(waterTime * .13 + seed.y * 30.), -.12 * waterTime + .25 * sin(waterTime * .2 + seed.x * 20.), 1.2 * cos(waterTime * .11 + seed.z * 30.));
+  vec3 p = seed * box + drift - anchor;
   vec3 center = cameraPosition + mod(p - cameraPosition, box) - box * .5;
   vWorld = center;
   float dist = length(center - cameraPosition);
   float radius = .012 + .03 * fract(seed.x * 17.3);
-  vAlpha = (1. - smoothstep(12., 18., dist)) * smoothstep(1., 3., dist) * step(center.y, waterLevel - .4) * step(dot(center, vec3(0., 1., 0.)), -.3);
+  vAlpha = (1. - smoothstep(12., 18., dist)) * smoothstep(1., 3., dist) * step(center.y, waterLevel - .4) * step(center.y, -.3);
   vUv = corner;
   vec4 view = viewMatrix * vec4(center, 1.);
   view.xy += corner * radius;
@@ -186,7 +189,8 @@ void main() {
   vWorld = spine + side * corner.x * width * (.6 + along);
   vUv = vec2(corner.x, along);
   float fade = 1. - smoothstep(.3, .5, length(top - cameraPosition.xz) / box);
-  vStrength = fade * smoothstep(3., 14., length(spine.xz - cameraPosition.xz)) * clamp(sunDir.y * 1.8, .2, 1.);
+  vStrength = fade * smoothstep(3., 14., length(spine.xz - cameraPosition.xz)) * clamp(sunDir.y * 1.8, .2, 1.)
+    * (1. - .8 * cloudCover(vec3(top.x, 0., top.y)));
   vPhase = seed.z * 40. + seed.w * 13.;
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.);
   #include <logdepthbuf_vertex>
@@ -295,7 +299,7 @@ function fishGeometry() {
   return mergeGeometries([body.index ? body.toNonIndexed() : body, tail])!;
 }
 
-/** 線形の色。写実以外は鮮やかにする */
+/** 写実以外は鮮やかにする */
 const COLORS: Record<SeabedKind, { flat: [number, number]; real: [number, number] }> = {
   rock: { flat: [0x8d93a8, 0xa8928a], real: [0x6a6a60, 0x80725e] },
   coral: { flat: [0xff7f8e, 0xffb35c], real: [0xd8705c, 0xd8a866] },
@@ -324,7 +328,7 @@ function quads(count: number, name: string, size: number, value: (i: number, c: 
 }
 
 /** 海の中の物。カメラが水面の近くか水中にある間だけ描く */
-export function createUnderwater(lighting: Lighting, style: StyleId, bed: (x: number, z: number) => number) {
+export function createUnderwater(lighting: Lighting, style: StyleId, seabed: Seabed) {
   const object = new THREE.Group();
   object.visible = false;
   const patternOffset = { value: new THREE.Vector2() };
@@ -406,13 +410,12 @@ export function createUnderwater(lighting: Lighting, style: StyleId, bed: (x: nu
     }),
   );
 
-  let seabed: Seabed | undefined;
   let drawn = { version: -1, x: 0, z: 0 };
   let schoolsAt = '';
 
   const fillDecor = (origin: { x: number; z: number }) => {
     const counts = KINDS.map(() => 0);
-    for (const items of seabed!.cells.values()) {
+    for (const items of seabed.cells.values()) {
       for (const item of items) {
         const index = KINDS.indexOf(item.kind);
         const n = counts[index];
@@ -441,7 +444,7 @@ export function createUnderwater(lighting: Lighting, style: StyleId, bed: (x: nu
       const j = cj + dj;
       const sx = (i + cellHash(i, j, 31)) * SCHOOL_CELL;
       const sz = (j + cellHash(i, j, 32)) * SCHOOL_CELL;
-      const ground = bed(sx, sz);
+      const ground = seabed.height(sx, sz);
       if (ground > -10 || count >= SCHOOLS) continue;
       // 海底の近くを泳ぐ群れと、中ほどの群れがある
       const y = Math.min(-5, Math.max(ground + 5, -4 - 24 * cellHash(i, j, 33)));
@@ -469,13 +472,11 @@ export function createUnderwater(lighting: Lighting, style: StyleId, bed: (x: nu
       const { origin } = world;
       const x = camera.position.x + origin.x;
       const z = camera.position.z + origin.z;
-      lighting.waterTime.value = world.time % 3600;
+      lighting.waterTime.value = world.time;
       lighting.waterLevel.value = waveHeight(x, z, world.time);
       patternOffset.value.set(((origin.x % PATTERN_PERIOD) + PATTERN_PERIOD) % PATTERN_PERIOD, ((origin.z % PATTERN_PERIOD) + PATTERN_PERIOD) % PATTERN_PERIOD);
       object.visible = camera.position.y < VISIBLE_HEIGHT;
-      // 水面に近づいたら、潜る前から海底を用意し始める
-      if (camera.position.y > 60) return;
-      seabed ??= createSeabed(bed);
+      if (camera.position.y > PREPARE_HEIGHT) return;
       stepSeabed(seabed, x, z);
       if (seabed.version !== drawn.version || origin.x !== drawn.x || origin.z !== drawn.z) {
         drawn = { version: seabed.version, x: origin.x, z: origin.z };

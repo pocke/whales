@@ -18,7 +18,7 @@ export interface SeabedItem {
 const CELL = 12;
 export const SEABED_RADIUS = 130;
 /** 1 回に地形の高さを調べる升目の数。地形の高さの計算は重い */
-const BUDGET = 24;
+const BUDGET = 16;
 /** これより浅い所には置かない */
 const SHALLOWEST = -3;
 
@@ -26,6 +26,8 @@ export interface Seabed {
   height: (x: number, z: number) => number;
   cells: Map<string, SeabedItem[]>;
   version: number;
+  /** 周りを埋め終えた升目。ここから動くまで何もしない */
+  filled?: string;
 }
 
 export const createSeabed = (height: Seabed['height']): Seabed => ({ height, cells: new Map(), version: 0 });
@@ -76,6 +78,7 @@ export function stepSeabed(seabed: Seabed, x: number, z: number): void {
   const reach = Math.ceil(SEABED_RADIUS / CELL);
   const ci = Math.floor(x / CELL);
   const cj = Math.floor(z / CELL);
+  if (seabed.filled === `${ci},${cj}`) return;
   let budget = BUDGET;
   let changed = false;
   for (let ring = 0; ring <= reach && budget > 0; ring++) {
@@ -91,6 +94,8 @@ export function stepSeabed(seabed: Seabed, x: number, z: number): void {
       }
     }
   }
+  // 予算が残っていれば、調べ残した升目は無い
+  seabed.filled = budget > 0 ? `${ci},${cj}` : undefined;
   for (const [key, items] of seabed.cells) {
     const [i, j] = key.split(',').map(Number);
     if (Math.max(Math.abs(i - ci), Math.abs(j - cj)) <= reach + 3) continue;

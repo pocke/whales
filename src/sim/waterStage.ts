@@ -1,11 +1,10 @@
 import type { SpeciesId } from '../whale/species';
 import type { FloorHeight, Vec3 } from './flight';
 import type { Herd, Npc } from './herd';
+import { createSeabed } from './seabed';
 import { createWaterFx, stepWaterFx, type Body } from './waterFx';
 import type { World } from './world';
 
-/** 音を大きい方にする水しぶきの強さ */
-const LOUD = 0.55;
 /** プレイヤーの体の番号。群れのクジラは 0 以上 */
 const PLAYER = -1;
 
@@ -17,7 +16,13 @@ export interface WaterSound {
 }
 
 /** seabed は地面の高さ。海の上では海底を返す */
-export const createWaterStage = (seabed: FloorHeight = () => -100) => ({ fx: createWaterFx(), seabed, sounds: 0 });
+export const createWaterStage = (seabed: FloorHeight = () => -100) => ({
+  fx: createWaterFx(),
+  seabed,
+  /** 海底に置く物。画風をまたいで使い回す */
+  items: createSeabed(seabed),
+  sounds: 0,
+});
 export type WaterStage = ReturnType<typeof createWaterStage>;
 
 const npcVertical = (npc: Npc) =>
@@ -46,8 +51,8 @@ export function stepWaterStage(stage: WaterStage, world: World, herd: Herd, play
       bodies.push({ id: npc.id, x, y, z, vy: npcVertical(npc), length: npc.individual.length });
     }
   }
-  return stepWaterFx(stage.fx, bodies, dt).map(({ id, strength, x, z }) => ({
-    name: strength >= LOUD ? 'breach' : 'dive',
+  return stepWaterFx(stage.fx, bodies, dt).map(({ id, kind, x, z }) => ({
+    name: kind === 'enter' ? 'dive' : 'breach',
     position: { x, y: 0, z },
     seed: stage.sounds++,
     species: species.get(id),

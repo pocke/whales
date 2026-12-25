@@ -4,7 +4,7 @@ import { orientBody } from '../render/orientation';
 import { anchorOf, individualOf } from '../whale/individual';
 import { SPECIES, type SpeciesId } from '../whale/species';
 import { createHerd, createSurroundings, stepHerd, type Npc } from './herd';
-import { createSpoutPool, emitSpout, MIN_SPOUT_INTERVAL, SPOUT_LIFE } from './spouts';
+import { createSpoutPool, emitSpout, MIN_SPOUT_INTERVAL, SPOUT_LIFE, stepSpouts } from './spouts';
 
 const npc = (species: SpeciesId, yaw: number, pitch: number, roll: number): Npc => ({
   id: 1,
@@ -100,5 +100,18 @@ describe('herd spouts', () => {
     const { herd } = run(60);
     const alive = herd.spouts.filter((s) => herd.time - s.start < SPOUT_LIFE);
     expect(alive.length).toBeLessThan(herd.spouts.length);
+  });
+});
+
+describe('stepSpouts under the sea', () => {
+  it('holds the blow until the whale is back at the surface', () => {
+    const pool = createSpoutPool();
+    const whale = npc('humpback', 0, 0, 0);
+    whale.position.y = -10;
+    stepSpouts(pool, [whale], 100, () => 0.5);
+    expect(pool.every((spout) => spout.start < 0)).toBe(true);
+    whale.position.y = 1;
+    stepSpouts(pool, [whale], 101, () => 0.5);
+    expect(pool.some((spout) => spout.start === 101)).toBe(true);
   });
 });

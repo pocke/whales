@@ -94,16 +94,16 @@ float caustic(vec3 p) {
   return (min(a, b) * 1.6 + a * b * .9) * exp(-depth / 38.) * smoothstep(0., 1.5, depth) * clamp(sunDir.y * 2., .15, 1.);
 }
 
-/** 水面の下にあるカメラの、水面より上の画素に映る海面の色。そこからは海面が遮る */
+/** 空中の画素が水面の下の物を映すのは、海面がそこに無いとき (近クリップやカメラが水面の下) だけ。代わりに塗る色 */
 vec3 surfaceAhead(vec3 d) {
   vec3 mirrored = skyColor(normalize(vec3(d.x, abs(d.y) + .06, d.z)));
   return mix(waterMid * waterLight() * 1.3, mirrored, .55);
 }
-bool lensAboveCamera(vec3 p) { return cameraPosition.y < waterLevel && p.y < waterLevel; }
+bool hiddenBySurface(vec3 p) { return p.y < waterLevel - (cameraPosition.y < waterLevel ? 0. : .35); }
 
 vec3 applyFog(vec3 color, vec3 worldPosition) {
   if (underwaterPixel(worldPosition)) return applyWater(color, worldPosition);
-  if (lensAboveCamera(worldPosition)) return surfaceAhead(normalize(worldPosition - cameraPosition));
+  if (hiddenBySurface(worldPosition)) return surfaceAhead(normalize(worldPosition - cameraPosition));
   vec3 d = worldPosition - cameraPosition;
   float l = length(d);
   d /= l;

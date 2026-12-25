@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createWhale, NO_CONTROLS, stepWhale, type Controls, type FloorHeight, type WhaleState } from './flight';
-import { cameraFloorAt, immersion } from './water';
+import { cameraFloorAt, cameraHeight, immersion } from './water';
 
 const sea: FloorHeight = () => -200;
 const land: FloorHeight = () => 30;
@@ -61,6 +61,31 @@ describe('diving', () => {
   });
 });
 
+describe('diving near the shore', () => {
+  /** x = 200 から先は高さ 60 m の陸 */
+  const coast: FloorHeight = (x) => (x < 200 ? -60 : 60);
+
+  it('goes under when heading down towards land', () => {
+    const whale = aimed(20, -0.8);
+    expect(Math.min(...swim(whale, 8, coast))).toBeLessThan(-8);
+  });
+
+  it('still gets over the land ahead', () => {
+    const whale = aimed(20, -0.8);
+    for (let t = 0; t < 60; t += 1 / 60) {
+      stepWhale(whale, NO_CONTROLS, 1 / 60, coast);
+      expect(whale.position.y).toBeGreaterThan(coast(whale.position.x, whale.position.z));
+    }
+  });
+
+  it('lets a small whale under the water where it is only 6 m deep', () => {
+    const whale = aimed(10, -0.7);
+    whale.bodyLength = 4.6;
+    swim(whale, 20, () => -6, { turn: 0, climb: -1, throttle: 0 });
+    expect(whale.position.y).toBeLessThan(-2.5);
+  });
+});
+
 describe('breaching', () => {
   const jump = (whale: WhaleState, controls: Controls = NO_CONTROLS) => {
     const heights = swim(whale, 8, sea, controls);
@@ -85,6 +110,37 @@ describe('breaching', () => {
     const whale = aimed(-30, 0.8, 24);
     expect(jump(whale, { turn: 0, climb: 1, throttle: 0 }).end).toBeGreaterThan(10);
     expect(whale.leap).toBeNull();
+  });
+
+  it('completes the leap over shallow water', () => {
+    const whale = aimed(-6, 0.9, 26);
+    let airborne = 0;
+    for (let t = 0; t < 8; t += 1 / 60) {
+      stepWhale(whale, NO_CONTROLS, 1 / 60, () => -8);
+      if (whale.leap) airborne += 1 / 60;
+    }
+    expect(airborne).toBeGreaterThan(1);
+  });
+
+  it('comes down without spinning back', () => {
+    const whale = aimed(-30, 0.8, 24);
+    let fastest = 0;
+    let previous = whale.roll;
+    for (let t = 0; t < 10; t += 1 / 60) {
+      stepWhale(whale, NO_CONTROLS, 1 / 60, sea);
+      fastest = Math.max(fastest, Math.abs(whale.roll - previous) * 60);
+      previous = whale.roll;
+    }
+    expect(fastest).toBeLessThan(2.5);
+    expect(Math.abs(whale.roll)).toBeLessThan(0.1);
+  });
+
+  it('keeps the heading steered during the leap', () => {
+    const whale = aimed(-30, 0.8, 24);
+    while (!whale.leap) stepWhale(whale, NO_CONTROLS, 1 / 60, sea);
+    whale.targetYaw += 0.8;
+    swim(whale, 8, sea);
+    expect(whale.yaw).toBeGreaterThan(0.5);
   });
 
   it('jumps higher with a longer body', () => {
@@ -116,5 +172,26 @@ describe('cameraFloorAt', () => {
 
   it('keeps the camera over land either way', () => {
     expect(cameraFloorAt(50, -30)).toBe(50);
+  });
+});
+
+describe('cameraHeight', () => {
+  it('pulls the camera under the surface after a whale which is under the water', () => {
+    expect(cameraHeight(5, -12)).toBeLessThan(-1);
+  });
+
+  it('leaves the camera alone while the whale is in the air', () => {
+    expect(cameraHeight(5, 3)).toBe(5);
+    expect(cameraHeight(-20, -30)).toBe(-20);
+  });
+
+  it('moves little by little as the whale goes down', () => {
+    for (let y = 0; y > -10; y -= 0.1) expect(Math.abs(cameraHeight(5, y - 0.1) - cameraHeight(5, y))).toBeLessThan(0.3);
+  });
+});
+
+describe('cameraFloorAt at the shore', () => {
+  it('does not jump between the land and the sea', () => {
+    expect(Math.abs(cameraFloorAt(0.01, -12) - cameraFloorAt(-0.01, -12))).toBeLessThan(0.1);
   });
 });

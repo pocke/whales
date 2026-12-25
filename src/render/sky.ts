@@ -95,7 +95,7 @@ void main() {
     outColor = vec4(waterColor(d), 1);
     return;
   }
-  if (cameraPosition.y < waterLevel && d.y < 0.) {
+  if (cameraPosition.y < waterLevel + 3. && d.y < -.02) {
     outColor = vec4(surfaceAhead(d), 1);
     return;
   }

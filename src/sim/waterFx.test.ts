@@ -66,11 +66,9 @@ describe('stepWaterStage', () => {
     });
   };
 
-  it('plays a small sound for a gentle dive and a large one for a hard landing or a leap', () => {
-    expect(run([1, -1], -4)).toEqual(['dive']);
-    expect(run([1, -1], -14)).toEqual(['breach']);
+  it('plays the sound of diving on the way in and of breaching on the way out', () => {
+    expect(run([1, -1], -14)).toEqual(['dive']);
     expect(run([-1, 1], 12)).toEqual(['breach']);
-    expect(run([-1, 1], 3)).toEqual(['dive']);
   });
 
   it('tells the whale how long it is, so that longer bodies jump higher', () => {

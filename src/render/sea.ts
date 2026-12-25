@@ -61,7 +61,7 @@ vec3 fromBelow(vec3 view, vec2 p, float dist) {
   vec2 slope = ripple(p, 16., vec2(1.3, .9)) * .3 * exp(-dist / 120.) + ripple(p.yx, 64., vec2(-1.6, 1.2)) * .22 * exp(-dist / 600.);
 #if STYLE == 1
   // 三角形の升目ごとに平らにする
-  vec2 q = p / 6.;
+  vec2 q = p / 8.;
   ivec2 key = (ivec2(floor(q)) & ivec2(${PATTERN_PERIOD / 8 - 1})) * 2 + ivec2(fract(q.x) + fract(q.y) > 1. ? 1 : 0, 0);
   float a = hash2(key) * 6.283 + time * (.4 + hash2(key.yx));
   slope = vec2(cos(a), sin(a)) * .055 * exp(-dist / 500.);

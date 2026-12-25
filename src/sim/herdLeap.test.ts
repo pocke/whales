@@ -47,6 +47,18 @@ describe('leapDue', () => {
   });
 });
 
+describe('leapDue near land', () => {
+  it('stays in the sky when the dive would run into land ahead', () => {
+    const npc = npcAt(80);
+    const player = { x: 100, y: 60, z: 0 };
+    let count = 0;
+    for (let time = 0; time < 600; time += 0.05) {
+      if (leapDue(npc, time + 0.05, 0.05, player, (x) => (x < 250 ? -60 : 40))) count++;
+    }
+    expect(count).toBe(0);
+  });
+});
+
 describe('stepLeap', () => {
   it('takes a whale into the sea, out of it in a leap and back to the sky', () => {
     const npc = npcAt(80);
@@ -58,6 +70,7 @@ describe('stepLeap', () => {
       stepLeap(npc, 0.05);
       heights.push(npc.position.y);
     }
+    expect(npc.roll).toBeCloseTo(0, 1);
     expect(Math.min(...heights)).toBeLessThan(-10);
     expect(jumped).toBe(true);
     expect(npc.behavior.kind).toBe('swim');

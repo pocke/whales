@@ -38,7 +38,8 @@ void main() {
   bool flat_ = false;
   if (kind > 1.5) {
     // 体から落ちる滴
-    if (i < 14) {
+    // 強さは時間とともに下がるので、滴の数が減っていく
+    if (float(i) < 14. * power) {
       center += vec3(around.x, 0., around.y) * size * .2 * sqrt(h2) - vec3(0., size * .08 + 6. * t * t + h3 * 2. * t, 0.);
       radius = .12 + .14 * h4;
       alpha = (1. - smoothstep(.8, 1.6, t)) * step(.0, center.y);
@@ -59,7 +60,7 @@ void main() {
     float n = float(i - ${DROPS});
     float life = t - n * .45;
     flat_ = true;
-    center.y = .45 + .03 * n;
+    center.y = .65 + .03 * n;
     radius = n < .5 ? size * (.35 + .3 * power) + 2.5 * sqrt(max(life, 0.)) : size * .25 + (3. + 3. * power) * max(life, 0.);
     alpha = step(0., life) * (1. - smoothstep(1., ${SPLASH_LIFE}. - n * .5 - .5, life)) * (.35 + .65 * power);
     vShape = n < .5 ? 3. : 2.;

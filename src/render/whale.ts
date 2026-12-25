@@ -257,10 +257,10 @@ void main() {
   color += sunColor * step(0., l) * (pow(nh, 45.) * .08 + pow(nh, 160.) * .07);
 #endif
   color = mix(color, sunColor * .4 + ambientColor * .5, eye * glint);
-  if (vWorld.y < 0.) color *= 1. + caustic(vWorld) * 1.6 * clamp(N.y, 0., 1.);
+  if (vWorld.y < 0.) color *= 1. + caustic(vWorld) * (1. - cloudShadow(vWorld)) * 1.6 * clamp(N.y, 0., 1.);
   float kept = riftKept(vWorld);
-  outColor = vec4(applyFog(color, vWorld) + riftGlow(kept), 1);
-  seeThroughSurface(vWorld, outColor.rgb);
+  vec3 shown = seeThroughSurface(vWorld, color);
+  outColor = vec4(applyFog(color, shown) + riftGlow(kept), 1);
   // 微分は discard の後だと値が定まらないので、最後に捨てる
   if (kept < 0.) discard;
   if (vOpacity < 1. && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) >= vOpacity) discard;

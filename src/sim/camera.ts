@@ -1,5 +1,6 @@
 import { forwardVector, type FloorHeight, type Vec3, type WhaleState } from './flight';
 import { approach, clamp, wrapAngle } from './math';
+import { cameraHeight } from './water';
 
 const DEFAULT_DISTANCE = 30;
 const MIN_DISTANCE = 16;
@@ -39,7 +40,7 @@ function place(camera: CameraState, whale: WhaleState, floor: FloorHeight) {
   const px = x - f.x * distance;
   const pz = z - f.z * distance;
   const py = aim - f.y * distance;
-  camera.position = { x: px, y: Math.max(py, floor(px, pz) + FLOOR_MARGIN), z: pz };
+  camera.position = { x: px, y: Math.max(cameraHeight(py, y), floor(px, pz) + FLOOR_MARGIN), z: pz };
 }
 
 export function createCamera(whale: WhaleState, scale = 1): CameraState {
