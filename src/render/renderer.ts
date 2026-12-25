@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { CameraState } from '../sim/camera';
+import { verticalFov } from './fov';
 import { fullScreenTriangle, shader } from './material';
 
 function supportsClipControl() {
@@ -69,6 +70,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       renderer.setSize(width, height, false);
       target.setSize(Math.floor(width * pixelRatio), Math.floor(height * pixelRatio));
       camera.aspect = width / height;
+      camera.fov = verticalFov(camera.aspect);
       camera.updateProjectionMatrix();
     },
     render(scene: THREE.Scene, view: CameraState) {
