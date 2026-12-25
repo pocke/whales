@@ -184,7 +184,7 @@ void main() {
 #endif
 
   if (underwaterPixel(vWorld)) {
-    outColor = vec4(applyWater(fromBelow(-V, p, dist, footprint) + (seaDarkness > 0. ? seaLight(p, 0., dist) : vec3(0)), vWorld), 1);
+    outColor = vec4(applyWater(fromBelow(-V, p, dist, footprint) + (seaDarkness > 0. ? seaLight(p, 0., dist) * .7 : vec3(0)), vWorld), 1);
     return;
   }
   // 水面より少し下のカメラでも、水面より上の画素には海面の表を描く
