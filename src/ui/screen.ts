@@ -1,7 +1,7 @@
 export interface Screen {
-  name: 'title' | 'playing' | 'menu' | 'select' | 'settings' | 'photo';
-  /** 選択画面と設定画面から戻る先 */
-  from: 'title' | 'menu';
+  name: 'title' | 'playing' | 'menu' | 'select' | 'settings' | 'photo' | 'bed' | 'sleeping';
+  /** 選択画面、設定画面、眠る長さを決める画面から戻る先 */
+  from: 'title' | 'menu' | 'playing';
   lockFailed: boolean;
   /** 開始か再開を要求して、結果を待っている */
   pending: boolean;
@@ -16,6 +16,9 @@ export type ScreenEvent =
   | 'openSelect'
   | 'openSettings'
   | 'openPhoto'
+  | 'openSleep'
+  | 'sleep'
+  | 'woke'
   | 'back';
 
 export const INITIAL_SCREEN: Screen = { name: 'title', from: 'title', lockFailed: false, pending: false };
@@ -41,12 +44,19 @@ export function nextScreen(screen: Screen, event: ScreenEvent): Screen {
       return visit(event === 'openSelect' ? 'select' : 'settings', screen.name);
     case 'openPhoto':
       return screen.name === 'playing' ? at('photo') : screen;
+    case 'openSleep':
+      if (screen.name !== 'playing' && screen.name !== 'menu') return screen;
+      return visit('bed', screen.name);
+    case 'sleep':
+      return screen.name === 'bed' ? at('sleeping') : screen;
+    case 'woke':
+      return screen.name === 'sleeping' ? at('playing') : screen;
     case 'back':
-      if (screen.name === 'select' || screen.name === 'settings') return visit(screen.from);
+      if (screen.name === 'select' || screen.name === 'settings' || screen.name === 'bed') return visit(screen.from);
       return screen.name === 'menu' || screen.name === 'photo' ? at('playing') : screen;
   }
 }
 
 /** メニューと、そこから開いた画面では音をこもらせる */
 export const isMuffled = ({ name, from }: Screen): boolean =>
-  name === 'menu' || ((name === 'select' || name === 'settings') && from === 'menu');
+  name === 'menu' || name === 'sleeping' || ((name === 'select' || name === 'settings' || name === 'bed') && from === 'menu');

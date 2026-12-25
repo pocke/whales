@@ -85,7 +85,8 @@ input:focus-visible {
 }
 
 #menu,
-#settings {
+#settings,
+#bed {
   position: fixed;
   inset: 0;
   display: flex;
@@ -305,7 +306,8 @@ body[data-input='touch'] #hud {
 }
 
 #menu,
-#settings {
+#settings,
+#bed {
   touch-action: pan-y;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
@@ -585,4 +587,53 @@ body.auto-quiet[data-screen='playing'] :is(#hud, #play-buttons, #play-buttons *,
 .setting.choice button {
   padding: 0.4rem 0.8rem;
   font-size: 0.9rem;
+}
+
+.sleep-length {
+  display: flex;
+  justify-content: center;
+  gap: 1rem;
+}
+
+.sleep-length select {
+  min-width: 4.5rem;
+  min-height: 44px;
+  font: inherit;
+  font-size: 1.3rem;
+  text-align: center;
+}
+
+.sleep-wake {
+  text-align: center;
+}
+
+.sleep-wake output {
+  font-size: 1.3rem;
+  font-variant-numeric: tabular-nums;
+}
+
+#sleep-notice {
+  position: fixed;
+  left: 50%;
+  bottom: max(1.5rem, env(safe-area-inset-bottom));
+  translate: -50% 0;
+  margin: 0;
+  white-space: nowrap;
+  color: #fff;
+  text-shadow: 0 1px 6px rgb(0 0 0 / 0.7);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+
+body[data-screen='sleeping'] #sleep-notice {
+  visibility: visible;
+  animation: sleep-notice 5s ease-in-out;
+}
+
+@keyframes sleep-notice {
+  20%,
+  70% {
+    opacity: 0.85;
+  }
 }

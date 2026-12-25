@@ -19,7 +19,7 @@ import { fillSettings } from './settingsView';
 import type { createSettings } from '../settings/settings';
 import type { Choice } from '../whale/choice';
 
-type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | 'F' | 'P' | 'O' | '1 – 4' | 'Esc';
+type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | 'F' | 'P' | 'O' | 'N' | '1 – 4' | 'Esc';
 
 const CONTROLS: [MessageKey | KeyName, MessageKey][] = [
   ['W / S', 'speed'],
@@ -31,6 +31,7 @@ const CONTROLS: [MessageKey | KeyName, MessageKey][] = [
   ['rightDragKey', 'freeLook'],
   ['P', 'photoMode'],
   ['O', 'autoCruise'],
+  ['N', 'sleep'],
   ['1 – 4', 'styleKeys'],
   ['Esc', 'pause'],
 ];
@@ -61,6 +62,7 @@ export interface UiActions {
   openSettings(): void;
   openPhoto(): void;
   toggleAuto(): void;
+  openSleep(): void;
   back(): void;
   chooseWhale(choice: Choice): void;
   chooseStyle(style: StyleId): void;
@@ -84,6 +86,8 @@ export function createUi(actions: UiActions) {
   const titleSettings = element('title-settings');
   const menuSelect = element<HTMLButtonElement>('menu-select');
   const menuSettings = element('menu-settings');
+  const menuSleep = element('menu-sleep');
+  const bed = element('bed');
   const selectView = createSelectView(actions.chooseWhale);
   const settingsView = fillSettings(element('settings-list'), actions.settings);
   // 上の列は右端から左へ並ぶので、先頭のメニューがいつも右上の角に来る。画風などの項目はここへ足す
@@ -102,11 +106,12 @@ export function createUi(actions: UiActions) {
       },
     },
     { id: 'call', label: 'call', icon: ICONS.call, press: () => actions.call() },
+    { id: 'open-sleep', label: 'sleep', icon: ICONS.sleep, press: () => actions.openSleep() },
   ];
   fillButtons(element('toolbar'), toolbar.filter((spec) => spec !== undefined), actions.bindHold);
   fillButtons(element('pad-left'), SPEED_BUTTONS, actions.bindHold);
   fillButtons(element('pad-right'), LIFT_BUTTONS, actions.bindHold);
-  const playOnlyButtons = ['open-menu', 'open-photo', 'auto'].map((id) => element(id));
+  const playOnlyButtons = ['open-menu', 'open-photo', 'auto', 'open-sleep'].map((id) => element(id));
   element('auto').setAttribute('aria-pressed', 'false');
   const unlockedButton = element('play-unlocked');
   let mode: InputMode = 'desktop';
@@ -129,6 +134,7 @@ export function createUi(actions: UiActions) {
   element('to-title').addEventListener('click', actions.toTitle);
   for (const button of [titleSelect, menuSelect]) button.addEventListener('click', actions.openSelect);
   for (const button of [titleSettings, menuSettings]) button.addEventListener('click', actions.openSettings);
+  menuSleep.addEventListener('click', actions.openSleep);
   for (const id of ['select-back', 'settings-back']) element(id).addEventListener('click', actions.back);
   for (const button of languageButtons) {
     button.addEventListener('click', () => actions.chooseLanguage(button.dataset.language as Language));
@@ -185,6 +191,7 @@ export function createUi(actions: UiActions) {
       menu.hidden = screen.name !== 'menu';
       select.hidden = screen.name !== 'select';
       settings.hidden = screen.name !== 'settings';
+      bed.hidden = screen.name !== 'bed';
       hud.hidden = screen.name !== 'playing';
       lockNotice.hidden = !screen.lockFailed;
       unlockedButton.hidden = !screen.lockFailed;
@@ -201,8 +208,8 @@ export function createUi(actions: UiActions) {
         selectView.focus();
       } else if (screen.name === 'settings') {
         settings.querySelector('input')?.focus();
-      } else if (screen.name === 'photo') {
-        // フォーカスは撮影のパネルが受け持つ
+      } else if (screen.name === 'photo' || screen.name === 'bed' || screen.name === 'sleeping') {
+        // フォーカスは撮影のパネルと眠る画面が受け持つ
       } else if (screen.name === 'menu') {
         opener(menuSelect, menuSettings, resume).focus();
       } else {

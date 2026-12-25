@@ -29,6 +29,7 @@ import { createWaterStage, stepWaterStage } from './sim/waterStage';
 import { waveHeight } from './sim/terrainWaves';
 import { cloudDensityAt, createWorld, stepWorld } from './sim/world';
 import { createAutoCruise } from './ui/autoCruise';
+import { createBedtime } from './ui/bedtime';
 import { loadStyle, saveStyle, styleOfKey } from './styleChoice';
 import { createDebugPanel } from './ui/debug';
 import { parseOptions } from './ui/debugOptions';
@@ -48,7 +49,8 @@ const world = createWorld();
 const style = loadStyle(storage, query.get('style'));
 let stage: ReturnType<typeof createStyleStage> | undefined;
 function requestStyle(next: StyleId) {
-  if (!stage) return;
+  // 眠っている間は切り替えない
+  if (!stage || screen.name === 'sleeping') return;
   stage.requestStyle(next);
   saveStyle(storage, next);
   ui.showStyle(next);
@@ -117,6 +119,12 @@ const photo = createPhotoMode(canvas, {
   close: () => closePhoto(),
   changed: () => (needsRender = true),
   capture: (scale) => capture(scale),
+});
+
+const bedtime = createBedtime(world, camera, seabed, cameraFloor, {
+  screen: () => screen.name,
+  dispatch: (event) => dispatch(event),
+  release: () => input.exitLock(),
 });
 
 function openPhoto() {
@@ -209,6 +217,7 @@ const ui = createUi({
   },
   openPhoto,
   toggleAuto: cruise.toggle,
+  openSleep: bedtime.open,
   back: () => dispatch('back'),
   chooseWhale,
   chooseStyle(next) {
@@ -283,7 +292,7 @@ function start() {
   const rifts = (stage = createStyleStage({
     renderer,
     createView: (next) =>
-      createPictureBook(() => player, meshes, terrainSource, next, water, chorus, () => photo.hidesWhale),
+      createPictureBook(() => player, meshes, terrainSource, next, water, chorus, () => photo.hidesWhale, bedtime.sleep),
     load: (next) => meshes.load(player.species, player.variant, next === 'lowPoly' ? 'lowPoly' : 'near'),
     initial: style,
     floor: seabed,
@@ -334,10 +343,17 @@ function start() {
   const started = performance.now();
   let last = performance.now();
   const frame = (now: number) => {
-    const dt = Math.min(Math.max(0, now - last) / 1000, MAX_DT);
+    const elapsed = Math.max(0, now - last) / 1000;
+    const dt = Math.min(elapsed, MAX_DT);
     last = now;
     const { name, from } = screen;
-    if (name === 'playing' || name === 'title' || (name === 'settings' && from === 'title')) {
+    const resting = name === 'sleeping' && bedtime.rest(elapsed, rifts.rift.phase === 'idle', player);
+    if (resting) {
+      observe(surroundings, world, camera);
+      stepHerd(herd, surroundings, dt, floor);
+      for (const sound of stepWaterStage(water, world, herd, player.length, dt)) audio.playEffect(sound.name, sound);
+      needsRender = true;
+    } else if (name === 'playing' || name === 'title' || name === 'sleeping' || (name === 'settings' && from === 'title')) {
       const { mouseSensitivity, touchSensitivity, invertY } = settings.values;
       const read =
         name === 'playing'
