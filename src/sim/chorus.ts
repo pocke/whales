@@ -13,6 +13,9 @@ const MAX_ANSWERS = 3;
 const DRAWN_SECONDS = 75;
 const RING_POOL = 24;
 export const RING_LIFE = 4;
+/** ザトウの長い歌が終わってから次の歌を始めるまで、少なくとも空ける秒数 */
+export const SONG_REST = 150;
+const SONG_CHANCE = 0.5;
 
 /** 届く距離 (m)、返事までの間と、仲間どうしで鳴く間隔 (秒) */
 export const VOICES: Record<SpeciesId, { range: number; think: [number, number]; every: [number, number] }> = {
@@ -46,9 +49,13 @@ export interface Ring {
 
 export interface Sound {
   species: SpeciesId;
-  kind: 'call' | 'reply';
+  kind: 'call' | 'reply' | 'song';
   position: Vec3;
   seed: number;
+  /** 鳴いている間、音源が付いていく先 */
+  follow?: Vec3;
+  /** 何回目の歌か */
+  variation?: number;
 }
 
 interface Pending {
@@ -66,6 +73,8 @@ export interface Chorus {
   sounds: Sound[];
   pending: Pending[];
   nextCall: number;
+  nextSong: number;
+  songs: number;
   turns: WeakMap<Pod, number>;
   random: () => number;
 }
@@ -81,6 +90,8 @@ export const createChorus = (seed: number): Chorus => ({
   sounds: [],
   pending: [],
   nextCall: 0,
+  nextSong: 0,
+  songs: 0,
   turns: new WeakMap(),
   random: createRandom(seed),
 });
@@ -130,7 +141,7 @@ export function callOut(chorus: Chorus, herd: Herd, around: Surroundings, seed: 
   if (herd.time < chorus.nextCall) return false;
   chorus.nextCall = herd.time + PLAYER_CALL_INTERVAL;
   const { player } = around;
-  chorus.sounds.push({ species: player.species, kind: 'call', position: copy(player), seed });
+  chorus.sounds.push({ species: player.species, kind: 'call', position: copy(player), seed, follow: player });
   addRing(chorus, 'call', herd.time, player, player.length, player);
   // 返事を待っている間の呼び直しで、返事を増やさない
   if (!chorus.pending.some((p) => p.toPlayer)) invite(chorus, herd, around);
@@ -147,6 +158,19 @@ function utter(chorus: Chorus, herd: Herd, around: Surroundings, { npc, pod, toP
   if (pod.species === player.species) pod.drawnUntil = herd.time + DRAWN_SECONDS;
 }
 
+function sing(chorus: Chorus, herd: Herd, npc: Npc): void {
+  chorus.nextSong = herd.time + SONG_REST + chorus.random() * SONG_REST;
+  chorus.sounds.push({
+    species: 'humpback',
+    kind: 'song',
+    position: copy(npc.position),
+    seed: voiceSeed(npc),
+    follow: npc.position,
+    variation: chorus.songs++,
+  });
+  addRing(chorus, 'distant', herd.time, npc.position, npc.individual.length, npc.position);
+}
+
 /** 聞こえる距離の群れは、ときどき鳴いて仲間が返す */
 function converse(chorus: Chorus, herd: Herd, around: Surroundings): void {
   for (const pod of herd.pods) {
@@ -155,8 +179,12 @@ function converse(chorus: Chorus, herd: Herd, around: Surroundings): void {
     if (next === undefined) chorus.turns.set(pod, (next = herd.time + chorus.random() * every[1]));
     if (herd.time < next) continue;
     chorus.turns.set(pod, herd.time + between(chorus, every));
-    if (distanceTo(pod.position, around.player) > range) continue;
+    if (pod.leaving || distanceTo(pod.position, around.player) > range) continue;
     const caller = pod.whales[Math.floor(chorus.random() * pod.whales.length)];
+    if (pod.species === 'humpback' && herd.time >= chorus.nextSong && chorus.random() < SONG_CHANCE) {
+      sing(chorus, herd, caller);
+      continue;
+    }
     utter(chorus, herd, around, { at: herd.time, npc: caller, pod, toPlayer: false, kind: 'call' });
     const other = herd.pods
       .filter((p) => p.species === pod.species && distanceTo(p.position, pod.position) < range)

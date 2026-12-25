@@ -1,5 +1,6 @@
 import './ui/style.css';
 import { createAudio } from './audio/audio';
+import { createRelay } from './audio/relay';
 import { loadLanguage, saveLanguage } from './i18n/language';
 import { createDesktopInput } from './input/desktop';
 import { watchInputMode } from './input/mode';
@@ -61,12 +62,13 @@ let terrainReady = false;
 let playingUnlocked = false;
 let screen = INITIAL_SCREEN;
 const audio = createAudio();
+const relayVoices = createRelay(audio);
 
 function call() {
   if (screen.name === 'playing') callOut(chorus, herd, surroundings, choice.seed);
 }
 addEventListener('keydown', (event) => {
-  if (event.code === 'KeyF' && !event.repeat) call();
+  if (event.code === 'KeyF' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) call();
 });
 
 const mode = watchInputMode(matchMedia('(pointer: coarse)').matches, (next) => {
@@ -237,8 +239,7 @@ function start() {
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);
       stepChorus(chorus, herd, surroundings, dt);
-      for (const { species, kind, position, seed } of chorus.sounds) audio.playCall(species, kind, { position, seed });
-      chorus.sounds.length = 0;
+      relayVoices(chorus.sounds, dt);
       world.whale.position.x += herd.nudge.x;
       world.whale.position.y += herd.nudge.y;
       world.whale.position.z += herd.nudge.z;

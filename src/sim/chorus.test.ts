@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SpeciesId } from '../whale/species';
-import { callOut, createChorus, PLAYER_CALL_INTERVAL, stepChorus, VOICES, type Chorus, type Sound } from './chorus';
+import { callOut, createChorus, PLAYER_CALL_INTERVAL, SONG_REST, stepChorus, VOICES, type Chorus, type Sound } from './chorus';
 import { createHerd, createSurroundings, stepHerd, type Herd, type Surroundings } from './herd';
 
 const DT = 1 / 20;
@@ -40,7 +40,13 @@ describe('calling', () => {
     const { herd, around, chorus } = scene('orca', 'orca', 5000);
     expect(callOut(chorus, herd, around, 42)).toBe(true);
     expect(chorus.sounds).toEqual([
-      { species: 'orca', kind: 'call', seed: 42, position: { x: around.player.x, y: around.player.y, z: around.player.z } },
+      {
+        species: 'orca',
+        kind: 'call',
+        seed: 42,
+        position: { x: around.player.x, y: around.player.y, z: around.player.z },
+        follow: around.player,
+      },
     ]);
     expect(chorus.rings.filter((r) => r.kind === 'call' && r.start === herd.time)).toHaveLength(1);
   });
@@ -117,5 +123,25 @@ describe('calling', () => {
     expect(heard.filter((s) => s.kind === 'call').length).toBeLessThan(30);
     expect(heard.some((s) => s.kind === 'reply')).toBe(true);
     expect(chorus.rings.some((r) => r.kind === 'distant')).toBe(true);
+  });
+
+  it('is not started by a pod which is fading away', () => {
+    const { herd, around, chorus, pod } = scene('orca', 'blue', 300);
+    pod.leaving = true;
+    expect(listen(chorus, herd, around, 300)).toEqual([]);
+  });
+
+  it('includes a long song now and then from a humpback nearby, which follows the singer', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'blue', 300);
+    const songs = listen(chorus, herd, around, 1800).filter((s) => s.kind === 'song');
+    expect(songs.length).toBeGreaterThan(1);
+    for (let i = 1; i < songs.length; i++) expect(songs[i].at - songs[i - 1].at).toBeGreaterThan(SONG_REST);
+    expect(pod.whales.map((w) => w.position)).toContain(songs[0].follow);
+    expect(new Set(songs.map((s) => s.variation)).size).toBe(songs.length);
+  });
+
+  it('has no song from the other species', () => {
+    const { herd, around, chorus } = scene('orca', 'blue', 300);
+    expect(listen(chorus, herd, around, 1800).some((s) => s.kind === 'song')).toBe(false);
   });
 });
