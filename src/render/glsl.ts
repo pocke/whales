@@ -1,5 +1,17 @@
+/**
+ * sunDir / sunColor は主な光源。昼は太陽、夜は月になる。
+ * uniform は createLighting のものを丸ごと渡す。
+ */
 export const COMMON = /* glsl */ `
 uniform vec3 sunDir, sunColor, ambientColor;
+uniform sampler2D skyTex, cloudShadowMap;
+/** xy: 影の地図の角の位置, z: 1 / 一辺の長さ, w: 影の濃さ */
+uniform vec4 cloudShadowFrame;
+/** x: 霧の濃さ, y: 霧の色に使う空の向きの高さの下限 */
+uniform vec2 fogParams;
+/** カメラが雲の中にある濃さ */
+uniform float cameraCloud;
+uniform vec3 cloudFogColor;
 
 float hash2(ivec2 p) {
   uint n = uint(p.x) * 1597334677u ^ uint(p.y) * 3812015801u;
@@ -26,19 +38,27 @@ float fbm3(vec3 p, int octaves) {
 }
 vec3 lin(vec3 c) { return pow(c, vec3(2.2)); }
 
+/** 空の色は、地平線の近くを細かくした正距円筒図法のテクスチャに焼いてある (sky.ts) */
 vec3 skyColor(vec3 d) {
-  float k = pow(clamp(d.y, 0., 1.), .55);
-  vec3 horizon = vec3(.80, .94, .97), middle = vec3(.45, .78, .95), zenith = vec3(.16, .47, .83);
-  vec3 g = k < .45 ? mix(horizon, middle, smoothstep(0., 1., k / .45)) : mix(middle, zenith, smoothstep(0., 1., (k - .45) / .55));
-  float m = max(0., dot(d, sunDir));
-  return lin(g) + lin(vec3(1., .97, .8)) * (pow(m, 12.) * .12 + pow(m, 90.) * .25);
+  float v = asin(clamp(d.y, -1., 1.)) * ${2 / Math.PI};
+  return textureLod(skyTex, vec2(atan(d.z, d.x) * ${1 / (2 * Math.PI)} + .5, .5 + .5 * sign(v) * sqrt(abs(v))), 0.).rgb;
 }
 
 vec3 applyFog(vec3 color, vec3 worldPosition) {
   vec3 d = worldPosition - cameraPosition;
   float l = length(d);
   d /= l;
-  float f = 1. - exp(-pow(l / 12000., 1.35) * 1.5);
-  return mix(color, skyColor(normalize(vec3(d.x, max(d.y, 0.), d.z))), f);
+  float f = 1. - exp(-pow(l * fogParams.x, 1.35) * 1.5);
+  color = mix(color, skyColor(normalize(vec3(d.x, max(d.y, fogParams.y), d.z))), f);
+  return mix(color, cloudFogColor, 1. - exp(-l * cameraCloud * .012));
+}
+
+/** 雲が落とす影の濃さ (0〜1)。直接光に 1 - cloudShadow(p) をかけて使う */
+float cloudShadow(vec3 worldPosition) {
+  // 雲の代表の高さ (1000m) まで光源の向きにたどる
+  float height = 1000. - worldPosition.y;
+  vec2 p = worldPosition.xz + sunDir.xz * (max(height, 0.) / max(sunDir.y, .25));
+  float shade = textureLod(cloudShadowMap, (p - cloudShadowFrame.xy) * cloudShadowFrame.z, 0.).r;
+  return shade * cloudShadowFrame.w * smoothstep(0., 300., height);
 }
 `;

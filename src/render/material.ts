@@ -1,18 +1,56 @@
 import * as THREE from 'three';
-import type { Vec3 } from '../sim/flight';
+import { START_HOUR } from '../sim/time';
+import { daylight } from '../sim/timeLight';
+import type { StyleId } from './style';
 
 export type Lighting = ReturnType<typeof createLighting>;
 
-export function createLighting(sun: Vec3) {
-  return {
-    sunDir: { value: new THREE.Vector3(sun.x, sun.y, sun.z).normalize() },
-    sunColor: { value: new THREE.Color(0.92, 0.86, 0.72) },
-    ambientColor: { value: new THREE.Color(0.3, 0.4, 0.52) },
+/** 値の更新と skyTex の用意は createSky がする */
+export function createLighting(style: StyleId = 'pictureBook') {
+  const realistic = style === 'realistic';
+  const lighting = {
+    sunDir: { value: new THREE.Vector3() },
+    sunColor: { value: new THREE.Color() },
+    ambientColor: { value: new THREE.Color() },
+    skyTex: { value: null as THREE.Texture | null },
+    cloudShadowMap: { value: null as THREE.Texture | null },
+    cloudShadowFrame: { value: new THREE.Vector4(0, 0, 1, 0) },
+    fogParams: { value: new THREE.Vector2(1 / (realistic ? 30_000 : 12_000), 0) },
+    cameraCloud: { value: 0 },
+    cloudFogColor: { value: new THREE.Color() },
   };
+  applyDaylight(lighting, daylight(START_HOUR, realistic));
+  return lighting;
+}
+
+export function applyDaylight(
+  lighting: {
+    sunDir: { value: THREE.Vector3 };
+    sunColor: { value: THREE.Color };
+    ambientColor: { value: THREE.Color };
+    cloudFogColor: { value: THREE.Color };
+  },
+  light: ReturnType<typeof daylight>,
+) {
+  const d = light.lightDirection;
+  lighting.sunDir.value.set(d.x, d.y, d.z);
+  lighting.sunColor.value.setRGB(...light.lightColor);
+  lighting.ambientColor.value.setRGB(...light.ambientColor);
+  lighting.cloudFogColor.value
+    .copy(lighting.sunColor.value)
+    .multiplyScalar(0.55)
+    .add(lighting.ambientColor.value.clone().multiplyScalar(0.9));
 }
 
 export const shader = (parameters: THREE.ShaderMaterialParameters) =>
   new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, ...parameters });
+
+export const FULL_SCREEN_VERTEX = /* glsl */ `
+out vec2 vUv;
+void main() {
+  vUv = position.xy * .5 + .5;
+  gl_Position = vec4(position.xy, 0., 1.);
+}`;
 
 export function fullScreenTriangle(material: THREE.ShaderMaterial) {
   const geometry = new THREE.BufferGeometry();

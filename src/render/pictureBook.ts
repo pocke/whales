@@ -12,23 +12,31 @@ import type { TerrainSource } from './terrainSource';
 import { createWhaleView, playerInstance } from './whale';
 
 export function createPictureBook(
-  world: World,
   player: Individual,
   meshes: WhaleMeshes,
   terrainSource: TerrainSource,
   style: StyleId,
 ) {
   const scene = new THREE.Scene();
-  const lighting = createLighting(world.sunDirection);
+  const lighting = createLighting(style);
   const whales = createWhaleView(lighting, style, meshes);
   const terrain = createTerrainView(lighting, style, terrainSource);
-  const clouds = createClouds(lighting);
-  scene.add(createSky(lighting), terrain.object, clouds.mesh, whales.object);
+  const sky = createSky(lighting, style);
+  const clouds = createClouds(lighting, style);
+  scene.add(sky.mesh, terrain.object, clouds.object, whales.object);
   return {
     scene,
+    tonemap: style === 'realistic',
+    settleFrames: clouds.settleFrames,
+    prepare(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
+      sky.prepare(renderer, camera);
+      clouds.prepare(renderer, camera);
+    },
+    composite: clouds.composite,
     update(state: World, viewpoint: Vec3) {
       whales.draw([playerInstance(state.whale, player)], viewpoint);
       terrain.update(state);
+      sky.update(state);
       clouds.update(state);
     },
   };

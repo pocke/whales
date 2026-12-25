@@ -6,7 +6,6 @@ import { watchInputMode } from './input/mode';
 import { createTouchInput, mergeInputs } from './input/touch';
 import { createPictureBook } from './render/pictureBook';
 import { createRenderer } from './render/renderer';
-import { STYLES } from './render/style';
 import { createTerrainSource } from './render/terrainSource';
 import { createCamera, stepCamera } from './sim/camera';
 import { MAX_DT } from './sim/flight';
@@ -14,6 +13,7 @@ import { applyPlayerInput, IDLE_INPUT } from './sim/input';
 import { createTerrain, SEA_LEVEL } from './sim/terrain';
 import { findStart, placeAt } from './sim/terrainStart';
 import { createWorld, stepWorld } from './sim/world';
+import { parseOptions } from './ui/debugOptions';
 import { INITIAL_SCREEN, nextScreen, type ScreenEvent } from './ui/screen';
 import { createUi } from './ui/ui';
 import { individualOf } from './whale/individual';
@@ -22,9 +22,9 @@ import { DEFAULT_SPECIES, isSpeciesId } from './whale/species';
 
 const query = new URLSearchParams(location.search);
 const terrain = createTerrain(Number(query.get('world') ?? 1));
-const style = STYLES[Number(query.get('style'))] ?? STYLES[0];
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const storage = () => window.localStorage;
+const options = parseOptions(location.search);
 const world = createWorld();
 // TODO: 種の選択画面ができたら、そこで選んだ値に置き換える
 const requested = query.get('species');
@@ -106,10 +106,11 @@ function start() {
   document.body.dataset.depth = renderer.depthMode;
   const meshes = createWhaleMeshes();
   const terrainSource = createTerrainSource(terrain, renderer.maxTextureLayers);
-  const view = createPictureBook(world, player, meshes, terrainSource, style);
+  const view = createPictureBook(player, meshes, terrainSource, options.style);
 
   // メニュー中は世界が止まっているので、画面が変わるときだけ描き直す
   let needsRender = true;
+  let settling = 0;
   const resize = () => {
     renderer.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 1.5));
     needsRender = true;
@@ -173,10 +174,12 @@ function start() {
       hour: 12,
       listener: { position: { x: x + origin.x, y, z: z + origin.z }, yaw: camera.yaw + camera.lookYaw },
     });
-    if (needsRender) {
+    if (needsRender) settling = view.settleFrames;
+    if (settling > 0) {
       view.update(world, camera.position);
-      renderer.render(view.scene, camera);
+      renderer.render(view, camera);
       needsRender = false;
+      settling--;
     }
     requestAnimationFrame(frame);
   };

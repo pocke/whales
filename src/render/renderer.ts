@@ -1,7 +1,22 @@
 import * as THREE from 'three';
 import type { CameraState } from '../sim/camera';
 import { verticalFov } from './fov';
-import { fullScreenTriangle, shader } from './material';
+import { FULL_SCREEN_VERTEX, fullScreenTriangle, shader } from './material';
+
+/** 1 つの画風の描画一式 */
+export interface View {
+  scene: THREE.Scene;
+  /** 写実の仮のトーンマッピングをかける */
+  tonemap?: boolean;
+  /** 描画の前の、カメラに合わせた更新や補助の描画 */
+  prepare?(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera): void;
+  /** シーンを描いた後の合成。深度を読める。返したテクスチャを画面へ転写する */
+  composite?(
+    renderer: THREE.WebGLRenderer,
+    camera: THREE.PerspectiveCamera,
+    source: THREE.WebGLRenderTarget,
+  ): THREE.Texture;
+}
 
 function supportsClipControl() {
   const gl = document.createElement('canvas').getContext('webgl2');
@@ -27,30 +42,29 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     type: THREE.HalfFloatType,
     samples: 4,
     depthTexture: new THREE.DepthTexture(1, 1, THREE.FloatType),
-    // 深度を読む画面効果が無いので、マルチサンプルの深度の解決を省く
-    resolveDepthBuffer: false,
   });
 
+  const transferUniforms = { source: { value: target.texture }, tonemap: { value: false } };
   const transfer = new THREE.Scene();
   transfer.add(
     fullScreenTriangle(
       shader({
-        uniforms: { source: { value: target.texture } },
+        uniforms: transferUniforms,
         depthTest: false,
         depthWrite: false,
-        vertexShader: /* glsl */ `
-          out vec2 vUv;
-          void main() {
-            vUv = position.xy * .5 + .5;
-            gl_Position = vec4(position.xy, 0., 1.);
-          }`,
+        vertexShader: FULL_SCREEN_VERTEX,
         fragmentShader: /* glsl */ `
           uniform sampler2D source;
+          uniform bool tonemap;
           in vec2 vUv;
           out vec4 outColor;
+          // TODO: トーンマッピングは画面全体の加工を作る段階で差し替える
+          vec3 aces(vec3 x) { return (x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14); }
           void main() {
-            vec3 c = pow(clamp(texture(source, vUv).rgb, 0., 1.), vec3(1. / 2.2));
-            c = mix(vec3(dot(c, vec3(.3, .6, .1))), c, 1.12);
+            vec3 c = texture(source, vUv).rgb;
+            if (tonemap) c = aces(c * .72);
+            c = pow(clamp(c, 0., 1.), vec3(1. / 2.2));
+            if (!tonemap) c = mix(vec3(dot(c, vec3(.3, .6, .1))), c, 1.12);
             float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
             outColor = vec4(c + (dither - .5) / 255., 1);
           }`,
@@ -76,11 +90,17 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       camera.fov = verticalFov(camera.aspect);
       camera.updateProjectionMatrix();
     },
-    render(scene: THREE.Scene, view: CameraState) {
-      camera.position.set(view.position.x, view.position.y, view.position.z);
-      camera.lookAt(view.target.x, view.target.y, view.target.z);
+    render(view: View, state: CameraState) {
+      camera.position.set(state.position.x, state.position.y, state.position.z);
+      camera.lookAt(state.target.x, state.target.y, state.target.z);
+      camera.updateMatrixWorld();
+      view.prepare?.(renderer, camera);
+      // 深度の解決は、合成で深度を読む画風だけにする
+      target.resolveDepthBuffer = view.composite !== undefined;
       renderer.setRenderTarget(target);
-      renderer.render(scene, camera);
+      renderer.render(view.scene, camera);
+      transferUniforms.source.value = view.composite?.(renderer, camera, target) ?? target.texture;
+      transferUniforms.tonemap.value = view.tonemap === true;
       renderer.setRenderTarget(null);
       renderer.render(transfer, screenCamera);
     },

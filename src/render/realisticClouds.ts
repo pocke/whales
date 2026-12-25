@@ -1,0 +1,355 @@
+// 写実の雲。雲の配置を焼いた 3D テクスチャを低い解像度でレイマーチングし、前のフレームと混ぜてから合成する
+import * as THREE from 'three';
+import { createRebuildCheck, DISTANCE_RANGE, distanceVolumeSteps, VOLUME } from '../sim/cloudMaps';
+import { cloudSpaceOffset } from '../sim/clouds';
+import type { World } from '../sim/world';
+import type { CloudsView } from './clouds';
+import { COMMON } from './glsl';
+import { FULL_SCREEN_VERTEX, fullScreenTriangle, shader, type Lighting } from './material';
+import { noiseTexture } from './noiseTexture';
+
+/** 雲を計算する解像度の、画面に対する比 */
+const RESOLUTION = 0.5;
+const MAX_DISTANCE = 13_000;
+/** 雲の格子の作り直しに、1 フレームで使う時間の目安 (ms) */
+const BUILD_BUDGET = 3;
+/** ノイズの繰り返しの周期 (m)。大きい方は小さい方の整数倍にする */
+const NOISE_PERIOD = { shape: 1280, detail: 256 };
+
+const SCENE_DISTANCE = /* glsl */ `
+uniform sampler2D depthMap;
+uniform vec4 depthParams;
+/** 深度バッファの値から、視線の向きの距離を求める */
+float sceneZ(ivec2 p) {
+  float d = texelFetch(depthMap, p, 0).r;
+#ifdef USE_LOGARITHMIC_DEPTH_BUFFER
+  return exp2(d * depthParams.z) - 1.;
+#else
+  return depthParams.y / (d + depthParams.x);
+#endif
+}`;
+
+const marchShader = /* glsl */ `
+${COMMON}
+precision highp sampler3D;
+${SCENE_DISTANCE}
+uniform sampler3D volumeMap, noiseMap;
+uniform mat4 cameraMatrix;
+uniform vec4 lens;
+/** xy: テクスチャの角の位置 */
+uniform vec2 volumeCorner;
+uniform vec3 noiseShift;
+uniform float frame;
+in vec2 vUv;
+layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outInfo;
+
+float surface(vec3 p) {
+  vec3 uvw = vec3((p.x - volumeCorner.x) / ${VOLUME.size}.,
+                  (p.y - ${VOLUME.bottom}.) / ${VOLUME.top - VOLUME.bottom}.,
+                  (p.z - volumeCorner.y) / ${VOLUME.size}.);
+  if (any(lessThan(uvw.xz, vec2(0.))) || any(greaterThan(uvw.xz, vec2(1.)))) return ${DISTANCE_RANGE.max}.;
+  return textureLod(volumeMap, uvw, 0.).r * ${DISTANCE_RANGE.max - DISTANCE_RANGE.min}. + ${DISTANCE_RANGE.min}.;
+}
+
+float shapeNoise(vec3 p) {
+  vec4 n = textureLod(noiseMap, (p + noiseShift) / ${NOISE_PERIOD.shape}., 0.);
+  return (n.a - .5) * 200. + (n.r - .5) * 90.;
+}
+
+float density(vec3 p, float sd) {
+  float erosion = shapeNoise(p);
+  vec4 fine = textureLod(noiseMap, (p + noiseShift) / ${NOISE_PERIOD.detail}., 0.);
+  float edge = -sd + erosion + (fine.a - .45) * 70. + (fine.g - .5) * 40.;
+  return clamp(edge / 55., 0., 1.);
+}
+
+void main() {
+  vec2 jitter = vec2(fract(frame * .7548776662), fract(frame * .5698402909)) - .5;
+  vec2 ndc = vUv * 2. - 1. + jitter * 2. * fwidth(vUv);
+  vec3 view = vec3((ndc.x + lens.z) / lens.x, (ndc.y + lens.w) / lens.y, -1.);
+  float stretch = length(view);
+  vec3 rd = mat3(cameraMatrix) * (view / stretch);
+  vec3 ro = cameraMatrix[3].xyz;
+
+  // 4 画素のうち、市松模様に手前と奥を拾い、拡大するときに両方を選べるようにする
+  ivec2 full = textureSize(depthMap, 0);
+  ivec2 corner = clamp(ivec2(vUv * vec2(full) - .5), ivec2(0), full - 2);
+  vec4 z = vec4(sceneZ(corner), sceneZ(corner + ivec2(1, 0)), sceneZ(corner + ivec2(0, 1)), sceneZ(corner + 1));
+  float nearest = min(min(z.x, z.y), min(z.z, z.w)), farthest = max(max(z.x, z.y), max(z.z, z.w));
+  float clipDistance = (((int(gl_FragCoord.x) + int(gl_FragCoord.y)) & 1) == 0 ? nearest : farthest) * stretch;
+
+  float a = (${VOLUME.bottom}. - ro.y) / rd.y, b = (${VOLUME.top}. - ro.y) / rd.y;
+  float t0 = max(min(a, b), 0.), t1 = min(min(max(a, b), clipDistance), ${MAX_DISTANCE}.);
+  float T = 1., weight = 0., weighted = 0.;
+  vec3 sum = vec3(0.);
+  float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))) + frame * .618034);
+  float m = dot(rd, sunDir);
+  float phase = mix(.55 + .45 * pow(max(m, 0.), 6.) * 2.2, 1., .3);
+  float t = t0 + noise * 30.;
+  for (int i = 0; i < 96; i++) {
+    if (t >= t1 || T < .02) break;
+    vec3 p = ro + rd * t;
+    float step = max(26., t * .016);
+    float sd = surface(p);
+    // ノイズで膨らむ分より遠ければ、距離だけ一気に進める
+    if (sd > 130.) {
+      t += max(sd - 110., step);
+      continue;
+    }
+    float fade = 1. - smoothstep(9000., 11500., length(p.xz - ro.xz));
+    float dense = fade > 0. ? density(p, sd) * fade : 0.;
+    if (dense > .004) {
+      float depth = 0.;
+      float reach = 0.;
+      for (int k = 1; k <= 4; k++) {
+        float span = float(k * k) * 16.;
+        vec3 q = p + sunDir * (reach + span * .5);
+        reach += span;
+        depth += clamp((-surface(q) + shapeNoise(q)) / 80., 0., 1.) * span;
+      }
+      float direct = exp(-depth * .022);
+      float powder = 1. - exp(-depth * .03 - dense * 2.5) * .5;
+      float height = clamp((p.y - 500.) / 900., 0., 1.);
+      vec3 light = sunColor * (direct * 1.15 + exp(-depth * .003) * .14) * powder * phase + ambientColor * mix(.32, 1., height);
+      float e = exp(-dense * step * .024);
+      float w = T * (1. - e);
+      sum += w * light * .62;
+      weight += w;
+      weighted += w * t;
+      T *= e;
+    }
+    t += step;
+  }
+
+  float alpha = 1. - T;
+  // 透けきらない値は切り上げ、空が薄く残らないようにする
+  alpha = clamp(alpha / .98, 0., 1.);
+  float distance = weight > 0. ? weighted / weight : min(clipDistance, ${MAX_DISTANCE}.);
+  vec3 color = vec3(0.);
+  if (weight > 0.) color = applyFog(sum / weight, ro + rd * distance) * alpha;
+  outColor = vec4(color, alpha);
+  // 半精度に収まるように km で持つ
+  outInfo = vec4(distance / 1000., min(clipDistance, 60000.) / 1000., 0., 1.);
+}`;
+
+const resolveShader = /* glsl */ `
+uniform sampler2D currentColor, currentInfo, historyColor, historyInfo;
+uniform mat4 cameraMatrix, previousViewProjection;
+uniform vec4 lens;
+uniform vec3 shift;
+uniform float historyWeight;
+in vec2 vUv;
+layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outInfo;
+
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  ivec2 last = textureSize(currentColor, 0) - 1;
+  vec4 color = texelFetch(currentColor, p, 0);
+  vec4 info = texelFetch(currentInfo, p, 0);
+  vec4 low = color, high = color;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec4 c = texelFetch(currentColor, clamp(p + ivec2(x, y), ivec2(0), last), 0);
+      low = min(low, c);
+      high = max(high, c);
+    }
+  }
+  vec2 ndc = vUv * 2. - 1.;
+  vec3 ray = normalize(mat3(cameraMatrix) * vec3((ndc.x + lens.z) / lens.x, (ndc.y + lens.w) / lens.y, -1.));
+  vec4 clip = previousViewProjection * vec4(cameraMatrix[3].xyz + ray * info.r * 1000. + shift, 1.);
+  vec2 uv = clip.xy / clip.w * .5 + .5;
+  float weight = historyWeight;
+  if (clip.w <= 0. || any(lessThan(uv, vec2(0.))) || any(greaterThan(uv, vec2(1.)))) weight = 0.;
+  if (weight > 0.) {
+    vec4 history = texture(historyColor, uv);
+    float previousClip = texture(historyInfo, uv).g;
+    // 手前の物体が動いた画素は、前の結果をほとんど使わない
+    if (abs(previousClip - info.g) > .25 * min(previousClip, info.g) + .005) weight *= .4;
+    color = mix(color, clamp(history, low, high), weight);
+  }
+  outColor = color;
+  outInfo = info;
+}`;
+
+const compositeShader = /* glsl */ `
+${SCENE_DISTANCE}
+uniform sampler2D sceneColor, cloudColor, cloudInfo;
+uniform vec4 lens;
+in vec2 vUv;
+out vec4 outColor;
+
+void main() {
+  vec3 scene = texelFetch(sceneColor, ivec2(gl_FragCoord.xy), 0).rgb;
+  vec2 ndc = vUv * 2. - 1.;
+  float stretch = length(vec3((ndc.x + lens.z) / lens.x, (ndc.y + lens.w) / lens.y, -1.));
+  float here = min(sceneZ(ivec2(gl_FragCoord.xy)) * stretch / 1000., 60.);
+  ivec2 size = textureSize(cloudColor, 0);
+  vec2 position = vUv * vec2(size) - .5;
+  ivec2 base = ivec2(floor(position));
+  vec2 f = position - vec2(base);
+  vec4 sum = vec4(0.);
+  float total = 0.;
+  for (int y = 0; y < 2; y++) {
+    for (int x = 0; x < 2; x++) {
+      ivec2 q = clamp(base + ivec2(x, y), ivec2(0), size - 1);
+      float there = texelFetch(cloudInfo, q, 0).g;
+      // 手前の物体で打ち切った距離が近い画素ほど重くする
+      float match = 1. / (.02 + abs(there - here) / max(here, .001));
+      float w = ((x == 0 ? 1. - f.x : f.x) * (y == 0 ? 1. - f.y : f.y) + .02) * match;
+      sum += texelFetch(cloudColor, q, 0) * w;
+      total += w;
+    }
+  }
+  vec4 cloud = sum / total;
+  outColor = vec4(scene * (1. - cloud.a) + cloud.rgb, 1.);
+}`;
+
+const half = () =>
+  new THREE.WebGLRenderTarget(1, 1, { count: 2, type: THREE.HalfFloatType, depthBuffer: false });
+
+export function createRealisticClouds(lighting: Lighting): CloudsView {
+  const volume = new THREE.Data3DTexture(
+    new Uint8Array(VOLUME.columns * VOLUME.layers * VOLUME.columns),
+    VOLUME.columns,
+    VOLUME.layers,
+    VOLUME.columns,
+  );
+  volume.format = THREE.RedFormat;
+  volume.magFilter = volume.minFilter = THREE.LinearFilter;
+  volume.unpackAlignment = 1;
+  const outdated = createRebuildCheck(2000);
+  const volumeCenter = { x: 0, z: 0 };
+  let building: { steps: ReturnType<typeof distanceVolumeSteps>; x: number; z: number } | null = null;
+  let built = false;
+
+  /** 最初の 1 回はその場で作り、以降は描画を止めないように何フレームかに分ける */
+  function updateVolume(x: number, z: number) {
+    if (!building && outdated(x, z, world.clouds.revision, performance.now() / 1000)) {
+      building = { steps: distanceVolumeSteps(world.clouds, x, z), x, z };
+    }
+    if (!building) return;
+    const deadline = built ? performance.now() + BUILD_BUDGET : Infinity;
+    let result = building.steps.next();
+    while (!result.done && performance.now() < deadline) result = building.steps.next();
+    if (!result.done) return;
+    volume.image.data = result.value;
+    volume.needsUpdate = true;
+    volumeCenter.x = building.x;
+    volumeCenter.z = building.z;
+    building = null;
+    built = true;
+  }
+
+  const raw = half();
+  let history = half();
+  let next = half();
+  const output = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+
+  const camera = {
+    depthMap: { value: null as THREE.Texture | null },
+    depthParams: { value: new THREE.Vector4() },
+    cameraMatrix: { value: new THREE.Matrix4() },
+    lens: { value: new THREE.Vector4() },
+  };
+  const march = {
+    volumeMap: { value: volume },
+    noiseMap: { value: noiseTexture() },
+    volumeCorner: { value: new THREE.Vector2() },
+    noiseShift: { value: new THREE.Vector3() },
+    frame: { value: 0 },
+  };
+  const resolve = {
+    currentColor: { value: raw.textures[0]! },
+    currentInfo: { value: raw.textures[1]! },
+    historyColor: { value: null as THREE.Texture | null },
+    historyInfo: { value: null as THREE.Texture | null },
+    previousViewProjection: { value: new THREE.Matrix4() },
+    shift: { value: new THREE.Vector3() },
+    historyWeight: { value: 0 },
+  };
+  const composite = {
+    sceneColor: { value: null as THREE.Texture | null },
+    cloudColor: { value: null as THREE.Texture | null },
+    cloudInfo: { value: null as THREE.Texture | null },
+  };
+  const pass = (uniforms: Record<string, THREE.IUniform>, fragmentShader: string) =>
+    new THREE.Scene().add(
+      fullScreenTriangle(
+        shader({ uniforms, vertexShader: FULL_SCREEN_VERTEX, fragmentShader, depthTest: false, depthWrite: false }),
+      ),
+    );
+  const marchScene = pass({ ...lighting, ...camera, ...march }, marchShader);
+  const resolveScene = pass({ ...camera, ...resolve }, resolveShader);
+  const compositeScene = pass({ ...camera, ...composite }, compositeShader);
+  const screen = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+  const previousOffset = { x: 0, z: 0 };
+  let world: World;
+  let valid = false;
+  let listening = false;
+
+  return {
+    object: new THREE.Group(),
+    // 揺らして取ったサンプルが混ざりきるまで
+    settleFrames: 16,
+    update(state: World) {
+      world = state;
+    },
+    prepare(renderer) {
+      if (!listening) {
+        listening = true;
+        renderer.domElement.addEventListener('webglcontextrestored', () => (valid = false));
+      }
+    },
+    composite(renderer, view, source) {
+      const offset = cloudSpaceOffset(world.origin, world.clock.weatherSeconds);
+      const x = view.position.x + offset.x;
+      const z = view.position.z + offset.z;
+      updateVolume(x, z);
+      march.volumeCorner.value.set(volumeCenter.x - VOLUME.size / 2 - offset.x, volumeCenter.z - VOLUME.size / 2 - offset.z);
+      // 大きい方の周期で割った余りにすると、どちらのノイズもずれない
+      const wrap = (v: number) => ((v % NOISE_PERIOD.shape) + NOISE_PERIOD.shape) % NOISE_PERIOD.shape;
+      march.noiseShift.value.set(wrap(offset.x), 0, wrap(offset.z));
+      march.frame.value = (march.frame.value + 1) % 1024;
+
+      const width = Math.max(1, Math.round(source.width * RESOLUTION));
+      const height = Math.max(1, Math.round(source.height * RESOLUTION));
+      if (raw.width !== width || raw.height !== height) {
+        for (const target of [raw, history, next]) target.setSize(width, height);
+        valid = false;
+      }
+      output.setSize(source.width, source.height);
+
+      const p = view.projectionMatrix.elements;
+      camera.depthMap.value = source.depthTexture;
+      camera.depthParams.value.set(p[10]!, p[14]!, Math.log2(view.far + 1), 0);
+      camera.cameraMatrix.value.copy(view.matrixWorld);
+      camera.lens.value.set(p[0]!, p[5]!, p[8]!, p[9]!);
+
+      renderer.setRenderTarget(raw);
+      renderer.render(marchScene, screen);
+
+      resolve.historyColor.value = history.textures[0]!;
+      resolve.historyInfo.value = history.textures[1]!;
+      resolve.shift.value.set(offset.x - previousOffset.x, 0, offset.z - previousOffset.z);
+      resolve.historyWeight.value = valid ? 0.9 : 0;
+      renderer.setRenderTarget(next);
+      renderer.render(resolveScene, screen);
+
+      resolve.previousViewProjection.value.multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse);
+      previousOffset.x = offset.x;
+      previousOffset.z = offset.z;
+      valid = true;
+      [history, next] = [next, history];
+
+      composite.sceneColor.value = source.texture;
+      composite.cloudColor.value = history.textures[0]!;
+      composite.cloudInfo.value = history.textures[1]!;
+      renderer.setRenderTarget(output);
+      renderer.render(compositeScene, screen);
+      return output.texture;
+    },
+  };
+}

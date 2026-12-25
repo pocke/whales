@@ -26,9 +26,9 @@ const whales = SPECIES_IDS.flatMap((species) =>
 );
 
 for (const style of STYLES) {
-  const view = createWhaleView(createLighting({ x: 0, y: 1, z: 0 }), style, meshes);
+  const view = createWhaleView(createLighting(style), style, meshes);
   view.draw(whales, { x: 0, y: 0, z: 40 });
   const scene = new THREE.Scene().add(view.object);
-  renderer.render(scene, { position: { x: 0, y: 0, z: 40 }, target: { x: 0, y: 0, z: 0 } } as never);
+  renderer.render({ scene }, { position: { x: 0, y: 0, z: 40 }, target: { x: 0, y: 0, z: 0 } } as never);
 }
 document.body.dataset.compiled = String(whales.length * STYLES.length);
