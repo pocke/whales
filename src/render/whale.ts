@@ -372,14 +372,17 @@ export function createWhaleView(lighting: Lighting, style: StyleId, meshes: Whal
   const loadedData = (bucket: Bucket) =>
     (bucket.data ??= meshes.get(bucket.species, bucket.variant, bucket.lod)?.mesh);
 
+  const request = (bucket: Bucket) => {
+    if (loadedData(bucket) || bucket.requested) return;
+    bucket.requested = true;
+    meshes.load(bucket.species, bucket.variant, bucket.lod).catch((error: unknown) => console.error(error));
+  };
+
   // 目当ての粗さがまだ無ければ生成を頼み、できている中で近いもので描く
   const resolve = (first: number, lod: number): Bucket | undefined => {
     const wanted = buckets[first + lod];
+    request(wanted);
     if (loadedData(wanted)) return wanted;
-    if (!wanted.requested) {
-      wanted.requested = true;
-      meshes.load(wanted.species, wanted.variant, wanted.lod).catch((error: unknown) => console.error(error));
-    }
     for (const other of [1, 2, 0, 3]) {
       if (loadedData(buckets[first + other])) return buckets[first + other];
     }
@@ -416,12 +419,22 @@ export function createWhaleView(lighting: Lighting, style: StyleId, meshes: Whal
 
   return {
     object: group,
-    /** 初めて現れた種で止まらないように、描く前にシェーダーをコンパイルするための対象 */
-    compileTargets() {
+    /** 遠くの粗さは数ミリ秒で作れるので先に頼み、初めて現れた個体がすぐ描けるようにする */
+    preload() {
+      for (const bucket of buckets) if (bucket.lod === 'far') request(bucket);
+    },
+    /** 初めて現れた種で止まらないように、始める前に一度描いておく対象 */
+    warmUpTargets() {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
       geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9), 3));
-      return new THREE.Group().add(...variants.map((_, i) => new THREE.Mesh(geometry, materialAt(i))));
+      return new THREE.Group().add(
+        ...variants.map((_, i) => {
+          const mesh = new THREE.Mesh(geometry, materialAt(i));
+          mesh.frustumCulled = false;
+          return mesh;
+        }),
+      );
     },
     dispose() {
       for (const bucket of buckets) {
@@ -443,20 +456,24 @@ export function createWhaleView(lighting: Lighting, style: StyleId, meshes: Whal
         if (whale.opacity <= 0) continue;
         const { individual, position } = whale;
         const { species, variant, length } = individual;
-        if (camera) {
-          sphere.center.set(position.x, position.y, position.z);
-          sphere.radius = length;
-          // 奥行きの 2 面は反転深度で意味が変わるので、上下左右の 4 面だけを見る
-          let outside = false;
-          for (let i = 0; i < 4; i++) outside ||= frustum.planes[i].distanceToPoint(sphere.center) < -sphere.radius;
-          if (outside) continue;
-        }
         const distance = Math.hypot(position.x - viewpoint.x, position.y - viewpoint.y, position.z - viewpoint.z);
         const near = whale.lod ?? lodFor(distance, length, drawnLod.get(individual));
         drawnLod.set(individual, near);
         const lod = style === 'lowPoly' && near !== 'far' ? 'lowPoly' : near;
         let first = 0;
         while (buckets[first].species !== species || buckets[first].variant !== variant) first += LODS.length;
+        if (camera) {
+          sphere.center.set(position.x, position.y, position.z);
+          sphere.radius = length;
+          // 奥行きの 2 面は反転深度で意味が変わるので、上下左右の 4 面だけを見る
+          let outside = false;
+          for (let i = 0; i < 4; i++) outside ||= frustum.planes[i].distanceToPoint(sphere.center) < -sphere.radius;
+          if (outside) {
+            // 描かない個体のメッシュも頼んでおくと、振り向いたときに遅れて現れない
+            request(buckets[first + LODS.indexOf(lod)]);
+            continue;
+          }
+        }
         const bucket = resolve(first, LODS.indexOf(lod));
         if (bucket) bucket.list[bucket.count++] = whale;
       }

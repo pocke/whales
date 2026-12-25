@@ -152,6 +152,18 @@ export function createSpouts(lighting: Lighting, style: StyleId) {
 
   return {
     object: mesh,
+    /** renderer の warmUp に渡す、粒を 1 回だけ描くメッシュ */
+    warmUpTarget() {
+      const sample = geometry.clone();
+      sample.instanceCount = 1;
+      const target = new THREE.Mesh(sample, material);
+      target.frustumCulled = false;
+      return target;
+    },
+    dispose() {
+      geometry.dispose();
+      material.dispose();
+    },
     draw(pool: readonly Spout[], time: number, origin: { x: number; z: number }) {
       if (array.length < pool.length * STRIDE) buffer = allocate(pool.length);
       let count = 0;
@@ -176,7 +188,7 @@ export function createSpouts(lighting: Lighting, style: StyleId) {
       }
       geometry.instanceCount = count;
       mesh.visible = count > 0;
-      if (buffer) buffer.needsUpdate = true;
+      if (buffer && count > 0) buffer.needsUpdate = true;
     },
   };
 }

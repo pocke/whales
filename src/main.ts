@@ -91,9 +91,11 @@ function start() {
   resize();
 
   meshes.onLoad(() => (needsRender = true));
-  void renderer.compile(view.compileTargets());
-  meshes.load(player.species, player.variant, 'near').then(
-    ({ milliseconds }) => {
+  view.preload();
+  // 予熱に失敗しても、最初に描くときにコンパイルされるので遊べる
+  const warmed = renderer.warmUp(view.warmUpTargets()).catch((error: unknown) => console.error(error));
+  Promise.all([meshes.load(player.species, player.variant, 'near'), warmed]).then(
+    ([{ milliseconds }]) => {
       document.body.dataset.meshMilliseconds = String(Math.round(milliseconds));
       ui.ready();
     },

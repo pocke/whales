@@ -93,12 +93,47 @@ describe('createWhaleView', () => {
     expect(view.object.children.every((child) => !child.visible)).toBe(true);
   });
 
+  it('asks for the mesh of a whale outside the view, so that it is there when the camera turns', () => {
+    const asked: string[] = [];
+    const meshes: WhaleMeshes = {
+      get: () => undefined,
+      load: (species, _, lod) => {
+        asked.push(`${species} ${lod}`);
+        return new Promise(() => {});
+      },
+      onLoad: () => {},
+    };
+    const view = createWhaleView(lighting(), 'pictureBook', meshes);
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 2, 40000);
+    camera.position.set(0, 0, 30);
+    camera.updateMatrixWorld();
+    view.draw([{ ...whale, position: { x: 0, y: 0, z: 100 } }], viewpoint, camera);
+    expect(asked).toEqual(['humpback far']);
+  });
+
+  it('can ask for the far mesh of every variant ahead of time', () => {
+    const asked: string[] = [];
+    const meshes: WhaleMeshes = {
+      get: () => undefined,
+      load: (species, variant, lod) => {
+        asked.push(`${species} ${variant} ${lod}`);
+        return new Promise(() => {});
+      },
+      onLoad: () => {},
+    };
+    createWhaleView(lighting(), 'pictureBook', meshes).preload();
+    expect(asked).toHaveLength(7);
+    expect(asked.every((key) => key.endsWith(' far'))).toBe(true);
+  });
+
   it('has a material ready to compile for every species and variant before any whale is drawn', () => {
     const view = createWhaleView(lighting(), 'pictureBook', loadedMeshes());
-    const targets = view.compileTargets().children as THREE.Mesh[];
+    const targets = view.warmUpTargets().children as THREE.Mesh[];
     const prepared = targets.map((child) => child.material);
     // three は normal 属性の有無でも別のシェーダーを作る
     expect(targets.every((child) => child.geometry.hasAttribute('normal'))).toBe(true);
+    // 予熱では実際に描くので、視界の外として省かれないようにする
+    expect(targets.every((child) => !child.frustumCulled && child.visible)).toBe(true);
     view.draw([whale], viewpoint);
     expect(prepared).toHaveLength(7);
     expect(prepared).toContain((view.object.children[0] as THREE.Mesh).material);

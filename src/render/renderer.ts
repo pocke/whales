@@ -72,12 +72,18 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   return {
     /** 描く前に視界を調べるためのカメラ */
     aim,
-    /** シェーダーのコンパイルは出力先で変わるので、描くときと同じ出力先を指定する */
-    compile(object: THREE.Object3D) {
+    /**
+     * シェーダーを先に用意する。compileAsync だけでは最初の描画で数十〜百数十 ms 止まるドライバーがあるので、一度描く。
+     * コンパイル結果は出力先で変わるので、描くときと同じ出力先を指定する
+     */
+    async warmUp(object: THREE.Object3D) {
       renderer.setRenderTarget(target);
       const compiled = renderer.compileAsync(object, camera);
       renderer.setRenderTarget(null);
-      return compiled;
+      await compiled;
+      renderer.setRenderTarget(target);
+      renderer.render(object, camera);
+      renderer.setRenderTarget(null);
     },
     depthMode: reversedDepthBuffer ? 'reversed' : logarithmicDepthBuffer ? 'logarithmic' : 'standard',
     resize(width: number, height: number, pixelRatio: number) {

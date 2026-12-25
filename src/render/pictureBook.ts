@@ -24,7 +24,8 @@ export function createPictureBook(world: World, player: Individual, meshes: Whal
   const list: WhaleInstance[] = [];
   return {
     scene,
-    compileTargets: () => whales.compileTargets().add(spouts.object.clone()),
+    warmUpTargets: () => whales.warmUpTargets().add(spouts.warmUpTarget()),
+    preload: () => whales.preload(),
     update(state: World, herd: Herd, camera: THREE.Camera) {
       let count = 0;
       list[count++] = writePlayer(own, state.whale);
