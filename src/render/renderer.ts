@@ -63,7 +63,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
   const { reversedDepthBuffer, logarithmicDepthBuffer } = renderer.capabilities;
 
+  const gl = renderer.getContext() as WebGL2RenderingContext;
+
   return {
+    maxTextureLayers: gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS) as number,
     depthMode: reversedDepthBuffer ? 'reversed' : logarithmicDepthBuffer ? 'logarithmic' : 'standard',
     resize(width: number, height: number, pixelRatio: number) {
       renderer.setPixelRatio(pixelRatio);

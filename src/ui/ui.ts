@@ -155,7 +155,7 @@ export function createUi(actions: UiActions) {
       setStatus(null);
       if (screenName === 'title') start.focus();
     },
-    fail(key: 'meshError' | 'webglError') {
+    fail(key: 'meshError' | 'terrainError' | 'webglError') {
       start.disabled = true;
       setStatus(key);
     },

@@ -6,9 +6,13 @@ import { watchInputMode } from './input/mode';
 import { createTouchInput, mergeInputs } from './input/touch';
 import { createPictureBook } from './render/pictureBook';
 import { createRenderer } from './render/renderer';
+import { STYLES } from './render/style';
+import { createTerrainSource } from './render/terrainSource';
 import { createCamera, stepCamera } from './sim/camera';
 import { MAX_DT } from './sim/flight';
 import { applyPlayerInput, IDLE_INPUT } from './sim/input';
+import { createTerrain, SEA_LEVEL } from './sim/terrain';
+import { findStart, placeAt } from './sim/terrainStart';
 import { createWorld, stepWorld } from './sim/world';
 import { INITIAL_SCREEN, nextScreen, type ScreenEvent } from './ui/screen';
 import { createUi } from './ui/ui';
@@ -16,16 +20,19 @@ import { individualOf } from './whale/individual';
 import { createWhaleMeshes } from './whale/loadMesh';
 import { DEFAULT_SPECIES, isSpeciesId } from './whale/species';
 
-// TODO: 地形を作ったら、地形の高さを返す関数に差し替える
-const seaLevel = () => 0;
-
+const query = new URLSearchParams(location.search);
+const terrain = createTerrain(Number(query.get('world') ?? 1));
+const style = STYLES[Number(query.get('style'))] ?? STYLES[0];
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const storage = () => window.localStorage;
 const world = createWorld();
 // TODO: 種の選択画面ができたら、そこで選んだ値に置き換える
-const query = new URLSearchParams(location.search);
 const requested = query.get('species');
 const player = individualOf(isSpeciesId(requested) ? requested : DEFAULT_SPECIES, Number(query.get('seed') ?? 1));
+placeAt(world, findStart(terrain));
+const floor = (x: number, z: number) => Math.max(SEA_LEVEL, terrain.height(x, z));
+/** カメラは原点からの相対座標で床を調べる */
+const cameraFloor = (x: number, z: number) => floor(x + world.origin.x, z + world.origin.z);
 const camera = createCamera(world.whale);
 if (query.has('debug')) Object.assign(window, { whales: { world, camera } });
 let screen = INITIAL_SCREEN;
@@ -98,7 +105,8 @@ function start() {
   const renderer = createRenderer(canvas);
   document.body.dataset.depth = renderer.depthMode;
   const meshes = createWhaleMeshes();
-  const view = createPictureBook(world, player, meshes);
+  const terrainSource = createTerrainSource(terrain, renderer.maxTextureLayers);
+  const view = createPictureBook(world, player, meshes, terrainSource, style);
 
   // メニュー中は世界が止まっているので、画面が変わるときだけ描き直す
   let needsRender = true;
@@ -106,15 +114,21 @@ function start() {
     renderer.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 1.5));
     needsRender = true;
   };
-  canvas.addEventListener('webglcontextrestored', () => (needsRender = true));
+  canvas.addEventListener('webglcontextrestored', () => {
+    terrainSource.restore();
+    needsRender = true;
+  });
   addEventListener('resize', resize);
   resize();
+  terrainSource.onChange = () => (needsRender = true);
+  terrainSource.onError = () => ui.fail('terrainError');
+  let meshLoaded = false;
 
   meshes.onLoad(() => (needsRender = true));
   meshes.load(player.species, player.variant, 'near').then(
     ({ milliseconds }) => {
       document.body.dataset.meshMilliseconds = String(Math.round(milliseconds));
-      ui.ready();
+      meshLoaded = true;
     },
     (error: unknown) => {
       console.error(error);
@@ -122,6 +136,8 @@ function start() {
     },
   );
 
+  const started = performance.now();
+  let announced = false;
   let last = performance.now();
   const frame = (now: number) => {
     const dt = Math.min(Math.max(0, now - last) / 1000, MAX_DT);
@@ -129,17 +145,28 @@ function start() {
     if (screen.name !== 'menu') {
       const played = screen.name === 'playing' ? mergeInputs(input.read(), touch.read()) : IDLE_INPUT;
       applyPlayerInput(world.whale, camera, played);
-      stepWorld(world, played, dt, seaLevel);
+      stepWorld(world, played, dt, floor);
       const cameraInput = { freeLook: played.lookingAround, title: screen.name === 'title' };
-      stepCamera(camera, world.whale, cameraInput, dt, seaLevel);
+      stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);
       ui.tick(dt);
       needsRender = true;
+    }
+    terrainSource.stream(world, camera);
+    if (!announced && meshLoaded && terrainSource.isReady()) {
+      announced = true;
+      const { generated, millisecondsPerChunk } = terrainSource.stats();
+      document.body.dataset.terrain = JSON.stringify({
+        milliseconds: Math.round(performance.now() - started),
+        chunks: generated,
+        millisecondsPerChunk: Number(millisecondsPerChunk.toFixed(2)),
+      });
+      ui.ready();
     }
     const { whale, origin } = world;
     const { x, y, z } = camera.position;
     audio.update({
       speed: whale.speed,
-      altitude: whale.position.y - seaLevel(),
+      altitude: whale.position.y - SEA_LEVEL,
       // TODO: 雲と時刻を作ったら、雲の中の濃さと世界の時刻を渡す
       cloud: 0,
       underwater: false,
