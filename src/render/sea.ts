@@ -120,7 +120,7 @@ vec3 seaLight(vec2 p, float surf, float dist) {
 }
 
 /** 水中から見上げた海面。真上の円の中にだけ空が見え、その外は水の底を映す (スネルの窓) */
-vec3 fromBelow(vec3 view, vec2 p, float dist) {
+vec3 fromBelow(vec3 view, vec2 p, float dist, float footprint) {
   vec2 slope = ripple(p, 16., vec2(1.3, .9)) * .3 * exp(-dist / 120.) + ripple(p.yx, 64., vec2(-1.6, 1.2)) * .22 * exp(-dist / 600.);
 #if STYLE == 1
   // 三角形の升目ごとに平らにする
@@ -132,17 +132,25 @@ vec3 fromBelow(vec3 view, vec2 p, float dist) {
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
   vec3 out_ = refract(view, -n, 1.333);
   vec3 mirrored = waterColor(reflect(view, -n)) * .85;
-  if (dot(out_, out_) < .5) return mirrored;
-  float edge = smoothstep(.0, STYLE == 1 ? .6 : .35, out_.y);
-  vec3 sky = skyColor(out_);
-  float toward = max(dot(out_, sunDir), 0.);
-  sky += sunColor * (pow(toward, 900.) * 9. + pow(toward, 60.) * .5) * (1. - cloudCover(vWorld));
-  sky *= 1. - .35 * cloudCover(vWorld);
+  vec3 color = mirrored;
+  // 全反射する向きには空が映らない
+  if (dot(out_, out_) >= .5) {
+    float edge = smoothstep(.0, STYLE == 1 ? .6 : .35, out_.y);
+    vec3 sky = skyColor(out_);
+    float toward = max(dot(out_, sunDir), 0.);
+    sky += sunColor * (pow(toward, 900.) * 9. + pow(toward, 60.) * .5) * (1. - cloudCover(vWorld));
+    sky *= 1. - .35 * cloudCover(vWorld);
 #if STYLE == 0 || STYLE == 2
-  // 窓の縁に、明るい輪を描く
-  sky += waterBright * waterLight() * (1. - smoothstep(.02, .12, abs(out_.y - .12))) * (STYLE == 0 ? .5 : .3);
+    // 窓の縁に、明るい輪を描く
+    sky += waterBright * waterLight() * (1. - smoothstep(.02, .12, abs(out_.y - .12))) * (STYLE == 0 ? .5 : .3);
 #endif
-  return mix(mirrored, sky, edge);
+    color = mix(mirrored, sky, edge);
+  }
+  if (rainRipple > 0. && dist < 220.) {
+    float rings = ripples(p, 4., 1.3, footprint) + ripples(p + 3.7, 2., 1.7, footprint);
+    color += waterBright * waterLight() * min(rings, 1.) * rainRipple * (1. - smoothstep(100., 220., dist));
+  }
+  return color;
 }
 
 void main() {
@@ -176,7 +184,7 @@ void main() {
 #endif
 
   if (underwaterPixel(vWorld)) {
-    outColor = vec4(applyWater(fromBelow(-V, p, dist), vWorld), 1);
+    outColor = vec4(applyWater(fromBelow(-V, p, dist, footprint) + (seaDarkness > 0. ? seaLight(p, 0., dist) : vec3(0)), vWorld), 1);
     return;
   }
   // 水面より少し下のカメラでも、水面より上の画素には海面の表を描く

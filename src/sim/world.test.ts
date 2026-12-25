@@ -126,6 +126,14 @@ describe('wakes of the other whales', () => {
     expect(world.sky.trail).toEqual([]);
   });
 
+  it('leaves no wake while swimming deep under the sea', () => {
+    const world = createWorld();
+    wakeHerd(world, herdAt([100, -40]), sea);
+    expect(world.sky.trail).toEqual([]);
+    wakeHerd(world, herdAt([100, -3]), sea);
+    expect(world.sky.trail).toMatchObject([{ strength: 1 }]);
+  });
+
   it('does not push out the wake of the player', () => {
     const world = createWorld();
     for (let i = 0; i < 20; i++) touchSea(world.sky, -100 - i * 30, 0, 1);

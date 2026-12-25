@@ -32,7 +32,8 @@ const AURORA_RISE = 8;
 const SUMMONED_SECONDS = 45;
 
 /** 海面からの高さ altitude を泳ぐクジラが、下の海を光らせる強さ (0〜1) */
-export const skimStrength = (altitude: number) => 1 - smoothstep((altitude - 25) / 45);
+/** altitude は海面からの高さ。水面のすぐ下でも光り、深く潜ると消える */
+export const skimStrength = (altitude: number) => (1 - smoothstep((altitude - 25) / 45)) * smoothstep((altitude + 30) / 20);
 
 export const TRAIL_LIFE = 9;
 // 最高速で TRAIL_LIFE 秒進む距離を、途切れずに残せる数

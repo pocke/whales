@@ -262,10 +262,10 @@ function writeSeaGlow(lighting: Lighting, state: World, herd: Herd, eye: { x: nu
   // 低く泳ぐクジラの下は、高いほど広くぼんやり光る。真下は画面の外になりやすいので広めにする
   const under = (x: number, z: number, altitude: number, opacity: number) => {
     const low = skimStrength(altitude);
-    if (low > 0) add(x, z, 25 + altitude * 1.8, low * opacity * 0.6);
+    if (low > 0) add(x, z, 25 + Math.max(0, altitude) * 1.8, low * opacity * 0.6);
   };
   const { position } = state.whale;
-  under(position.x, position.z, Math.max(0, position.y - SEA_LEVEL), 1);
+  under(position.x, position.z, position.y - SEA_LEVEL, 1);
   // 枠が足りないときに、他のクジラの跡から落ちる順に並べる
   const wake = (others: boolean) => {
     for (const point of state.sky.trail) {
@@ -276,7 +276,7 @@ function writeSeaGlow(lighting: Lighting, state: World, herd: Herd, eye: { x: nu
   wake(false);
   for (const pod of herd.pods) {
     for (const whale of pod.whales) {
-      const altitude = Math.max(0, whale.position.y - SEA_LEVEL);
+      const altitude = whale.position.y - SEA_LEVEL;
       under(whale.position.x - origin.x, whale.position.z - origin.z, altitude, whale.opacity);
     }
   }
@@ -436,7 +436,8 @@ export function createSky(lighting: Lighting, style: StyleId) {
       const offset = cloudSpaceOffset(world.origin, world.clock.weatherSeconds);
       const x = camera.position.x + offset.x;
       const z = camera.position.z + offset.z;
-      rain.update(raining, camera, world.time, world.origin, offset);
+      // 水中のカメラには雨粒を描かない
+      rain.update(camera.position.y < SEA_LEVEL ? 0 : raining, camera, world.time, world.origin, offset);
       const shadow = sharedCloudShadow(world.clouds);
       shadow.update(x, z);
       lighting.cloudShadowMap.value = shadow.texture;
