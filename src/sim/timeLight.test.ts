@@ -58,6 +58,18 @@ describe('daylight', () => {
     expect(night.lightColor[2]).toBeGreaterThan(0.2);
   });
 
+  it('keeps a readable realistic night which is not brighter than sunset', () => {
+    const luma = (c: number[]) => 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+    // 水平な地面が受ける明るさ
+    const ground = (hour: number) => {
+      const light = daylight(hour, true);
+      return luma(light.ambientColor) + luma(light.lightColor) * light.lightDirection.y;
+    };
+    expect(ground(0)).toBeGreaterThan(0.45);
+    expect(ground(0)).toBeLessThanOrEqual(ground(18));
+    expect(ground(18.7)).toBeGreaterThan(ground(0) * 0.7);
+  });
+
   it('lets some of the sun through the clouds even at noon', () => {
     const noon = daylight(12, true).shadow;
     expect(noon).toBeGreaterThan(0.5);
