@@ -78,6 +78,8 @@ export interface Npc {
   speed: number;
   /** 他のクジラをよけるための、向きと関係ない横滑りの速度 */
   drift: Vec3;
+  /** 隊形の中で、近づくプレイヤーから横へずれる速度 */
+  evade: Vec3;
   /** 上下の速さ */
   climb: number;
   /** 群れの中心から見た定位置。前、上、右 */
@@ -297,6 +299,7 @@ function spawn(herd: Herd, around: Surroundings, floor: FloorHeight, kind: Arriv
     yawRate: 0,
     speed: motion.speed,
     drift: { x: 0, y: 0, z: 0 },
+    evade: { x: 0, y: 0, z: 0 },
     climb: 0,
     slot,
     swimPhase: random() * 2 * Math.PI,
@@ -498,7 +501,6 @@ const DODGE_SPEED = 14;
 const TOP_SPEED = 20;
 /** 重なったプレイヤーからクジラを押し戻す速さの上限 (m/s)。残りはプレイヤーの側をずらす */
 const SHOVE_SPEED = 4;
-
 /** プレイヤーの通り道に入っていたら、通り道と直角の向きへ出る速度を out に入れる */
 function dodge(out: Vec3, npc: Npc, { player }: Surroundings): void {
   out.x = out.y = out.z = 0;
@@ -530,6 +532,37 @@ function dodge(out: Vec3, npc: Npc, { player }: Surroundings): void {
   out.x = x * strength;
   out.y = y * strength;
   out.z = z * strength;
+}
+
+/** 隊形の中で横へずれる速さの上限 (m/s) */
+const YIELD_SPEED = 12;
+/** 体どうしの間隔のこの倍より近づくとずれ始める。定位置の間隔 (1.7 倍) より内側にする */
+const YIELD_ROOM = 1.5;
+
+/**
+ * 隊形の中のクジラは、dodge のように入り切りせず、最接近が近いほど大きい速度でずれる。
+ * プレイヤーとの位置に対して連続なので、向きが震えない
+ */
+function makeWay(npc: Npc, { player }: Surroundings, dt: number): void {
+  const { position, evade } = npc;
+  const ox = position.x - player.x;
+  const oy = position.y - player.y;
+  const oz = position.z - player.z;
+  const vx = Math.cos(player.yaw) * player.speed - Math.cos(npc.yaw) * npc.speed;
+  const vy = player.climb;
+  const vz = Math.sin(player.yaw) * player.speed - Math.sin(npc.yaw) * npc.speed;
+  const soon = clamp((ox * vx + oy * vy + oz * vz) / Math.max(vx * vx + vy * vy + vz * vz, 1), 0, 4);
+  const x = ox - vx * soon;
+  const y = oy - vy * soon;
+  const z = oz - vz * soon;
+  const miss = Math.hypot(x, y, z);
+  const gap = minimumGap(npc.individual.length, player.length);
+  const near = clamp((gap * YIELD_ROOM - Math.min(miss, Math.hypot(ox, oy, oz))) / (gap * (YIELD_ROOM - 1)), 0, 1);
+  const speed = (YIELD_SPEED * near) / Math.max(miss, 1);
+  evade.x = approach(evade.x, x * speed, dt, 0.4);
+  // 上下に大きく動くと跳ねて見えるので、前へ進む速さの半分までにする
+  evade.y = approach(evade.y, clamp(y * speed, -npc.speed * 0.5, npc.speed * 0.5), dt, 0.4);
+  evade.z = approach(evade.z, z * speed, dt, 0.4);
 }
 
 /** 身をかわすときに、ふだんの旋回に上乗せする速さ (rad/s) */
@@ -580,8 +613,13 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
 
   // 身をかわすときは横滑りせず、体ごとそちらへ向いて勢いをつける
   // 並んで泳ぐ間は向きを合わせているので、かわす動きを入れると入り切りを繰り返して震える
-  if (accompanying) urgent.x = urgent.y = urgent.z = 0;
-  else dodge(urgent, npc, around);
+  if (accompanying) {
+    urgent.x = urgent.y = urgent.z = 0;
+    makeWay(npc, around, dt);
+  } else {
+    dodge(urgent, npc, around);
+    npc.evade.x = npc.evade.y = npc.evade.z = 0;
+  }
   const urgency = Math.hypot(urgent.x, urgent.y, urgent.z);
   const hard = Math.min(1, urgency / DODGE_SPEED);
   const goX = vx + urgent.x * 1.5;
@@ -635,9 +673,9 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
   npc.pitch = approach(npc.pitch, pitch, dt, echo ? 0.3 : 2);
   const roll = echo ? echo.roll : clamp(npc.yawRate * (2 - hard), -0.5, 0.5);
   npc.roll = approach(npc.roll, roll, dt, echo ? 0.3 : 1);
-  position.x += (Math.cos(npc.yaw) * npc.speed + drift.x) * dt;
-  position.y += npc.climb * dt;
-  position.z += (Math.sin(npc.yaw) * npc.speed + drift.z) * dt;
+  position.x += (Math.cos(npc.yaw) * npc.speed + drift.x + npc.evade.x) * dt;
+  position.y += (npc.climb + npc.evade.y) * dt;
+  position.z += (Math.sin(npc.yaw) * npc.speed + drift.z + npc.evade.z) * dt;
   position.y = clamp(position.y, lowestAt(floor, position.x, position.z, length), CEILING - 1);
 
   const effort = npc.speed / motion.speed;
