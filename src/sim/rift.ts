@@ -22,6 +22,8 @@ export interface RiftPose {
   halfHeight: number;
   /** クジラがくぐる高さ。中心より下を通すと、後ろのカメラは中心より上を通る */
   whaleY: number;
+  /** この大きさを決めたときのクジラの体長 */
+  length: number;
 }
 
 export interface Rift {
@@ -133,7 +135,7 @@ function placeRift(input: RiftInput): RiftPose {
     ground = Math.max(ground, floor(x - forward.z * side, z + forward.x * side));
   }
   const whaleY = Math.max(position.y, ground + LOW_FLIGHT, ground + baseHeight * 1.15 + 1 - rise / 2);
-  const pose = { x, y: whaleY + rise / 2, z, yaw, halfWidth: baseHeight * 1.4, halfHeight: baseHeight, whaleY };
+  const pose = { x, y: whaleY + rise / 2, z, yaw, halfWidth: baseHeight * 1.4, halfHeight: baseHeight, whaleY, length };
 
   // 斜面では地面に押し上げられて、狙いの高さを通らない。実際に通る 2 つの高さが収まる形にする
   const at = predictCrossing(pose, input);
@@ -142,6 +144,14 @@ function placeRift(input: RiftInput): RiftPose {
   const clearOfGround = Math.min(floor(x, z) + 1 + halfHeight, low + 0.65 * halfHeight);
   const y = Math.max((at.whale + at.camera) / 2, clearOfGround);
   return { ...pose, y, halfWidth: halfHeight * 1.4, halfHeight };
+}
+
+/** 体長が変わるとカメラの高さも変わるので、中心はそのままで、通る高さが収まるまで広げる */
+function widen(pose: RiftPose, input: RiftInput): RiftPose {
+  const at = predictCrossing(pose, input);
+  const reach = Math.max(Math.abs(at.camera - pose.y), Math.abs(at.whale - pose.y));
+  const halfHeight = Math.max(pose.halfHeight, (reach + 4) / 0.65);
+  return { ...pose, length: input.length, halfWidth: halfHeight * 1.4, halfHeight };
 }
 
 export function stepRift(rift: Rift, input: RiftInput, frameTime: number): RiftEvent[] {
@@ -168,6 +178,7 @@ export function stepRift(rift: Rift, input: RiftInput, frameTime: number): RiftE
   }
 
   if (rift.phase === 'opening' && rift.time >= OPEN_SECONDS) enterPhase(rift, 'diving');
+  if (rift.pose!.length !== input.length) rift.pose = widen(rift.pose!, input);
   const pose = rift.pose!;
   const nose = riftDistance(pose, input.whale.position) + input.length / 2;
   if (!rift.entered && nose >= 0) {

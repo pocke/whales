@@ -316,6 +316,25 @@ describe('the opening on rough terrain', () => {
   });
 });
 
+describe('changing to another whale while the rift is open', () => {
+  it.each([
+    ['narwhal', 'blue whale', 4.5, 25],
+    ['orca', 'blue whale', 7, 25],
+  ])('lets the camera through after a %s becomes a %s', (_, __, before, after) => {
+    const sim = createSim(sea, 300);
+    sim.length = before;
+    sim.camera = createCamera(sim.world.whale, cameraScaleFor(before));
+    requestStyle(sim.rift, 'lowPoly');
+    step(sim);
+    sim.length = after;
+    sim.camera.scale = cameraScaleFor(after);
+    runUntil(sim, () => sim.events.includes('switch'));
+    const pose = sim.rift.pose!;
+    expect(Math.abs(sim.camera.position.y - pose.y)).toBeLessThan(0.7 * pose.halfHeight);
+    expect(Math.abs(sim.world.whale.position.y - pose.y)).toBeLessThan(0.7 * pose.halfHeight);
+  });
+});
+
 describe('cancelRift', () => {
   it('drops the switch and takes the next request', () => {
     const rift = createRift('pictureBook');
