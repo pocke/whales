@@ -364,7 +364,7 @@ function start() {
   const draw = () => {
     const { name } = screen;
     const { whale } = world;
-    // 選択画面では世界を止めたまま、泳ぐ動きだけを進める
+    // 選択画面ではクジラと時計を止めたまま、泳ぐ動きと雨や波だけを進める
     const viewed = name === 'photo' ? photo.camera(whale, cameraFloor) : name === 'select' ? preview.camera : camera;
     const swimming = { ...whale, swimPhase: whale.swimPhase + preview.seconds * 1.2, roll: 0, yawRate: 0 };
     renderer.setFraming(name === 'photo' ? photo.framing() : ui.framing());
@@ -451,6 +451,8 @@ function start() {
       needsRender = true;
     } else if (name === 'select') {
       preview.seconds += dt;
+      // 雨や波は world.time の経過秒で動く
+      world.time += dt;
       preview.camera.lookYaw = wrapAngle(preview.camera.lookYaw + dt * 0.35);
       stepCamera(preview.camera, world.whale, { freeLook: true, title: false }, dt, cameraFloor);
       needsRender = true;
