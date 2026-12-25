@@ -11,8 +11,10 @@ import { createCamera, stepCamera } from './sim/camera';
 import { MAX_DT } from './sim/flight';
 import { applyPlayerInput, IDLE_INPUT } from './sim/input';
 import { createTerrain, SEA_LEVEL } from './sim/terrain';
-import { findStart, placeAt } from './sim/terrainStart';
+import { findStart, overrideStart, placeAt } from './sim/terrainStart';
+import { setHour } from './sim/time';
 import { createWorld, stepWorld } from './sim/world';
+import { createDebugPanel } from './ui/debug';
 import { parseOptions } from './ui/debugOptions';
 import { INITIAL_SCREEN, nextScreen, type ScreenEvent } from './ui/screen';
 import { createUi } from './ui/ui';
@@ -29,10 +31,13 @@ const world = createWorld();
 // TODO: 種の選択画面ができたら、そこで選んだ値に置き換える
 const requested = query.get('species');
 const player = individualOf(isSpeciesId(requested) ? requested : DEFAULT_SPECIES, Number(query.get('seed') ?? 1));
-placeAt(world, findStart(terrain));
 const floor = (x: number, z: number) => Math.max(SEA_LEVEL, terrain.height(x, z));
+placeAt(world, overrideStart(findStart(terrain), options, floor));
 /** カメラは原点からの相対座標で床を調べる */
 const cameraFloor = (x: number, z: number) => floor(x + world.origin.x, z + world.origin.z);
+if (options.hour !== null) setHour(world.clock, options.hour);
+if (options.speed !== null) world.clock.speed = options.speed;
+if (options.pitch !== null) world.whale.pitch = world.whale.targetPitch = options.pitch;
 const camera = createCamera(world.whale);
 if (query.has('debug')) Object.assign(window, { whales: { world, camera } });
 let screen = INITIAL_SCREEN;
@@ -44,6 +49,7 @@ const mode = watchInputMode(matchMedia('(pointer: coarse)').matches, (next) => {
   if (next === 'touch') input.exitLock();
 });
 const touch = createTouchInput(canvas, { isPlaying: () => screen.name === 'playing' });
+let debugPanel: ReturnType<typeof createDebugPanel> | undefined;
 
 const dispatch = (event: ScreenEvent) => {
   screen = nextScreen(screen, event);
@@ -53,6 +59,7 @@ const dispatch = (event: ScreenEvent) => {
   }
   audio.setMuffled(screen.name === 'menu');
   ui.show(screen);
+  debugPanel?.sync();
 };
 
 const ui = createUi({
@@ -111,6 +118,7 @@ function start() {
   // メニュー中は世界が止まっているので、画面が変わるときだけ描き直す
   let needsRender = true;
   let settling = 0;
+  if (options.debug) debugPanel = createDebugPanel(world.clock, () => (needsRender = true));
   const resize = () => {
     renderer.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 1.5));
     needsRender = true;

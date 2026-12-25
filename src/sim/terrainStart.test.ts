@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createTerrain } from './terrain';
-import { findStart, placeAt } from './terrainStart';
+import { FLOOR_CLEARANCE } from './flight';
+import { findStart, overrideStart, placeAt } from './terrainStart';
 import { createWorld, REBASE_DISTANCE } from './world';
 
 describe('start location', () => {
@@ -43,5 +44,24 @@ describe('start location', () => {
     expect(Math.abs(world.whale.position.x)).toBeLessThanOrEqual(REBASE_DISTANCE);
     expect(world.whale.position.y).toBe(300);
     expect([world.whale.yaw, world.whale.targetYaw]).toEqual([1.2, 1.2]);
+  });
+});
+
+describe('start given in the URL', () => {
+  const found = { x: 100, z: 200, yaw: 1, altitude: 420 };
+  const hill = (x: number) => (x > 0 ? 900 : 0);
+
+  it('keeps the found start when nothing is given', () => {
+    expect(overrideStart(found, { at: null, yaw: null }, hill)).toEqual(found);
+  });
+
+  it('takes the position and the direction which are given', () => {
+    const at = { x: -5000, y: 700, z: 30 };
+    expect(overrideStart(found, { at, yaw: 2 }, hill)).toEqual({ x: -5000, z: 30, yaw: 2, altitude: 700 });
+  });
+
+  it('lifts a position under the ground above it', () => {
+    const at = { x: 5000, y: 100, z: 0 };
+    expect(overrideStart(found, { at, yaw: null }, hill)).toMatchObject({ yaw: 1, altitude: 900 + FLOOR_CLEARANCE });
   });
 });

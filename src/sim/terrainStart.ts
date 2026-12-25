@@ -1,3 +1,4 @@
+import { FLOOR_CLEARANCE, type FloorHeight, type Vec3 } from './flight';
 import type { Terrain } from './terrain';
 import { REBASE_DISTANCE, type World } from './world';
 
@@ -71,4 +72,12 @@ export function placeAt(world: World, start: Start) {
   const { whale } = world;
   whale.position = { x: start.x - world.origin.x, y: start.altitude, z: start.z - world.origin.z };
   whale.yaw = whale.targetYaw = start.yaw;
+}
+
+/** URL で指定した開始位置と向き。地面より低い高さを指定しても、地面の上に出す */
+export function overrideStart(found: Start, given: { at: Vec3 | null; yaw: number | null }, floor: FloorHeight): Start {
+  const yaw = given.yaw ?? found.yaw;
+  if (!given.at) return { ...found, yaw };
+  const { x, y, z } = given.at;
+  return { x, z, yaw, altitude: Math.max(y, floor(x, z) + FLOOR_CLEARANCE) };
 }

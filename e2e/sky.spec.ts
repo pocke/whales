@@ -1,0 +1,69 @@
+import { expect, test as base, type Page } from '@playwright/test';
+import { STYLES } from '../src/render/style';
+
+const test = base.extend<{ errors: string[] }>({
+  errors: [
+    async ({ page }, use) => {
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      page.on('console', (message) => {
+        if (message.type() === 'error') errors.push(message.text());
+      });
+      // ロックの可否は game.spec.ts で見る。ここではロックせずに泳ぐ
+      await page.addInitScript(() => Object.assign(Element.prototype, { requestPointerLock: undefined }));
+      await use(errors);
+      expect(errors).toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+
+async function play(page: Page, query: string) {
+  await page.goto(`./${query}`);
+  await page.locator('#start').click();
+  await expect(page.locator('body')).toHaveAttribute('data-screen', 'playing');
+  // シェーダーの誤りは描いたときに console に出るので、何フレームか描かせる
+  await page.evaluate(
+    () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
+}
+
+for (const [number, style] of STYLES.entries()) {
+  test(`draws the sky and clouds in the ${style} style, by day and by night`, async ({ page }) => {
+    await play(page, `?style=${number}`);
+    await play(page, `?style=${number}&debug&time=0`);
+  });
+}
+
+test('draws the realistic clouds with a logarithmic depth buffer', async ({ page }) => {
+  await page.addInitScript(() => {
+    const prototype = WebGL2RenderingContext.prototype;
+    const original: (this: WebGL2RenderingContext, name: string) => unknown = prototype.getExtension;
+    Object.assign(prototype, {
+      getExtension(this: WebGL2RenderingContext, name: string) {
+        return name === 'EXT_clip_control' ? null : original.call(this, name);
+      },
+    });
+  });
+  await play(page, '?style=3');
+  await expect(page.locator('body')).toHaveAttribute('data-depth', 'logarithmic');
+});
+
+test('sets the time of day from the URL and from the debug panel in the menu', async ({ page }) => {
+  await play(page, '?debug&time=18.5&speed=0');
+  await page.locator('#open-menu').click();
+  const time = page.locator('#debug-time');
+  await expect(time).toHaveValue('18:30');
+  await expect(page.locator('#debug-stop')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#debug-slider').fill('6');
+  await expect(time).toHaveValue('06:00');
+  await time.fill('21:15');
+  await expect(page.locator('#debug-slider')).toHaveValue('21.25');
+  await page.locator('#debug-stop').click();
+  await expect(page.locator('#debug-speed')).toHaveValue('1');
+});
+
+test('has no debug panel without the debug flag', async ({ page }) => {
+  await play(page, '?time=18.5');
+  await expect(page.locator('#debug')).toHaveCount(0);
+});
