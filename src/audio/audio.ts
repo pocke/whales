@@ -3,6 +3,7 @@ import { ambienceLevels, type Surroundings } from './ambience';
 import { whaleCall, type CallKind, type Species } from './calls';
 import { effectScore, type EffectName } from './effects';
 import { impulseResponse } from './impulse';
+import { rainSamples } from './rainSamples';
 import { musicBrightness, musicSegment, noteScore } from './music';
 import type { Score } from './score';
 import { spatialize, type Listener, type Spatial } from './spatial';
@@ -181,6 +182,18 @@ function buildGraph(context: BaseAudioContext) {
   const deepGain = gain(0, out);
   air.connect(filter('lowpass', 170, 0, deepGain));
 
+  // 雨は、ざあっという地の音と、粒の音を重ねる
+  const rainGain = gain(0, out);
+  loop(1.31).connect(filter('bandpass', 2400, 0.35, rainGain));
+  const drops = context.createBuffer(1, context.sampleRate * 4, context.sampleRate);
+  drops.copyToChannel(rainSamples(4, context.sampleRate, 7), 0);
+  const patterGain = gain(0, out);
+  const patter = context.createBufferSource();
+  patter.buffer = drops;
+  patter.loop = true;
+  patter.connect(filter('highpass', 900, 0, patterGain));
+  patter.start();
+
   return {
     master,
     mode,
@@ -196,6 +209,8 @@ function buildGraph(context: BaseAudioContext) {
       seaFrequency: sea.frequency,
       surfGain: surfGain.gain,
       deepGain: deepGain.gain,
+      rainGain: rainGain.gain,
+      patterGain: patterGain.gain,
       worldCutoff: world.frequency,
     },
   };
