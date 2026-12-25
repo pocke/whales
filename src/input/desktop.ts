@@ -38,7 +38,8 @@ const ZOOM_SENSITIVITY = 0.001;
 export interface InputActions {
   isPlaying(): boolean;
   openMenu(): void;
-  lockChanged(locked: boolean): void;
+  /** released は、exitLock による解除のとき true */
+  lockChanged(locked: boolean, released: boolean): void;
   lockFailed(): void;
 }
 
@@ -131,10 +132,12 @@ export function createDesktopInput(canvas: HTMLCanvasElement, actions: InputActi
   );
 
   const canLockPointer = typeof canvas.requestPointerLock === 'function';
+  let releasing = false;
   document.addEventListener('pointerlockchange', () => {
     const locked = document.pointerLockElement === canvas;
     if (!locked) releaseAll();
-    actions.lockChanged(locked);
+    actions.lockChanged(locked, !locked && releasing);
+    releasing = false;
   });
   document.addEventListener('pointerlockerror', () => actions.lockFailed());
 
@@ -155,7 +158,9 @@ export function createDesktopInput(canvas: HTMLCanvasElement, actions: InputActi
       }
     },
     exitLock() {
-      if (document.pointerLockElement) document.exitPointerLock();
+      if (!document.pointerLockElement) return;
+      releasing = true;
+      document.exitPointerLock();
     },
   };
 }

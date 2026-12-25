@@ -25,6 +25,7 @@ export function createPictureBook(
   style: StyleId,
   water: WaterStage,
   chorus: Chorus,
+  hidesPlayer: () => boolean = () => false,
 ) {
   const scene = new THREE.Scene();
   const clip = createRiftClip();
@@ -62,7 +63,7 @@ export function createPictureBook(
     update(state: World, herd: Herd, camera: THREE.Camera) {
       own.individual = player();
       let count = 0;
-      list[count++] = writePlayer(own, state.whale);
+      if (!hidesPlayer()) list[count++] = writePlayer(own, state.whale);
       for (const pod of herd.pods) {
         for (const npc of pod.whales) {
           let instance = instances.get(npc);

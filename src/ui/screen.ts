@@ -1,5 +1,5 @@
 export interface Screen {
-  name: 'title' | 'playing' | 'menu' | 'select' | 'settings';
+  name: 'title' | 'playing' | 'menu' | 'select' | 'settings' | 'photo';
   /** 選択画面と設定画面から戻る先 */
   from: 'title' | 'menu';
   lockFailed: boolean;
@@ -15,6 +15,7 @@ export type ScreenEvent =
   | 'toTitle'
   | 'openSelect'
   | 'openSettings'
+  | 'openPhoto'
   | 'back';
 
 export const INITIAL_SCREEN: Screen = { name: 'title', from: 'title', lockFailed: false, pending: false };
@@ -38,9 +39,11 @@ export function nextScreen(screen: Screen, event: ScreenEvent): Screen {
     case 'openSettings':
       if (screen.name !== 'title' && screen.name !== 'menu') return screen;
       return visit(event === 'openSelect' ? 'select' : 'settings', screen.name);
+    case 'openPhoto':
+      return screen.name === 'playing' ? at('photo') : screen;
     case 'back':
       if (screen.name === 'select' || screen.name === 'settings') return visit(screen.from);
-      return screen.name === 'menu' ? at('playing') : screen;
+      return screen.name === 'menu' || screen.name === 'photo' ? at('playing') : screen;
   }
 }
 
