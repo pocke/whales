@@ -114,3 +114,16 @@ test('finishes a switch after the WebGL context is lost while preparing', async 
   });
   await expect(body(page)).toHaveAttribute('data-rift', 'idle realistic', SWITCH);
 });
+
+test('switches the style from the menu and swims on right away', async ({ page }) => {
+  await play(page);
+  await page.keyboard.press('Escape');
+  const menu = page.locator('#menu');
+  await expect(menu.locator('[data-style="pictureBook"]')).toHaveAttribute('aria-pressed', 'true');
+  await menu.locator('[data-style="watercolor"]').click();
+  await expect(body(page)).toHaveAttribute('data-screen', 'playing');
+  await expect(body(page)).toHaveAttribute('data-rift', 'idle watercolor', SWITCH);
+  await page.keyboard.press('Escape');
+  await expect(menu.locator('[data-style="watercolor"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(menu.locator('[data-style="pictureBook"]')).toHaveAttribute('aria-pressed', 'false');
+});

@@ -9,7 +9,7 @@ export default defineConfig({
   workers: 1,
   fullyParallel: true,
   // 外から強制終了すると配信サーバーが残るので、長すぎるときは Playwright 自身に止めさせる
-  globalTimeout: 10 * 60_000,
+  globalTimeout: 20 * 60_000,
   timeout: 180_000,
   expect: { timeout: 30_000 },
   use: {

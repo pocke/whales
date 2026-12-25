@@ -12,13 +12,14 @@ import {
 } from './buttons';
 import { previewFraming } from './framing';
 import type { Framing } from '../render/renderer';
+import type { StyleId } from '../render/style';
 import type { Screen } from './screen';
 import { createSelectView, type LoadState } from './selectView';
 import { fillSettings } from './settingsView';
 import type { createSettings } from '../settings/settings';
 import type { Choice } from '../whale/choice';
 
-type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | 'Esc';
+type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | '1 – 4' | 'Esc';
 
 const CONTROLS: [MessageKey | KeyName, MessageKey][] = [
   ['W / S', 'speed'],
@@ -27,6 +28,7 @@ const CONTROLS: [MessageKey | KeyName, MessageKey][] = [
   ['Space / Shift', 'lift'],
   ['wheelKey', 'zoom'],
   ['rightDragKey', 'freeLook'],
+  ['1 – 4', 'styleKeys'],
   ['Esc', 'pause'],
 ];
 
@@ -53,6 +55,7 @@ export interface UiActions {
   openSettings(): void;
   back(): void;
   chooseWhale(choice: Choice): void;
+  chooseStyle(style: StyleId): void;
   settings: ReturnType<typeof createSettings>;
 }
 
@@ -87,6 +90,7 @@ export function createUi(actions: UiActions) {
   const unlockedButton = element('play-unlocked');
   let mode: InputMode = 'desktop';
   const languageButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-language]')];
+  const styleButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-style]')];
   let language: Language = 'en';
   let statusKey: MessageKey | null = 'loading';
   let helpRemaining = HELP_SECONDS;
@@ -106,6 +110,10 @@ export function createUi(actions: UiActions) {
   for (const id of ['select-back', 'settings-back']) element(id).addEventListener('click', actions.back);
   for (const button of languageButtons) {
     button.addEventListener('click', () => actions.chooseLanguage(button.dataset.language as Language));
+  }
+
+  for (const button of styleButtons) {
+    button.addEventListener('click', () => actions.chooseStyle(button.dataset.style as StyleId));
   }
 
   function setStatus(key: MessageKey | null) {
@@ -178,6 +186,9 @@ export function createUi(actions: UiActions) {
       }
     },
     showChoice: selectView.show,
+    showStyle(style: StyleId) {
+      for (const button of styleButtons) button.setAttribute('aria-pressed', String(button.dataset.style === style));
+    },
     /** ロックできていないときだけ出すボタンを、状態に合わせる */
     lockChanged: showMenuButton,
     setSelectionState: (state: LoadState) => selectView.setState(state),
