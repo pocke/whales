@@ -18,7 +18,9 @@ const HELP_SECONDS = 7;
 
 export interface UiActions {
   requestPlay(): void;
+  playUnlocked(): void;
   openMenu(): void;
+  isPointerLocked(): boolean;
   toTitle(): void;
   chooseLanguage(language: Language): void;
 }
@@ -34,7 +36,9 @@ export function createUi(actions: UiActions) {
   const status = element('status');
   const lockNotice = element('lock-notice');
   const menuButton = element('open-menu');
-  let needsMenuButton = false;
+  const unlockedButton = element('play-unlocked');
+  // タッチ端末ではロックできても Esc キーが無い
+  const touch = matchMedia('(pointer: coarse)');
   const languageButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-language]')];
   let language: Language = 'en';
   let statusKey: MessageKey | null = 'loading';
@@ -44,6 +48,7 @@ export function createUi(actions: UiActions) {
   start.addEventListener('click', actions.requestPlay);
   resume.addEventListener('click', actions.requestPlay);
   menuButton.addEventListener('click', actions.openMenu);
+  unlockedButton.addEventListener('click', actions.playUnlocked);
   element('to-title').addEventListener('click', actions.toTitle);
   for (const button of languageButtons) {
     button.addEventListener('click', () => actions.chooseLanguage(button.dataset.language as Language));
@@ -55,9 +60,6 @@ export function createUi(actions: UiActions) {
   }
 
   return {
-    setMenuButton(needed: boolean) {
-      needsMenuButton = needed;
-    },
     setLanguage(next: Language) {
       language = next;
       const text = DICTIONARY[language];
@@ -89,7 +91,8 @@ export function createUi(actions: UiActions) {
       menu.hidden = screen.name !== 'menu';
       hud.hidden = screen.name !== 'playing';
       lockNotice.hidden = !screen.lockFailed;
-      menuButton.hidden = !(needsMenuButton && screen.name === 'playing');
+      unlockedButton.hidden = !screen.lockFailed;
+      menuButton.hidden = !(screen.name === 'playing' && (!actions.isPointerLocked() || touch.matches));
       if (screen.name === 'title') helpRemaining = HELP_SECONDS;
       if (screen.name === 'playing') {
         (document.activeElement as HTMLElement | null)?.blur();

@@ -149,7 +149,9 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
   if (vertical > 0) vertical *= clamp(headroom / CEILING_SOFT_ZONE, 0, 1);
 
   const midYaw = (whale.yaw + yaw) / 2;
-  const horizontal = ((whale.speed + speed) / 2) * Math.cos((whale.pitch + pitch) / 2) * dt;
+  // 上昇・下降の操作や高度の制限が向きの上下成分を打ち消しても、実際の移動は最低速度を下回らせない
+  const heading = ((whale.speed + speed) / 2) * Math.cos((whale.pitch + pitch) / 2);
+  const horizontal = Math.max(heading, Math.sqrt(Math.max(0, MIN_SPEED ** 2 - vertical ** 2))) * dt;
   whale.position.x += Math.cos(midYaw) * horizontal;
   whale.position.z += Math.sin(midYaw) * horizontal;
   whale.position.y += vertical * dt;

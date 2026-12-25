@@ -131,6 +131,19 @@ test('starts and pauses without the Pointer Lock API', async ({ page }) => {
   await expect(page.getByRole('dialog')).toBeVisible();
 });
 
+test('can swim without the lock when the browser keeps refusing it', async ({ page }) => {
+  await page.addInitScript(() => {
+    Element.prototype.requestPointerLock = () => Promise.reject(new DOMException('refused', 'NotSupportedError'));
+  });
+  await page.goto('./');
+  await startButton(page).click();
+  await page.locator('#play-unlocked').click();
+  await expect(screen(page)).toHaveAttribute('data-screen', 'playing');
+  await expect(page.locator('#open-menu')).toBeInViewport({ ratio: 1 });
+  await page.locator('#open-menu').click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+});
+
 for (const viewport of [
   { width: 360, height: 640 },
   { width: 740, height: 360 },

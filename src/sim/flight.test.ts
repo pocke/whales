@@ -163,6 +163,25 @@ describe('at the limits', () => {
     expect(travelled).toBeGreaterThan(MIN_SPEED * 0.98);
   });
 
+  it.each([
+    ['diving with S and Space', 1500, -10, 1, 0],
+    ['climbing with S and Shift', 1000, 10, -1, 0],
+    ['pushing the mouse up into the ceiling', CEILING - 30, 0, 0, 0.02],
+    ['pushing the mouse down onto the floor', 40, 0, 0, -0.02],
+  ])('never travels slower than the minimum speed while %s', (_, height, pitch, climb, mouse) => {
+    const whale = createWhale(height);
+    applyLook(whale, 0, pitch);
+    let slowest = Infinity;
+    for (let i = 0; i < 40 * 60; i++) {
+      const { x, y, z } = whale.position;
+      applyLook(whale, 0, mouse);
+      stepWhale(whale, { ...NO_CONTROLS, throttle: -1, climb }, 1 / 60, sea);
+      const moved = Math.hypot(whale.position.x - x, whale.position.y - y, whale.position.z - z);
+      if (i > 10 * 60) slowest = Math.min(slowest, moved * 60);
+    }
+    expect(slowest).toBeGreaterThan(MIN_SPEED * 0.98);
+  });
+
   it('keeps the nose level while the floor holds it up', () => {
     const whale = run(createWhale(60), { climb: -1 }, 30);
     expect(Math.abs(bodyPitch(whale))).toBeLessThan(0.03);

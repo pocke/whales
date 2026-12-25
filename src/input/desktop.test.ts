@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NO_CONTROLS } from '../sim/flight';
-import { KeyState } from './desktop';
+import { createDesktopInput, KeyState } from './desktop';
 
 const held = (...codes: string[]) => {
   const keys = new KeyState();
@@ -28,5 +28,60 @@ describe('KeyState', () => {
     const keys = held('KeyW', 'KeyA', 'Space');
     keys.clear();
     expect(keys.controls()).toEqual(NO_CONTROLS);
+  });
+});
+
+function desktop() {
+  const page = new EventTarget();
+  vi.stubGlobal('addEventListener', page.addEventListener.bind(page));
+  vi.stubGlobal('document', new EventTarget());
+  let playing = true;
+  const input = createDesktopInput({} as HTMLCanvasElement, {
+    isPlaying: () => playing,
+    openMenu: () => {},
+    lockChanged: () => {},
+    lockFailed: () => {},
+  });
+  const send = (type: string, properties: object = {}) => {
+    const event = Object.assign(new Event(type, { cancelable: true }), properties);
+    page.dispatchEvent(event);
+    return event;
+  };
+  return { input, send, pause: () => (playing = false) };
+}
+
+describe('createDesktopInput', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('does not steer with movement made while looking around, even if released in the same frame', () => {
+    const { input, send } = desktop();
+    send('mousemove', { movementX: 10, movementY: 0 });
+    send('mousedown', { button: 2 });
+    send('mousemove', { movementX: 40, movementY: -20 });
+    send('mouseup', { button: 2 });
+    const read = input.read();
+    expect(read.steerYaw).toBeCloseTo(10 * 0.0022);
+    expect(read.steerPitch).toBeCloseTo(0);
+    expect(read.lookYaw).toBeCloseTo(40 * 0.0022);
+    expect(read.lookPitch).toBeCloseTo(20 * 0.0022);
+    expect(input.read().lookYaw).toBe(0);
+  });
+
+  it('swallows the release of a Space pressed during play, so it does not press a menu button', () => {
+    const { send, pause } = desktop();
+    send('keydown', { code: 'Space' });
+    pause();
+    expect(send('keyup', { code: 'Space' }).defaultPrevented).toBe(true);
+    send('keydown', { code: 'Space' });
+    expect(send('keyup', { code: 'Space' }).defaultPrevented).toBe(false);
+  });
+
+  it('forgets the held Space when the window loses focus', () => {
+    const { send, pause } = desktop();
+    send('keydown', { code: 'Space' });
+    send('blur');
+    pause();
+    send('keydown', { code: 'Space' });
+    expect(send('keyup', { code: 'Space' }).defaultPrevented).toBe(false);
   });
 });

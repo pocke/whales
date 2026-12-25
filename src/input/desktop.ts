@@ -47,15 +47,17 @@ export function createDesktopInput(canvas: HTMLCanvasElement, actions: InputActi
   const keys = new KeyState();
   let lookingAround = false;
   // 前回の read() からの累積
-  let yaw = 0;
-  let pitch = 0;
+  let steerYaw = 0;
+  let steerPitch = 0;
+  let lookYaw = 0;
+  let lookPitch = 0;
   let zoom = 0;
   let spaceHeldInPlay = false;
 
   const releaseAll = () => {
     keys.clear();
     lookingAround = false;
-    yaw = pitch = zoom = 0;
+    steerYaw = steerPitch = lookYaw = lookPitch = zoom = 0;
   };
 
   addEventListener('keydown', (event) => {
@@ -82,12 +84,23 @@ export function createDesktopInput(canvas: HTMLCanvasElement, actions: InputActi
     }
     keys.release(event.code);
   });
-  addEventListener('blur', releaseAll);
+  addEventListener('blur', () => {
+    releaseAll();
+    // releaseAll はメニューを開くときにも呼ぶので、ここでだけ忘れる
+    spaceHeldInPlay = false;
+  });
 
   addEventListener('mousemove', (event) => {
     if (!actions.isPlaying()) return;
-    yaw += event.movementX * LOOK_SENSITIVITY;
-    pitch -= event.movementY * LOOK_SENSITIVITY;
+    const yaw = event.movementX * LOOK_SENSITIVITY;
+    const pitch = -event.movementY * LOOK_SENSITIVITY;
+    if (lookingAround) {
+      lookYaw += yaw;
+      lookPitch += pitch;
+    } else {
+      steerYaw += yaw;
+      steerPitch += pitch;
+    }
   });
   addEventListener('mousedown', (event) => {
     if (event.button === 2 && actions.isPlaying()) lookingAround = true;
@@ -121,16 +134,8 @@ export function createDesktopInput(canvas: HTMLCanvasElement, actions: InputActi
     canLockPointer,
     releaseAll,
     read(): PlayerInput {
-      const input: PlayerInput = {
-        ...keys.controls(),
-        steerYaw: lookingAround ? 0 : yaw,
-        steerPitch: lookingAround ? 0 : pitch,
-        lookingAround,
-        lookYaw: lookingAround ? yaw : 0,
-        lookPitch: lookingAround ? pitch : 0,
-        zoom,
-      };
-      yaw = pitch = zoom = 0;
+      const input: PlayerInput = { ...keys.controls(), steerYaw, steerPitch, lookingAround, lookYaw, lookPitch, zoom };
+      steerYaw = steerPitch = lookYaw = lookPitch = zoom = 0;
       return input;
     },
     async requestLock() {

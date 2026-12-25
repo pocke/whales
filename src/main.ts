@@ -33,7 +33,12 @@ const ui = createUi({
     if (input.canLockPointer) void input.requestLock();
     else dispatch('granted');
   },
+  playUnlocked() {
+    dispatch('request');
+    dispatch('granted');
+  },
   openMenu,
+  isPointerLocked: () => document.pointerLockElement === canvas,
   toTitle: () => dispatch('toTitle'),
   chooseLanguage(language) {
     saveLanguage(storage, language);
@@ -57,7 +62,6 @@ function openMenu() {
   dispatch('paused');
 }
 
-ui.setMenuButton(!input.canLockPointer);
 ui.setLanguage(loadLanguage(storage, navigator.language));
 ui.show(screen);
 
