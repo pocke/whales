@@ -140,6 +140,15 @@ describe('calling', () => {
     expect(new Set(songs.map((s) => s.variation)).size).toBe(songs.length);
   });
 
+  it('lets every voice follow the whale which makes it', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'humpback', 400);
+    callOut(chorus, herd, around, 1);
+    chorus.sounds.length = 0;
+    const heard = listen(chorus, herd, around, 600).filter((sound) => sound.kind !== 'song');
+    expect(heard.length).toBeGreaterThan(3);
+    for (const sound of heard) expect(pod.whales.map((w) => w.position)).toContain(sound.follow);
+  });
+
   it('has no song from the other species', () => {
     const { herd, around, chorus } = scene('orca', 'blue', 300);
     expect(listen(chorus, herd, around, 1800).some((s) => s.kind === 'song')).toBe(false);

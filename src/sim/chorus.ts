@@ -192,8 +192,8 @@ export function singOut(chorus: Chorus, herd: Herd, around: Surroundings, seed: 
 
 function utter(chorus: Chorus, herd: Herd, around: Surroundings, { npc, pod, toPlayer, kind, greeting }: Pending): void {
   const { player } = around;
-  const sound: Sound = { species: pod.species, kind, position: copy(npc.position), seed: voiceSeed(npc) };
-  if (kind === 'song') Object.assign(sound, { follow: npc.position, variation: chorus.songs++ });
+  const sound: Sound = { species: pod.species, kind, position: copy(npc.position), seed: voiceSeed(npc), follow: npc.position };
+  if (kind === 'song') sound.variation = chorus.songs++;
   chorus.sounds.push(sound);
   addRing(chorus, toPlayer ? 'reply' : 'distant', herd.time, npc.position, npc.individual.length, npc.position);
   if (!toPlayer) return;
