@@ -325,11 +325,8 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
       updateVolume(x, z);
       if (!compiled) {
         compiled = true;
-        // 地図が届いた後の最初の描画でコンパイルすると、そのフレームが止まる。出力先でプログラムが変わるので合わせる
-        for (const [scene, target] of [[marchScene, raw], [resolveScene, next], [compositeScene, output]] as const) {
-          renderer.setRenderTarget(target);
-          void renderer.compileAsync(scene, screen);
-        }
+        // 地図が届いた後の最初の描画でコンパイルすると、そのフレームが止まるので、先に始めておく
+        for (const scene of [marchScene, resolveScene, compositeScene]) renderer.compile(scene, screen);
       }
       if (!built || !noiseReady()) return source.texture;
       march.volumeCorner.value.set(volumeCenter.x - VOLUME.size / 2 - offset.x, volumeCenter.z - VOLUME.size / 2 - offset.z);

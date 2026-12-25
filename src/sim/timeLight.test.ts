@@ -58,7 +58,7 @@ describe('daylight', () => {
     expect(night.lightColor[2]).toBeGreaterThan(0.2);
   });
 
-  it('keeps a readable realistic night which is not brighter than sunset', () => {
+  it('keeps a readable realistic night which is not brighter than at 18:00', () => {
     const luma = (c: number[]) => 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
     // 水平な地面が受ける明るさ
     const ground = (hour: number) => {

@@ -104,8 +104,10 @@ void main() {
   float banded = depth + .12 * (texture(detailMap, p / 1024.).g - .5);
   depth = clamp(mix(floor(banded * 4.) / 4., banded, STYLE == 0 ? .45 : .6), 0., 1.);
 #endif
-  float lit = 1. - cloudShadow(vWorld);
-  float unclouded = 1. - cloudCover(vWorld);
+  float cover = cloudCover(vWorld);
+  float lit = 1. - cover * cloudShadowFrame.w;
+  // 映り込みは雲に隠れると消える。太陽が低いと影の位置が実際の雲からずれるので、影の濃さと一緒に弱める
+  float unclouded = 1. - cover * min(cloudShadowFrame.w * 2., 1.);
   vec3 color = mix(shallow, deep, depth) * (sunColor * max(sunDir.y, .15) * .7 * lit + ambientColor * .8);
 
   if (below) {

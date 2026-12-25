@@ -8,7 +8,7 @@ export const CLOUD_TOP = 1900;
 export const PUFF_SQUASH = 0.82;
 /** 後から足す雲はここまで。描ける範囲の上端より、ノイズで膨らむ分だけ低くする */
 export const ADDED_CLOUD_TOP = 2220;
-/** 写実の描画で、ノイズが雲の表面をふくらませる最大の幅 */
+/** 写実のレイマーチングが雲を調べる、表面から外側の幅 */
 export const CLOUD_SWELL = 130;
 
 export interface Puff {
