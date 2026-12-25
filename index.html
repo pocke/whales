@@ -2,7 +2,7 @@
 <html lang="ja">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="icon" href="data:," />
     <title>whales</title>
   </head>
@@ -12,7 +12,11 @@
     <section id="title" aria-labelledby="title-heading">
       <h1 id="title-heading">whales</h1>
       <p data-i18n="tagline"></p>
-      <button id="start" type="button" class="primary" data-i18n="start" disabled></button>
+      <div class="actions">
+        <button id="start" type="button" class="primary" data-i18n="start" disabled></button>
+        <button id="title-select" type="button" data-i18n="chooseWhale"></button>
+        <button id="title-settings" type="button" data-i18n="settings"></button>
+      </div>
       <p id="status" role="status" data-i18n="loading"></p>
     </section>
 
@@ -20,7 +24,11 @@
       <dl class="controls"></dl>
     </aside>
 
-    <button id="open-menu" type="button" data-i18n="pause" hidden></button>
+    <div id="play-buttons" hidden>
+      <div id="toolbar"></div>
+      <div id="pad-left" class="pad"></div>
+      <div id="pad-right" class="pad"></div>
+    </div>
 
     <section id="menu" role="dialog" aria-modal="true" aria-labelledby="menu-heading" hidden>
       <div class="panel">
@@ -29,14 +37,45 @@
         <div class="actions">
           <button id="resume" type="button" class="primary" data-i18n="resume"></button>
           <button id="play-unlocked" type="button" data-i18n="playUnlocked" hidden></button>
+          <button id="menu-select" type="button" data-i18n="chooseWhale"></button>
+          <button id="menu-settings" type="button" data-i18n="settings"></button>
           <button id="to-title" type="button" data-i18n="toTitle"></button>
         </div>
         <h3 data-i18n="controls"></h3>
         <dl class="controls"></dl>
+      </div>
+    </section>
+
+    <section id="select" class="panel sheet" role="dialog" aria-labelledby="select-heading" hidden>
+      <h2 id="select-heading" data-i18n="chooseWhale"></h2>
+      <div id="species-list" class="actions" role="group" aria-labelledby="select-heading"></div>
+      <h3 id="whale-name" aria-live="polite"></h3>
+      <!-- 読み込みの表示は個体の行に重ねる。行を足すと下のボタンがずれる -->
+      <div class="status-line">
+        <p id="whale-individual"></p>
+        <p id="select-status" role="status"></p>
+      </div>
+      <div class="actions">
+        <button id="next-individual" type="button" data-i18n="nextIndividual"></button>
+        <button id="select-back" type="button" class="primary" data-i18n="back"></button>
+      </div>
+      <svg id="size-chart" viewBox="0 2 31 7.1" aria-hidden="true"></svg>
+      <p class="note" data-i18n="humanHeight"></p>
+      <p id="whale-about"></p>
+      <p id="whale-species-length" class="note"></p>
+    </section>
+
+    <section id="settings" role="dialog" aria-modal="true" aria-labelledby="settings-heading" hidden>
+      <div class="panel">
+        <h2 id="settings-heading" data-i18n="settings"></h2>
+        <div id="settings-list"></div>
         <h3 id="language-heading" data-i18n="language"></h3>
         <div class="actions" role="group" aria-labelledby="language-heading">
           <button type="button" data-language="ja" lang="ja">日本語</button>
           <button type="button" data-language="en" lang="en">English</button>
+        </div>
+        <div class="actions end">
+          <button id="settings-back" type="button" class="primary" data-i18n="back"></button>
         </div>
       </div>
     </section>

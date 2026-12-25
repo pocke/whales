@@ -30,9 +30,6 @@ body {
   bottom: 9vh;
   max-width: 22rem;
   padding: 1.5rem 2rem;
-  background: var(--paper);
-  border-radius: 1.5rem;
-  box-shadow: 0 0.5rem 2rem rgb(36 71 107 / 0.18);
 }
 
 h1 {
@@ -72,17 +69,23 @@ button[aria-pressed='true'] {
   color: #fff;
 }
 
+button:not(:disabled, .primary, [aria-pressed='true']):hover {
+  background: rgb(47 111 159 / 0.12);
+}
+
 button:disabled {
   opacity: 0.45;
   cursor: default;
 }
 
-button:focus-visible {
+button:focus-visible,
+input:focus-visible {
   outline: 3px solid #e8913a;
   outline-offset: 3px;
 }
 
-#menu {
+#menu,
+#settings {
   position: fixed;
   inset: 0;
   display: flex;
@@ -90,11 +93,31 @@ button:focus-visible {
   background: rgb(36 71 107 / 0.28);
 }
 
+#title,
+.panel {
+  background: var(--paper);
+  border: 2px solid rgb(36 71 107 / 0.12);
+  border-radius: 1.75rem;
+  box-shadow:
+    0 0.5rem 2rem rgb(36 71 107 / 0.18),
+    inset 0 0 0 0.35rem rgb(255 255 255 / 0.55);
+}
+
 .panel {
   margin: auto;
   padding: 1.6rem 2.2rem;
-  background: var(--paper);
-  border-radius: 1.5rem;
+  max-width: 26rem;
+}
+
+h1::after,
+h2::after {
+  content: '';
+  display: block;
+  width: 7rem;
+  height: 0.6rem;
+  margin-top: 0.15rem;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='8'%3E%3Cpath d='M0 4q7-5 14 0t14 0' fill='none' stroke='%238fbcd4' stroke-width='2.5'/%3E%3C/svg%3E")
+    repeat-x;
 }
 
 .actions {
@@ -134,18 +157,164 @@ button:focus-visible {
   opacity: 0;
 }
 
-#open-menu {
+#view {
+  touch-action: none;
+}
+
+html,
+body {
+  overscroll-behavior: none;
+}
+
+body {
+  height: 100dvh;
+  /* manipulation はピンチ拡大を許す。拡大すると touch-action: none の画面上では戻せない */
+  touch-action: pan-x pan-y;
+}
+
+body[data-input='touch'] {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#toolbar {
   position: fixed;
-  top: 1rem;
-  right: 1rem;
+  top: max(1rem, env(safe-area-inset-top));
+  right: max(1rem, env(safe-area-inset-right));
+  left: max(1rem, env(safe-area-inset-left));
+  display: flex;
+  flex-flow: row-reverse wrap;
+  gap: 0.4rem;
+  pointer-events: none;
+}
+
+#toolbar button {
+  pointer-events: auto;
   background: var(--paper);
+}
+
+#play-buttons svg {
+  width: 1.5rem;
+  height: 1.5rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+body[data-input='desktop'] #toolbar > :not(#open-menu),
+body[data-input='desktop'] #toolbar svg,
+body[data-input='desktop'] .pad,
+body[data-input='touch'] #toolbar span {
+  display: none;
+}
+
+body[data-input='touch'] #toolbar {
+  top: max(0.6rem, env(safe-area-inset-top));
+  right: max(0.6rem, env(safe-area-inset-right));
+  left: max(0.6rem, env(safe-area-inset-left));
+}
+
+body[data-input='touch'] #toolbar button,
+.pad button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-color: rgb(47 111 159 / 0.55);
+  background: rgb(253 249 238 / 0.62);
+  touch-action: none;
+}
+
+body[data-input='touch'] #toolbar button {
+  width: 2.75rem;
+  height: 2.75rem;
+}
+
+/* 項目が 3 つ以上になったら、画面の内側へ列を増やす */
+.pad {
+  position: fixed;
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(2, auto);
+  gap: 0.6rem;
+  pointer-events: none;
+}
+
+#pad-left {
+  left: max(0.8rem, env(safe-area-inset-left));
+}
+
+#pad-right {
+  right: max(0.8rem, env(safe-area-inset-right));
+  direction: rtl;
+}
+
+.pad button {
+  width: 4.25rem;
+  height: 4.25rem;
+  pointer-events: auto;
+}
+
+/* ブラウザの文字サイズを小さくしても、指で押せる大きさを保つ */
+#play-buttons button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.pad span {
+  font-size: 0.68rem;
+  line-height: 1.1;
+}
+
+#play-buttons button.held {
+  background: var(--accent);
+  color: #fff;
+}
+
+body[data-input='touch'] #hud {
+  left: 50%;
+  bottom: calc(max(1rem, env(safe-area-inset-bottom)) + 10rem);
+  translate: -50% 0;
+  width: max-content;
+  max-width: calc(100vw - 2rem);
+  box-sizing: border-box;
+  background: rgb(253 249 238 / 0.8);
+}
+
+/* 横長の画面では、左右のボタンの間に置く */
+@media (orientation: landscape) {
+  body[data-input='touch'] #hud {
+    bottom: max(0.6rem, env(safe-area-inset-bottom));
+    max-width: calc(100vw - 2 * (6rem + max(env(safe-area-inset-left), env(safe-area-inset-right))));
+    font-size: 0.85rem;
+  }
+}
+
+/* 縦長の画面は空が広いので、クジラに重ならない上側に置く。上の 2 段はボタンの列のために空ける */
+@media (orientation: portrait) {
+  body[data-input='touch'] #hud {
+    top: calc(max(0.6rem, env(safe-area-inset-top)) + 7rem);
+    bottom: auto;
+  }
+}
+
+#menu,
+#settings {
+  touch-action: pan-y;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
 @media (max-width: 480px) {
   #title {
     left: 1rem;
     right: 1rem;
-    bottom: 1rem;
+    bottom: max(1rem, env(safe-area-inset-bottom));
   }
 
   .panel {
@@ -155,10 +324,10 @@ button:focus-visible {
 
 @media (max-height: 420px) {
   #title {
-    left: 1rem;
-    bottom: 1rem;
+    left: max(1rem, env(safe-area-inset-left));
+    bottom: max(1rem, env(safe-area-inset-bottom));
     max-width: 17rem;
-    max-height: calc(100vh - 4rem);
+    max-height: calc(100dvh - 4rem);
     padding: 0.8rem 1.2rem;
     overflow: auto;
   }
@@ -170,5 +339,136 @@ button:focus-visible {
   #title p {
     margin: 0.5rem 0;
     font-size: 0.85rem;
+  }
+}
+
+.actions.end {
+  margin-top: 1.4rem;
+  justify-content: flex-end;
+}
+
+#settings .panel {
+  width: min(22rem, calc(100% - 1.5rem));
+  box-sizing: border-box;
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.setting.range span {
+  flex: 0 0 7.5rem;
+}
+
+.setting input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  height: 2rem;
+  accent-color: var(--accent);
+}
+
+.setting input[type='checkbox'] {
+  width: 1.4rem;
+  height: 1.4rem;
+  accent-color: var(--accent);
+}
+
+.setting output {
+  flex: 0 0 3.2rem;
+  text-align: right;
+  font-size: 0.85rem;
+}
+
+#select {
+  position: fixed;
+  top: max(0.75rem, env(safe-area-inset-top));
+  right: max(0.75rem, env(safe-area-inset-right));
+  bottom: max(0.75rem, env(safe-area-inset-bottom));
+  width: min(23rem, 50vw);
+  margin: 0;
+  box-sizing: border-box;
+  padding: 1.2rem 1.4rem;
+  overflow: auto;
+  touch-action: pan-y;
+}
+
+#select h3 {
+  margin: 1rem 0 0.2rem;
+  font-size: 1.25rem;
+}
+
+#select p {
+  margin: 0.4rem 0;
+  font-size: 0.9rem;
+  line-height: 1.7;
+}
+
+#select p:empty {
+  display: none;
+}
+
+#select p.note {
+  font-size: 0.75rem;
+  opacity: 0.8;
+}
+
+.status-line {
+  display: grid;
+}
+
+.status-line > p {
+  grid-area: 1 / 1;
+}
+
+.status-line:has(#select-status:not(:empty)) #whale-individual {
+  visibility: hidden;
+}
+
+#species-list button {
+  padding: 0.4rem 0.9rem;
+  font-size: 0.9rem;
+}
+
+#size-chart {
+  display: block;
+  width: 100%;
+  margin-top: 0.8rem;
+  fill: var(--ink);
+  border-bottom: 2px solid rgb(36 71 107 / 0.25);
+}
+
+@media (orientation: portrait) {
+  #select {
+    top: auto;
+    left: max(0.5rem, env(safe-area-inset-left));
+    right: max(0.5rem, env(safe-area-inset-right));
+    bottom: max(0.5rem, env(safe-area-inset-bottom));
+    width: auto;
+    max-width: none;
+    height: 56dvh;
+  }
+}
+
+/* ボタンを詰めて段を減らし、タイトルの後ろのクジラを隠さないようにする */
+@media (max-width: 480px), (max-height: 420px) {
+  #title .actions {
+    gap: 0.4rem;
+  }
+
+  #title .actions button {
+    padding-inline: 0.8rem;
+    font-size: 0.9rem;
+    white-space: nowrap;
+  }
+
+  #title {
+    padding-inline: 1rem;
+    max-width: 22rem;
   }
 }

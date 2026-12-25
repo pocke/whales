@@ -1,101 +1,175 @@
 import * as THREE from 'three';
-import type { World } from '../sim/world';
+import { PATTERN_PERIOD, WAVES, wavePhase } from '../sim/terrainWaves';
+import { SAMPLES, TEXELS } from '../sim/terrainChunk';
 import { COMMON } from './glsl';
-import { shader, type Lighting } from './material';
+import { shader } from './material';
+import { styleDefines, type StyleId } from './style';
+import { CHUNK_VERTEX, chunkGrid, createBatch, type TerrainUniforms } from './terrainBatch';
+import type { TerrainSource } from './terrainSource';
 
-// TODO: 地形を作る段階で差し替える仮の海
-// 模様は PERIOD ごとに繰り返すので、大きな座標をシェーダーに渡さずに済む
-const PERIOD = 8192;
+/** sim/terrainWaves.ts の waveHeight と同じ式。p は patternOffset を足した座標 */
+const WAVE_GLSL = /* glsl */ `
+uniform float wavePhases[${WAVES.length}];
+float waveHeight(vec2 p) {
+  return ${WAVES.map(
+    ({ kx, kz, amplitude }, i) =>
+      `${amplitude.toFixed(4)} * sin(fract(dot(p, vec2(${kx}., ${kz}.)) / ${PATTERN_PERIOD}.) * 6.283185307 + wavePhases[${i}])`,
+  ).join(' + ')};
+}`;
 
-function disc(segments: number, rings: number, radius: number) {
-  const positions = [0, 0, 0];
-  const indices: number[] = [];
-  for (let i = 1; i <= rings; i++) {
-    const r = 30 * Math.pow(radius / 30, i / rings);
-    for (let a = 0; a < segments; a++) {
-      const angle = (a / segments) * Math.PI * 2;
-      positions.push(r * Math.cos(angle), 0, r * Math.sin(angle));
-    }
-  }
-  for (let a = 0; a < segments; a++) indices.push(0, 1 + ((a + 1) % segments), 1 + a);
-  for (let i = 0; i < rings - 1; i++) {
-    for (let a = 0; a < segments; a++) {
-      const b = (a + 1) % segments;
-      const inner = 1 + i * segments;
-      const outer = inner + segments;
-      indices.push(inner + a, inner + b, outer + a, inner + b, outer + b, outer + a);
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setIndex(indices);
-  return geometry;
+const vertexShader = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+${CHUNK_VERTEX}
+${WAVE_GLSL}
+uniform vec2 patternOffset;
+out vec3 vWorld;
+out vec2 vTexel;
+flat out int vLayer;
+void main() {
+  Chunk c = chunk();
+  vec2 xz = c.offset + position.xy * c.size / ${TEXELS}.;
+  // 遠くは格子が波より粗くなるので、平らにする
+  float fade = 1. - smoothstep(200., 600., distance(xz, cameraPosition.xz));
+  float y = fade > 0. ? waveHeight(xz + patternOffset) * fade : 0.;
+  vWorld = vec3(xz.x, y, xz.y);
+  vTexel = position.xy;
+  vLayer = c.layer;
+  gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.);
+  #include <logdepthbuf_vertex>
+}`;
+
+const fragmentShader = /* glsl */ `
+#include <logdepthbuf_pars_fragment>
+${COMMON}
+uniform sampler2DArray heightMap;
+uniform sampler2D detailMap;
+uniform vec2 patternOffset;
+uniform float time;
+in vec3 vWorld;
+in vec2 vTexel;
+flat in int vLayer;
+out vec4 outColor;
+
+// テクスチャの繰り返しの幅が PATTERN_PERIOD を割り切れば、原点の移動で模様は動かない
+vec2 ripple(vec2 p, float period, vec2 speed) {
+  return texture(detailMap, (p + speed * time) / period).ba - .5;
 }
 
-const wrap = (v: number) => ((v % PERIOD) + PERIOD) % PERIOD;
+void main() {
+  #include <logdepthbuf_fragment>
+  vec3 toEye = cameraPosition - vWorld;
+  float dist = length(toEye);
+  vec3 V = toEye / dist;
+  vec2 p = vWorld.xz + patternOffset;
+  vec3 bed = texture(heightMap, vec3((vTexel + .5) / ${SAMPLES}., float(vLayer))).rgb;
+  float h = bed.r;
 
-export function createSea(lighting: Lighting) {
-  const offset = { value: new THREE.Vector2() };
-  const mesh = new THREE.Mesh(
-    disc(96, 48, 38000),
-    shader({
-      uniforms: { ...lighting, patternOffset: offset },
-      vertexShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        out vec3 vWorld;
-        void main() {
-          vWorld = position + vec3(cameraPosition.x, 0., cameraPosition.z);
-          gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.);
-          #include <logdepthbuf_vertex>
-        }`,
-      fragmentShader: /* glsl */ `
-        #include <logdepthbuf_pars_fragment>
-        ${COMMON}
-        uniform vec2 patternOffset;
-        in vec3 vWorld;
-        out vec4 outColor;
+#if STYLE == 1
+  // 三角形の升目ごとに、傾きの違う平らな面にする
+  vec2 q = p / 32.;
+  ivec2 cell = ivec2(floor(q));
+  vec2 f = fract(q);
+  ivec2 key = (cell & ivec2(${PATTERN_PERIOD / 32 - 1})) * 2 + ivec2(f.x + f.y > 1. ? 1 : 0, 0);
+  float a = hash2(key) * 6.283 + time * (.5 + hash2(key.yx));
+  // 升目が 1 画素より細かくなる遠くでは平らにして、ちらつきを防ぐ
+  float tilt = .125 * exp(-dist / 2500.);
+  vec3 n = normalize(vec3(cos(a) * tilt, 1., sin(a) * tilt));
+#elif STYLE == 3
+  vec2 slope = ripple(p, 32., vec2(1.6, .7)) * .22 * exp(-dist / 500.)
+    + ripple(p.yx, 128., vec2(-1.2, 2.3)) * .3 * exp(-dist / 2500.)
+    + ripple(p, 1024., vec2(2., -1.)) * .12;
+  vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
+#else
+  vec2 slope = ripple(p, 256., vec2(2.4, 1.1)) * .16 * exp(-dist / 1500.) + ripple(p.yx, 1024., vec2(-2., 3.)) * .08;
+  vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
+#endif
 
-        // cell は PERIOD を割り切る長さにする
-        float tiled(vec2 p, vec2 cell) {
-          vec2 x = p / cell;
-          ivec2 i = ivec2(floor(x));
-          ivec2 mask = ivec2(${PERIOD}. / cell) - 1;
-          vec2 f = fract(x);
-          f = f * f * (3. - 2. * f);
-          return mix(mix(hash2(i & mask), hash2((i + ivec2(1, 0)) & mask), f.x),
-                     mix(hash2((i + ivec2(0, 1)) & mask), hash2((i + ivec2(1, 1)) & mask), f.x), f.y);
-        }
+  bool below = cameraPosition.y < vWorld.y;
+  if (below) n = -n;
 
-        void main() {
-          #include <logdepthbuf_fragment>
-          vec2 p = vWorld.xz + patternOffset;
-          float dist = length(cameraPosition - vWorld);
-          vec3 V = normalize(cameraPosition - vWorld);
+  float depth = clamp(-h / 130., 0., 1.);
+  depth = 1. - exp(-depth * 4.);
+#if STYLE == 3
+  vec3 shallow = vec3(.035, .17, .19), deep = vec3(.004, .028, .055);
+#elif STYLE == 0
+  vec3 shallow = lin(vec3(.45, .88, .84)), deep = lin(vec3(.10, .46, .70));
+#elif STYLE == 1
+  vec3 shallow = lin(vec3(.50, .86, .80)), deep = lin(vec3(.18, .55, .70));
+#else
+  vec3 shallow = lin(vec3(.70, .90, .85)), deep = lin(vec3(.36, .62, .74));
+#endif
+#if STYLE == 0 || STYLE == 2
+  // 深さの色を段にする
+  float banded = depth + .12 * (texture(detailMap, p / 1024.).g - .5);
+  depth = clamp(mix(floor(banded * 4.) / 4., banded, STYLE == 0 ? .45 : .6), 0., 1.);
+#endif
+  vec3 color = mix(shallow, deep, depth) * (sunColor * max(sunDir.y, .15) * .7 + ambientColor * .8);
 
-          float depth = tiled(p, vec2(1024.)) * .6 + tiled(p, vec2(256.)) * .3 + tiled(p, vec2(64.)) * .1;
-          depth = smoothstep(.2, .8, depth);
-          depth = mix(floor(depth * 4.) / 4., depth, .45);
-          vec3 color = mix(lin(vec3(.30, .72, .80)), lin(vec3(.10, .46, .70)), depth);
-          color *= sunColor * max(sunDir.y, .15) * .7 + ambientColor * .8;
+  if (below) {
+    outColor = vec4(mix(color, deep, .5), 1);
+    return;
+  }
 
-          float fresnel = min(.02 + .98 * pow(1. - max(V.y, 0.), 5.), .5);
-          vec3 r = reflect(-V, vec3(0., 1., 0.));
-          color = mix(color, skyColor(r), fresnel);
+  vec3 R = reflect(-V, n);
+  R.y = abs(R.y);
+  float fresnel = min(.02 + .98 * pow(1. - max(dot(n, V), 0.), 5.), STYLE == 3 ? .75 : .5);
+  color = mix(color, skyColor(R), fresnel);
+  float highlight = max(dot(n, normalize(V + sunDir)), 0.);
+#if STYLE == 3
+  // 遠くは法線のばらつきを指数の小ささに置き換えて、ちらつきを防ぐ
+  float shininess = mix(700., 180., smoothstep(300., 5000., dist));
+  color += sunColor * pow(highlight, shininess) * 3. * shininess / 700.;
+#elif STYLE != 1
+  color += sunColor * smoothstep(.997, .999, highlight) * .35;
+#endif
 
-          float streak = tiled(p, vec2(64., 8.)) * .7 + tiled(p, vec2(16., 4.)) * .3;
-          float foam = smoothstep(.73, .78, streak) * smoothstep(.45, .7, tiled(p, vec2(128.)));
-          color = mix(color, vec3(.9) * (sunColor * .5 + ambientColor * .7), foam * .55 * exp(-dist / 1500.));
+  // 波打ち際の泡。遠浅でも幅が広がらないように、深さを海底の傾きで割って岸までの距離にする
+  float incline = length(bed.gb) / sqrt(max(1. - dot(bed.gb, bed.gb), .1));
+  float offshore = -h / max(incline, .04);
+  vec4 foamNoise = texture(detailMap, p / 256.);
+  float surf = 1. - smoothstep(4., 14., offshore + 7. * sin(time + foamNoise.r * 14.) * foamNoise.g);
+  surf *= 1. - smoothstep(2000., 6000., dist);
+#if STYLE == 3
+  color = mix(color, vec3(.7) * (sunColor * .7 + ambientColor), surf * .6);
+#else
+  color = mix(color, vec3(.95) * (sunColor * .9 + ambientColor), surf * (STYLE == 1 ? .6 : .85));
+#endif
 
-          outColor = vec4(applyFog(color, vWorld), 1);
-        }`,
-    }),
-  );
-  mesh.frustumCulled = false;
-  return {
-    mesh,
-    update(world: World) {
-      offset.value.set(wrap(world.origin.x + world.time * 3), wrap(world.origin.z + world.time));
-    },
-  };
+  outColor = vec4(applyFog(color, vWorld), 1);
+}`;
+
+/** 海面。海があるチャンクの上にだけ、高さの層を共有して張る。裏側も描く */
+export function createSea(source: TerrainSource, origin: { x: number; z: number }, uniforms: TerrainUniforms, style: StyleId) {
+  const wavePhases = { value: WAVES.map(() => 0) };
+  const group = new THREE.Group();
+  for (const [cells, matches] of [
+    [TEXELS / 2, (level: number) => level < 2],
+    [TEXELS / 8, (level: number) => level >= 2],
+  ] as const) {
+    const material = shader({
+      defines: styleDefines(style),
+      uniforms: { ...uniforms, wavePhases },
+      vertexShader,
+      fragmentShader,
+      side: THREE.DoubleSide,
+    });
+    const mesh = createBatch(
+      source,
+      origin,
+      chunkGrid(cells, false),
+      material,
+      () => [-1, 1],
+      (chunk) => matches(chunk.level) && chunk.minHeight < 1,
+    );
+    // 先に描いて、水に隠れる海底の塗りを深度テストで省く
+    mesh.renderOrder = -0.5;
+    const cull = mesh.onBeforeRender;
+    mesh.onBeforeRender = (...args) => {
+      WAVES.forEach(({ speed }, i) => (wavePhases.value[i] = wavePhase(speed, uniforms.time.value)));
+      cull(...args);
+    };
+    group.add(mesh);
+  }
+  return group;
 }

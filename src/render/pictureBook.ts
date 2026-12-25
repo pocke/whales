@@ -1,32 +1,48 @@
 import * as THREE from 'three';
 import type { Herd, Npc } from '../sim/herd';
 import type { World } from '../sim/world';
-import { createClouds } from './clouds';
-import { createLighting } from './material';
-import { createSea } from './sea';
-import { createSky } from './sky';
-import { createSpouts } from './spouts';
 import type { Individual } from '../whale/individual';
 import type { WhaleMeshes } from '../whale/loadMesh';
+import { createClouds } from './clouds';
+import { createLighting } from './material';
+import { createSky } from './sky';
+import { createSpouts } from './spouts';
+import type { StyleId } from './style';
+import { createTerrainView } from './terrain';
+import type { TerrainSource } from './terrainSource';
 import { createInstance, createWhaleView, writeNpc, writePlayer, type WhaleInstance } from './whale';
 
-export function createPictureBook(world: World, player: Individual, meshes: WhaleMeshes) {
+export function createPictureBook(
+  player: () => Individual,
+  meshes: WhaleMeshes,
+  terrainSource: TerrainSource,
+  style: StyleId,
+) {
   const scene = new THREE.Scene();
-  const lighting = createLighting(world.sunDirection);
-  const whales = createWhaleView(lighting, 'pictureBook', meshes);
-  const spouts = createSpouts(lighting, 'pictureBook');
-  const sea = createSea(lighting);
-  const clouds = createClouds(lighting);
-  scene.add(createSky(lighting), sea.mesh, clouds.mesh, whales.object, spouts.object);
+  const lighting = createLighting(style);
+  const whales = createWhaleView(lighting, style, meshes);
+  const spouts = createSpouts(lighting, style);
+  const terrain = createTerrainView(lighting, style, terrainSource);
+  const sky = createSky(lighting, style);
+  const clouds = createClouds(lighting, style);
+  scene.add(sky.mesh, terrain.object, clouds.object, whales.object, spouts.object);
 
-  const own = createInstance(player);
+  const own = createInstance(player());
   const instances = new WeakMap<Npc, WhaleInstance>();
   const list: WhaleInstance[] = [];
   return {
     scene,
+    tonemap: style === 'realistic',
+    settleFrames: clouds.settleFrames,
+    prepare(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
+      sky.prepare(renderer, camera);
+      clouds.prepare(renderer, camera);
+    },
+    composite: clouds.composite,
     warmUpTargets: () => whales.warmUpTargets().add(spouts.warmUpTarget()),
     preload: () => whales.preload(),
     update(state: World, herd: Herd, camera: THREE.Camera) {
+      own.individual = player();
       let count = 0;
       list[count++] = writePlayer(own, state.whale);
       for (const pod of herd.pods) {
@@ -39,7 +55,8 @@ export function createPictureBook(world: World, player: Individual, meshes: Whal
       list.length = count;
       whales.draw(list, camera.position, camera);
       spouts.draw(herd.spouts, herd.time, state.origin);
-      sea.update(state);
+      terrain.update(state);
+      sky.update(state);
       clouds.update(state);
     },
   };

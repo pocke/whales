@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createCamera, stepCamera } from './camera';
-import { CLOUD_FADE, CLOUD_REPLACE_STEP, CLOUD_VIEW_RADIUS, cloudsAround } from './clouds';
+import { addCloud, cloudSpaceOffset } from './clouds';
 import { NO_CONTROLS } from './flight';
-import { createWorld, REBASE_DISTANCE, stepWorld } from './world';
+import { cloudDensityAt, createWorld, REBASE_DISTANCE, stepWorld } from './world';
 
 describe('floating origin', () => {
   it('keeps world positions and the camera offset when the origin moves', () => {
@@ -38,29 +38,21 @@ describe('floating origin', () => {
   });
 });
 
-describe('placeholder clouds', () => {
-  it('are the same puffs for the same place, from any nearby viewpoint', () => {
-    const key = (c: { x: number; y: number; z: number }) => `${c.x},${c.y},${c.z}`;
-    const a = cloudsAround(100_000, 200_000, 3000);
-    const b = new Set(cloudsAround(100_500, 200_000, 3000).map(key));
-    expect(a.length).toBeGreaterThan(20);
-    expect(a.filter((c) => b.has(key(c))).length).toBeGreaterThan(a.length * 0.7);
-  });
-
-  it('only appear or vanish farther away than they are drawn', () => {
-    const key = (c: { x: number; y: number; z: number }) => `${c.x},${c.y},${c.z}`;
-    let nearest = Infinity;
-    for (let step = 0; step < 100; step++) {
-      const from = step * CLOUD_REPLACE_STEP;
-      const to = from + CLOUD_REPLACE_STEP;
-      const before = cloudsAround(from, from, CLOUD_VIEW_RADIUS);
-      const after = cloudsAround(to, to, CLOUD_VIEW_RADIUS);
-      const kept = new Set(before.map(key));
-      const next = new Set(after.map(key));
-      for (const puff of [...before.filter((c) => !next.has(key(c))), ...after.filter((c) => !kept.has(key(c)))]) {
-        nearest = Math.min(nearest, Math.hypot(puff.x - from, puff.z - from), Math.hypot(puff.x - to, puff.z - to));
-      }
-    }
-    expect(nearest).toBeGreaterThan(CLOUD_FADE.end);
+describe('clouds around the whale', () => {
+  it('keeps the same density at a world position across an origin move', () => {
+    const world = createWorld();
+    world.clouds.amount = 0;
+    const offset = cloudSpaceOffset(world.origin, world.clock.weatherSeconds);
+    addCloud(world.clouds, {
+      x: REBASE_DISTANCE + offset.x,
+      z: offset.z,
+      base: 40,
+      puffs: [{ x: 0, y: 120, z: 0, radius: 300 }],
+    });
+    world.whale.position.x = REBASE_DISTANCE - 0.1;
+    expect(cloudDensityAt(world, world.whale.position)).toBeCloseTo(1, 6);
+    stepWorld(world, NO_CONTROLS, 0.05, () => 0);
+    expect(world.origin.x).toBe(REBASE_DISTANCE);
+    expect(cloudDensityAt(world, world.whale.position)).toBeCloseTo(1, 6);
   });
 });

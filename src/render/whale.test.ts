@@ -19,7 +19,7 @@ const whale: WhaleInstance = {
   lod: 'far',
 };
 const viewpoint = { x: 0, y: 0, z: 30 };
-const lighting = () => createLighting({ x: 0, y: 1, z: 0 });
+const lighting = () => createLighting();
 
 const loadedMeshes = (): WhaleMeshes => {
   const loaded: LoadedMesh = { mesh: buildWhaleMesh('humpback', 'adult', 'far'), milliseconds: 0 };

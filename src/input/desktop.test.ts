@@ -67,6 +67,24 @@ describe('createDesktopInput', () => {
     expect(input.read().lookYaw).toBe(0);
   });
 
+  it('ignores mouse events that browsers synthesize for a pen or a finger', () => {
+    const { input, send } = desktop();
+    send('pointermove', { pointerType: 'pen' });
+    send('mousemove', { movementX: 40, movementY: 0 });
+    expect(input.read().steerYaw).toBe(0);
+    send('pointermove', { pointerType: 'mouse' });
+    send('mousemove', { movementX: 40, movementY: 0 });
+    expect(input.read().steerYaw).toBeCloseTo(40 * 0.0022);
+  });
+
+  it('does not steer by NaN in a browser without movementX', () => {
+    const { input, send } = desktop();
+    send('mousemove');
+    const read = input.read();
+    expect(read.steerYaw).toBe(0);
+    expect(read.steerPitch).toBeCloseTo(0);
+  });
+
   it('swallows the release of a Space pressed during play, so it does not press a menu button', () => {
     const { send, pause } = desktop();
     send('keydown', { code: 'Space' });

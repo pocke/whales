@@ -6,7 +6,7 @@ const MIN_DISTANCE = 16;
 const MAX_DISTANCE = 90;
 const ELEVATION = 0.24;
 const AIM_HEIGHT = 2;
-const FLOOR_MARGIN = 2;
+const FLOOR_MARGIN = 6;
 const TITLE_VIEW = { yaw: -2.3, pitch: 0.12, distance: 26 };
 
 /** 上の距離はザトウクジラ (14 m) に合わせた値なので、他の体長ではこの倍率を掛ける */

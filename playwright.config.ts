@@ -1,19 +1,26 @@
 import { defineConfig } from '@playwright/test';
 
+const port = process.env.PORT ?? '4317';
+const url = `http://127.0.0.1:${port}/whales/`;
+
 export default defineConfig({
   testDir: 'e2e',
   // SwiftShader での描画は CPU を使い切るので、並列にすると時間切れになる
   workers: 1,
-  timeout: 90_000,
+  fullyParallel: true,
+  // 外から強制終了すると配信サーバーが残るので、長すぎるときは Playwright 自身に止めさせる
+  globalTimeout: 10 * 60_000,
+  timeout: 180_000,
   expect: { timeout: 30_000 },
   use: {
-    baseURL: 'http://127.0.0.1:4317/whales/',
+    baseURL: url,
     viewport: { width: 640, height: 360 },
     launchOptions: { args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] },
   },
   webServer: {
-    command: 'npm run build && node e2e/serve.js',
-    url: 'http://127.0.0.1:4317/whales/',
+    command: process.env.SKIP_BUILD ? 'node e2e/serve.js' : 'npm run build && node e2e/serve.js',
+    url,
     reuseExistingServer: false,
+    env: { PORT: port },
   },
 });

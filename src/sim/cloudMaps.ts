@@ -1,0 +1,176 @@
+// 描画で使う、雲の配置を格子に焼いたデータ
+import { cloudsNear, placedPuff, PUFF_SQUASH, type CloudField } from './clouds';
+import { smoothstep } from './math';
+
+/** カメラから水平に start より遠い雲は薄れ、end で見えなくなる */
+export const CLOUD_FADE = { start: 9000, end: 11_500 };
+/** この距離ぶん動いたら地図を焼き直す。範囲の半分は CLOUD_FADE.end + この距離より大きくする */
+export const REBUILD_DISTANCE = 1500;
+export const VOLUME = { columns: 256, layers: 40, size: 28_000, bottom: 400, top: 2350 };
+/** 雲の無い所を一気に進むための、水平方向の距離の地図 */
+export const SKIP = { texels: 128, max: 1500 };
+/** 影の地図の範囲。地面の点から太陽の側へ最大 4km ずれた所を引くので、VOLUME より広い */
+export const SHADOW = { size: 34_560, texels: 256 };
+/** 雲の表面までの距離を 1 バイトに詰める範囲 (m) */
+export const DISTANCE_RANGE = { min: -60, max: 200 };
+/** 球どうしのつなぎ目をなめらかにする幅 (m) */
+const BLEND = 60;
+
+const span = DISTANCE_RANGE.max - DISTANCE_RANGE.min;
+export const decodeDistance = (byte: number) => (byte / 255) * span + DISTANCE_RANGE.min;
+
+/** 中心からこれより遠い雲は、描く範囲に入らないので焼かない */
+const VOLUME_RADIUS = 16_000;
+/** この数の球を焼くたびに中断できる */
+const PUFFS_PER_STEP = 40;
+
+/** (centerX, centerZ) の周りの、雲の表面までの距離。並びは x, 高さ, z の順に速く変わる */
+export function distanceVolume(field: CloudField, centerX: number, centerZ: number): Uint8Array<ArrayBuffer> {
+  const steps = distanceVolumeSteps(field, centerX, centerZ);
+  let result = steps.next();
+  while (!result.done) result = steps.next();
+  return result.value;
+}
+
+/** distanceVolume を、何フレームかに分けて作るためのもの */
+export function* distanceVolumeSteps(
+  field: CloudField,
+  centerX: number,
+  centerZ: number,
+  scratch = new Float32Array(VOLUME.columns * VOLUME.layers * VOLUME.columns),
+): Generator<void, Uint8Array<ArrayBuffer>> {
+  const { columns, layers, size, bottom, top } = VOLUME;
+  const texel = size / columns;
+  const layer = (top - bottom) / layers;
+  const left = centerX - size / 2;
+  const back = centerZ - size / 2;
+  const distances = scratch.fill(DISTANCE_RANGE.max);
+  const reach = DISTANCE_RANGE.max;
+  const puffs = cloudsNear(field, centerX, centerZ, VOLUME_RADIUS).flatMap(({ cloud, strength }) =>
+    cloud.puffs.map((puff) => ({ ...placedPuff(cloud, puff, strength), base: cloud.base })),
+  );
+
+  let done = 0;
+  for (const { x: px, y, z: pz, radius, base } of puffs) {
+    if (++done % PUFFS_PER_STEP === 0) yield;
+    const x = px - left;
+    const z = pz - back;
+    const extent = radius + reach;
+    const i0 = Math.max(0, Math.floor((x - extent) / texel));
+    const i1 = Math.min(columns - 1, Math.ceil((x + extent) / texel));
+    const k0 = Math.max(0, Math.floor((z - extent) / texel));
+    const k1 = Math.min(columns - 1, Math.ceil((z + extent) / texel));
+    const j0 = Math.max(0, Math.floor((y - extent - bottom) / layer));
+    const j1 = Math.min(layers - 1, Math.ceil((y + extent - bottom) / layer));
+    for (let k = k0; k <= k1; k++) {
+      const dz = (k + 0.5) * texel - z;
+      for (let j = j0; j <= j1; j++) {
+        const height = bottom + (j + 0.5) * layer;
+        const dy = (height - y) / PUFF_SQUASH;
+        const under = base - height;
+        const off = dy * dy + dz * dz;
+        const row = (k * layers + j) * columns;
+        for (let i = i0; i <= i1; i++) {
+          const dx = (i + 0.5) * texel - x;
+          const squared = dx * dx + off;
+          const current = distances[row + i]!;
+          // この球では値が変わらないほど遠いなら、平方根を計算せずに飛ばす
+          const limit = radius + current + BLEND;
+          if (limit <= 0 || squared >= limit * limit || under >= current + BLEND) continue;
+          const distance = Math.max(Math.sqrt(squared) - radius, under);
+          const h = Math.max(BLEND - Math.abs(current - distance), 0) / BLEND;
+          distances[row + i] = Math.min(current, distance) - h * h * BLEND * 0.25;
+        }
+      }
+    }
+  }
+
+  const data = new Uint8Array(distances.length);
+  const factor = 255 / span;
+  for (let i = 0; i < data.length; i++) {
+    if (i % (columns * layers * 32) === 0) yield;
+    const value = (distances[i]! - DISTANCE_RANGE.min) * factor;
+    data[i] = value <= 0 ? 0 : value >= 255 ? 255 : (value + 0.5) | 0;
+  }
+  return data;
+}
+
+export const decodeSkip = (byte: number) => (byte / 255) * SKIP.max;
+
+/** 水平方向に一番近い雲の表面までの距離。VOLUME と同じ範囲を覆う */
+export function skipMap(field: CloudField, centerX: number, centerZ: number): Uint8Array<ArrayBuffer> {
+  const { texels, max } = SKIP;
+  const texel = VOLUME.size / texels;
+  const left = centerX - VOLUME.size / 2;
+  const back = centerZ - VOLUME.size / 2;
+  const data = new Uint8Array(texels * texels).fill(255);
+  for (const { cloud, strength } of cloudsNear(field, centerX, centerZ, VOLUME_RADIUS)) {
+    for (const puff of cloud.puffs) {
+      const { x: px, z: pz, radius } = placedPuff(cloud, puff, strength);
+      const x = px - left;
+      const z = pz - back;
+      const extent = radius + max;
+      const i1 = Math.min(texels - 1, Math.ceil((x + extent) / texel));
+      const k1 = Math.min(texels - 1, Math.ceil((z + extent) / texel));
+      for (let k = Math.max(0, Math.floor((z - extent) / texel)); k <= k1; k++) {
+        for (let i = Math.max(0, Math.floor((x - extent) / texel)); i <= i1; i++) {
+          const distance = Math.hypot((i + 0.5) * texel - x, (k + 0.5) * texel - z) - radius;
+          const value = Math.max(0, Math.floor((distance / max) * 255));
+          if (value < data[k * texels + i]!) data[k * texels + i] = value;
+        }
+      }
+    }
+  }
+  return data;
+}
+
+/** 真上から見た雲の濃さ。端の 1 列は、範囲の外を影にしないように 0 のままにする */
+export function shadowMap(
+  field: CloudField,
+  centerX: number,
+  centerZ: number,
+  size: number,
+  texels: number,
+): Uint8Array<ArrayBuffer> {
+  const data = new Uint8Array(texels * texels);
+  const texel = size / texels;
+  const left = centerX - size / 2;
+  const back = centerZ - size / 2;
+  for (const { cloud, strength } of cloudsNear(field, centerX, centerZ, size * 0.71)) {
+    for (const puff of cloud.puffs) {
+      const placed = placedPuff(cloud, puff, strength);
+      const radius = placed.radius * 1.15;
+      const x = placed.x - left;
+      const z = placed.z - back;
+      const i1 = Math.min(texels - 2, Math.ceil((x + radius) / texel));
+      const k1 = Math.min(texels - 2, Math.ceil((z + radius) / texel));
+      for (let k = Math.max(1, Math.floor((z - radius) / texel)); k <= k1; k++) {
+        for (let i = Math.max(1, Math.floor((x - radius) / texel)); i <= i1; i++) {
+          const distance = Math.hypot((i + 0.5) * texel - x, (k + 0.5) * texel - z);
+          const value = 255 * smoothstep((radius - distance) / (radius * 0.6));
+          if (value > data[k * texels + i]!) data[k * texels + i] = value;
+        }
+      }
+    }
+  }
+  return data;
+}
+
+/** 格子を作り直すかどうか。中心から distance より離れたときと、雲の中身が変わったとき */
+export function createRebuildCheck(distance: number, minInterval = 0.25) {
+  let last: { x: number; z: number; revision: number; at: number } | null = null;
+  return (x: number, z: number, revision: number, seconds: number) => {
+    if (last && Math.hypot(x - last.x, z - last.z) <= distance) {
+      // 消えかけの雲は毎フレーム中身が変わるので、作り直しの間隔を空ける
+      if (revision === last.revision || seconds - last.at < minInterval) return false;
+    }
+    last = { x, z, revision, at: seconds };
+    return true;
+  };
+}
+
+/** 焼くたびに標本の位置がずれると影の形が変わるので、中心はテクセルの倍数に置く */
+export const snapShadowCenter = (value: number) => {
+  const texel = SHADOW.size / SHADOW.texels;
+  return Math.round(value / texel) * texel;
+};

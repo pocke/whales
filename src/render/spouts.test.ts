@@ -4,7 +4,7 @@ import { createSpoutPool, SPOUT_LIFE } from '../sim/spouts';
 import { createLighting } from './material';
 import { createSpouts } from './spouts';
 
-const lighting = () => createLighting({ x: 0, y: 1, z: 0 });
+const lighting = () => createLighting();
 
 describe('createSpouts', () => {
   it('draws the living blows relative to the origin with one mesh', () => {

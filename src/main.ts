@@ -1,48 +1,137 @@
 import './ui/style.css';
+import { createAudio } from './audio/audio';
 import { loadLanguage, saveLanguage } from './i18n/language';
 import { createDesktopInput } from './input/desktop';
+import { watchInputMode } from './input/mode';
+import { createTouchInput, mergeInputs } from './input/touch';
 import { createPictureBook } from './render/pictureBook';
 import { createRenderer } from './render/renderer';
+import { createTerrainSource } from './render/terrainSource';
 import { cameraScaleFor, createCamera, stepCamera } from './sim/camera';
 import { MAX_DT } from './sim/flight';
 import { createHerd, createSurroundings, observe, stepHerd } from './sim/herd';
-import { applyPlayerInput, IDLE_INPUT } from './sim/input';
+import { createSettings } from './settings/settings';
+import { applyPlayerInput, IDLE_INPUT, tuneInput } from './sim/input';
+import { wrapAngle } from './sim/math';
+import { createTerrain, SEA_LEVEL } from './sim/terrain';
+import { findStart, overrideStart, placeAt } from './sim/terrainStart';
+import { setHour } from './sim/time';
 import { createWorld, stepWorld } from './sim/world';
-import { INITIAL_SCREEN, nextScreen, type ScreenEvent } from './ui/screen';
+import { createDebugPanel } from './ui/debug';
+import { parseOptions } from './ui/debugOptions';
+import { INITIAL_SCREEN, isMuffled, nextScreen, type ScreenEvent } from './ui/screen';
 import { createUi } from './ui/ui';
-import { individualOf } from './whale/individual';
+import { createSelector, loadChoice, saveChoice, type Choice } from './whale/choice';
+import { individualOf, type Individual } from './whale/individual';
 import { createWhaleMeshes } from './whale/loadMesh';
-import { DEFAULT_SPECIES, isSpeciesId, SPECIES } from './whale/species';
+import { SPECIES } from './whale/species';
 
-// TODO: 地形を作ったら、地形の高さを返す関数に差し替える
-const seaLevel = () => 0;
-
+const query = new URLSearchParams(location.search);
+const terrain = createTerrain(Number(query.get('world') ?? 1));
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const storage = () => window.localStorage;
+const options = parseOptions(location.search);
 const world = createWorld();
-// TODO: 種の選択画面ができたら、そこで選んだ値に置き換える
-const query = new URLSearchParams(location.search);
-const requested = query.get('species');
-const player = individualOf(isSpeciesId(requested) ? requested : DEFAULT_SPECIES, Number(query.get('seed') ?? 1));
+let choice = loadChoice(storage, query);
+let player = individualOf(choice.species, choice.seed);
+const floor = (x: number, z: number) => Math.max(SEA_LEVEL, terrain.height(x, z));
+placeAt(world, overrideStart(findStart(terrain), options, floor));
+/** カメラは原点からの相対座標で床を調べる */
+const cameraFloor = (x: number, z: number) => floor(x + world.origin.x, z + world.origin.z);
+if (options.hour !== null) setHour(world.clock, options.hour);
+if (options.speed !== null) world.clock.speed = options.speed;
+if (options.pitch !== null) world.whale.pitch = world.whale.targetPitch = options.pitch;
 const camera = createCamera(world.whale, cameraScaleFor(SPECIES[player.species].length));
 const herd = createHerd(Number(query.get('herd') ?? Date.now()));
 const surroundings = createSurroundings(player.length);
+if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd } });
+const meshes = createWhaleMeshes();
+/** 初めて描くクジラで止まらないように済ませておく準備 */
+let warmed: Promise<unknown> = Promise.resolve();
+// メニューや設定の画面では世界が止まっているので、何かが変わったときだけ描き直す
+let needsRender = true;
+/** 選択画面でクジラの周りを回るカメラ。プレイ中のカメラは動かさずに残す */
+let preview = { camera, seconds: 0 };
+let menuOpened = 0;
+let terrainReady = false;
+/** 固定せずに泳ぐことを選んでいる間は、クリックでポインタを固定しない */
+let playingUnlocked = false;
 let screen = INITIAL_SCREEN;
+const audio = createAudio();
+
+const mode = watchInputMode(matchMedia('(pointer: coarse)').matches, (next) => {
+  ui.setInputMode(next);
+  // Pointer Lock 中は指を動かしても clientX が変わらない
+  if (next === 'touch') input.exitLock();
+});
+const touch = createTouchInput(canvas, { isPlaying: () => screen.name === 'playing' });
+let debugPanel: ReturnType<typeof createDebugPanel> | undefined;
 
 const dispatch = (event: ScreenEvent) => {
+  const previous = screen.name;
   screen = nextScreen(screen, event);
-  if (screen.name !== 'playing') input.releaseAll();
+  if (screen.name === 'menu' && previous === 'playing') menuOpened = performance.now();
+  if (screen.name === 'select') {
+    preview = { camera: createCamera(world.whale, camera.scale), seconds: 0 };
+    preview.camera.lookYaw = -2.3;
+  }
+  needsRender = true;
+  if (screen.name !== 'playing') {
+    input.releaseAll();
+    touch.releaseAll();
+  }
+  audio.setMuffled(isMuffled(screen));
   ui.show(screen);
+  debugPanel?.sync();
 };
+
+const settings = createSettings(storage);
+settings.subscribe((values) => {
+  audio.setVolumes(values);
+  audio.setMuted(values.muted);
+});
+
+const chooseWhale = (next: Choice) => {
+  choice = next;
+  saveChoice(storage, choice);
+  const individual = individualOf(choice.species, choice.seed);
+  ui.showChoice(choice, individual);
+  selector.choose(individual);
+};
+
+// 捕まえないと、Esc でメニューを閉じた同じキー入力で desktop.ts がメニューを開き直す
+addEventListener(
+  'keydown',
+  (event) => {
+    if (event.code !== 'Escape' || screen.name === 'playing' || screen.name === 'title') return;
+    event.stopPropagation();
+    event.preventDefault();
+    // Pointer Lock を解除する Esc がメニューを開いた直後に届くブラウザがあっても、閉じないようにする
+    if (event.repeat || (screen.name === 'menu' && performance.now() - menuOpened < 300)) return;
+    dispatch('back');
+  },
+  true,
+);
+
+// Esc はロックを要求できる操作に数えられないので、固定せずに戻った後はクリックで固定する
+canvas.addEventListener('pointerdown', (event) => {
+  if (event.pointerType !== 'mouse' || event.button !== 0 || screen.name !== 'playing' || playingUnlocked) return;
+  if (input.canLockPointer && !document.pointerLockElement) void input.requestLock();
+});
 
 const ui = createUi({
   requestPlay() {
+    audio.unlock();
     if (screen.pending) return;
+    playingUnlocked = false;
     dispatch('request');
-    if (input.canLockPointer) void input.requestLock();
+    // タッチの端末でロックを要求すると、拒否されてメニューに戻ることがある
+    if (input.canLockPointer && mode.current !== 'touch') void input.requestLock();
     else dispatch('granted');
   },
   playUnlocked() {
+    audio.unlock();
+    playingUnlocked = true;
     dispatch('request');
     dispatch('granted');
   },
@@ -53,15 +142,27 @@ const ui = createUi({
     saveLanguage(storage, language);
     ui.setLanguage(language);
   },
+  bindHold: touch.hold,
+  openSelect: () => dispatch('openSelect'),
+  openSettings: () => dispatch('openSettings'),
+  back: () => dispatch('back'),
+  chooseWhale,
+  settings,
 });
 
 const input = createDesktopInput(canvas, {
   isPlaying: () => screen.name === 'playing',
   openMenu,
   lockChanged(locked) {
-    if (!locked) dispatch('paused');
-    else if (screen.pending) dispatch('granted');
-    else input.exitLock();
+    if (!locked) {
+      if (mode.current !== 'touch') dispatch('paused');
+    }
+    else {
+      if (screen.pending) dispatch('granted');
+      // 成立を待つ間に指で触れると、mode が変わった時点ではまだ解除するロックが無い
+      if (screen.name !== 'playing' || mode.current === 'touch') input.exitLock();
+    }
+    ui.lockChanged();
   },
   lockFailed: () => dispatch('refused'),
 });
@@ -72,63 +173,121 @@ function openMenu() {
 }
 
 ui.setLanguage(loadLanguage(storage, navigator.language));
+ui.setInputMode(mode.current);
+ui.showChoice(choice, player);
 ui.show(screen);
 
 function start() {
   const renderer = createRenderer(canvas);
   document.body.dataset.depth = renderer.depthMode;
-  const meshes = createWhaleMeshes();
-  const view = createPictureBook(world, player, meshes);
-
-  // メニュー中は世界が止まっているので、画面が変わるときだけ描き直す
-  let needsRender = true;
+  const terrainSource = createTerrainSource(terrain, renderer.maxTextureLayers);
+  const view = createPictureBook(() => player, meshes, terrainSource, options.style);
+  let settling = 0;
+  if (options.debug) debugPanel = createDebugPanel(world.clock, () => (needsRender = true));
   const resize = () => {
     renderer.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 1.5));
     needsRender = true;
   };
-  canvas.addEventListener('webglcontextrestored', () => (needsRender = true));
+  canvas.addEventListener('webglcontextrestored', () => {
+    terrainSource.restore();
+    needsRender = true;
+  });
   addEventListener('resize', resize);
   resize();
+  terrainSource.onChange = () => (needsRender = true);
+  terrainSource.onError = () => ui.fail('terrainError');
 
   meshes.onLoad(() => (needsRender = true));
   view.preload();
   // 予熱に失敗しても、最初に描くときにコンパイルされるので遊べる
-  const warmed = renderer.warmUp(view.warmUpTargets()).catch((error: unknown) => console.error(error));
-  Promise.all([meshes.load(player.species, player.variant, 'near'), warmed]).then(
-    ([{ milliseconds }]) => {
-      document.body.dataset.meshMilliseconds = String(Math.round(milliseconds));
-      ui.ready();
-    },
-    (error: unknown) => {
-      console.error(error);
-      ui.fail('meshError');
-    },
-  );
+  warmed = renderer.warmUp(view.warmUpTargets()).catch((error: unknown) => console.error(error));
+  selector.choose(player);
 
+  const started = performance.now();
   let last = performance.now();
   const frame = (now: number) => {
     const dt = Math.min(Math.max(0, now - last) / 1000, MAX_DT);
     last = now;
-    if (screen.name !== 'menu') {
-      const played = screen.name === 'playing' ? input.read() : IDLE_INPUT;
+    const { name, from } = screen;
+    if (name === 'playing' || name === 'title' || (name === 'settings' && from === 'title')) {
+      const { mouseSensitivity, touchSensitivity, invertY } = settings.values;
+      const played =
+        name === 'playing'
+          ? mergeInputs(
+              tuneInput(input.read(), mouseSensitivity, invertY),
+              tuneInput(touch.read(), touchSensitivity, invertY),
+            )
+          : IDLE_INPUT;
       applyPlayerInput(world.whale, camera, played);
-      stepWorld(world, played, dt, seaLevel);
-      const cameraInput = { freeLook: played.lookingAround, title: screen.name === 'title' };
-      stepCamera(camera, world.whale, cameraInput, dt, seaLevel);
+      stepWorld(world, played, dt, floor);
+      const cameraInput = { freeLook: played.lookingAround, title: name !== 'playing' };
+      stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);
       observe(surroundings, world, camera);
-      stepHerd(herd, surroundings, dt, seaLevel);
+      stepHerd(herd, surroundings, dt, floor);
       ui.tick(dt);
       needsRender = true;
+    } else if (name === 'select') {
+      preview.seconds += dt;
+      preview.camera.lookYaw = wrapAngle(preview.camera.lookYaw + dt * 0.35);
+      stepCamera(preview.camera, world.whale, { freeLook: true, title: false }, dt, cameraFloor);
+      needsRender = true;
     }
-    if (needsRender) {
-      view.update(world, herd, renderer.aim(camera));
-      renderer.render(view.scene, camera);
+    terrainSource.stream(world, camera);
+    if (!terrainReady && terrainSource.isReady()) {
+      terrainReady = true;
+      const { generated, millisecondsPerChunk } = terrainSource.stats();
+      document.body.dataset.terrain = JSON.stringify({
+        milliseconds: Math.round(performance.now() - started),
+        chunks: generated,
+        millisecondsPerChunk: Number(millisecondsPerChunk.toFixed(2)),
+      });
+      if (document.body.dataset.whale) ui.ready();
+    }
+    const { whale, origin } = world;
+    const { x, y, z } = camera.position;
+    audio.update({
+      speed: whale.speed,
+      altitude: whale.position.y - SEA_LEVEL,
+      // TODO: 雲と時刻を作ったら、雲の中の濃さと世界の時刻を渡す
+      cloud: 0,
+      underwater: false,
+      hour: 12,
+      listener: { position: { x: x + origin.x, y, z: z + origin.z }, yaw: camera.yaw + camera.lookYaw },
+    });
+    if (needsRender) settling = view.settleFrames;
+    if (settling > 0) {
+      // 選択画面では世界を止めたまま、泳ぐ動きだけを進める
+      const viewed = name === 'select' ? preview.camera : camera;
+      const swimming = { ...whale, swimPhase: whale.swimPhase + preview.seconds * 1.2, roll: 0, yawRate: 0 };
+      renderer.setFraming(ui.framing());
+      view.update(name === 'select' ? { ...world, whale: swimming } : world, herd, renderer.aim(viewed));
+      renderer.render(view, viewed);
       needsRender = false;
+      settling--;
     }
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
 }
+
+const selector = createSelector<Individual>({
+  async load({ species, variant }) {
+    const [{ milliseconds }] = await Promise.all([meshes.load(species, variant, 'near'), warmed]);
+    document.body.dataset.meshMilliseconds = String(Math.round(milliseconds));
+  },
+  shown(individual) {
+    player = individual;
+    camera.scale = preview.camera.scale = cameraScaleFor(SPECIES[individual.species].length);
+    surroundings.player.length = individual.length;
+    needsRender = true;
+    document.body.dataset.whale = `${individual.species} ${individual.variant} ${individual.length.toFixed(1)}`;
+    if (terrainReady) ui.ready();
+  },
+  state(state) {
+    ui.setSelectionState(state);
+    if (state === 'failed' && !document.body.dataset.whale) ui.fail('meshError');
+  },
+});
 
 try {
   start();

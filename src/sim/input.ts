@@ -32,3 +32,15 @@ export function applyPlayerInput(whale: WhaleState, camera: CameraState, input: 
   zoomCamera(camera, input.zoom);
   if (input.lookingAround || input.zoom !== 0) whale.idleTime = 0;
 }
+
+/** 向きと見回しに感度と上下の反転を掛ける。ボタンやキーの操作量とズームは変えない */
+export function tuneInput(input: PlayerInput, sensitivity: number, invertY: boolean): PlayerInput {
+  const vertical = invertY ? -sensitivity : sensitivity;
+  return {
+    ...input,
+    steerYaw: input.steerYaw * sensitivity,
+    steerPitch: input.steerPitch * vertical,
+    lookYaw: input.lookYaw * sensitivity,
+    lookPitch: input.lookPitch * vertical,
+  };
+}

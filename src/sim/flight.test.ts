@@ -13,6 +13,7 @@ import {
   PITCH_LIMIT,
   stepWhale,
   type Controls,
+  type FloorHeight,
   type WhaleState,
 } from './flight';
 
@@ -24,7 +25,7 @@ function run(
   seconds: number,
   dt = 1 / 60,
   onStep: (w: WhaleState) => void = () => {},
-  floor = sea,
+  floor: FloorHeight = sea,
 ) {
   const steps = Math.round(seconds / dt);
   for (let i = 0; i < steps; i++) {
@@ -222,5 +223,71 @@ describe('time step', () => {
       return w.swimPhase - from;
     };
     expect(beat(fast, { throttle: 1 })).toBeGreaterThan(beat(slow, { throttle: -1 }));
+  });
+});
+
+describe('terrain ahead', () => {
+  // x = 600 から傾き slope で登り、高さ top の台地になる
+  const ridge = (slope: number, top: number) => (x: number) => Math.min(top, Math.max(0, (x - 600) * slope));
+  const climbAtFullSpeed = (floor: (x: number) => number) => {
+    const whale = createWhale(60);
+    let lowest = Infinity;
+    let biggestJump = 0;
+    let previous = 0;
+    let previousY = whale.position.y;
+    run(
+      whale,
+      { throttle: 1 },
+      90,
+      1 / 60,
+      (w) => {
+        lowest = Math.min(lowest, w.position.y - floor(w.position.x));
+        const speed = (w.position.y - previousY) * 60;
+        biggestJump = Math.max(biggestJump, Math.abs(speed - previous));
+        previous = speed;
+        previousY = w.position.y;
+      },
+      floor,
+    );
+    return { whale, lowest, biggestJump };
+  };
+
+  it.each([0.5, 1.5, 3])('climbs smoothly over a slope of %f without touching it', (slope) => {
+    const { whale, lowest, biggestJump } = climbAtFullSpeed(ridge(slope, 1800));
+    expect(whale.position.x).toBeGreaterThan(1500);
+    expect(lowest).toBeGreaterThan(FLOOR_CLEARANCE / 2);
+    expect(biggestJump).toBeLessThan(4);
+  });
+
+  it('takes up the dive smoothly when rising ground comes into sight', () => {
+    const floor = (x: number) => Math.min(200, Math.max(0, (x - 600) * 0.5));
+    const whale = createWhale(400);
+    applyLook(whale, 0, -0.35);
+    let previous = 0;
+    let biggestJump = 0;
+    for (let i = 0; i < 60 * 40; i++) {
+      // 床の近くで機首が水平に戻らないように、下を向き続ける
+      applyLook(whale, 0, -0.01);
+      stepWhale(whale, { ...NO_CONTROLS, throttle: 1 }, 1 / 60, floor);
+      biggestJump = Math.max(biggestJump, Math.abs(whale.verticalSpeed - previous));
+      previous = whale.verticalSpeed;
+    }
+    expect(biggestJump).toBeLessThan(4);
+  });
+
+  it('starts rising before the slope begins', () => {
+    const floor = ridge(1, 800);
+    const whale = createWhale(60);
+    let heightAtFoot = 0;
+    run(whale, { throttle: 1 }, 30, 1 / 60, (w) => (heightAtFoot ||= w.position.x >= 600 ? w.position.y : 0), floor);
+    expect(heightAtFoot).toBeGreaterThan(100);
+  });
+
+  it('never ends a step inside a wall which appears in front of it', () => {
+    const whale = createWhale(60);
+    const wall = (x: number) => (x > 5 ? 100 : 0);
+    let buried = false;
+    run(whale, { throttle: 1 }, 5, 1 / 30, (w) => (buried ||= w.position.y < wall(w.position.x)), wall);
+    expect(buried).toBe(false);
   });
 });

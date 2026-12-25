@@ -1,6 +1,22 @@
 import { DICTIONARY, type MessageKey } from '../i18n/dictionary';
+import type { InputMode } from '../input/mode';
 import type { Language } from '../i18n/language';
+import {
+  fillButtons,
+  fullscreenButton,
+  ICONS,
+  LIFT_BUTTONS,
+  SPEED_BUTTONS,
+  type BindHold,
+  type ButtonSpec,
+} from './buttons';
+import { previewFraming } from './framing';
+import type { Framing } from '../render/renderer';
 import type { Screen } from './screen';
+import { createSelectView, type LoadState } from './selectView';
+import { fillSettings } from './settingsView';
+import type { createSettings } from '../settings/settings';
+import type { Choice } from '../whale/choice';
 
 type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | 'Esc';
 
@@ -14,6 +30,15 @@ const CONTROLS: [MessageKey | KeyName, MessageKey][] = [
   ['Esc', 'pause'],
 ];
 
+const TOUCH_CONTROLS: [MessageKey, MessageKey][] = [
+  ['dragKey', 'look'],
+  ['leftButtonsKey', 'speed'],
+  ['rightButtonsKey', 'lift'],
+  ['twoFingerKey', 'freeLook'],
+  ['pinchKey', 'zoom'],
+  ['menuButtonKey', 'pause'],
+];
+
 const HELP_SECONDS = 7;
 
 export interface UiActions {
@@ -23,6 +48,12 @@ export interface UiActions {
   isPointerLocked(): boolean;
   toTitle(): void;
   chooseLanguage(language: Language): void;
+  bindHold: BindHold;
+  openSelect(): void;
+  openSettings(): void;
+  back(): void;
+  chooseWhale(choice: Choice): void;
+  settings: ReturnType<typeof createSettings>;
 }
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -35,21 +66,44 @@ export function createUi(actions: UiActions) {
   const resume = element<HTMLButtonElement>('resume');
   const status = element('status');
   const lockNotice = element('lock-notice');
+  const playButtons = element('play-buttons');
+  const select = element('select');
+  const settings = element('settings');
+  const titleSelect = element<HTMLButtonElement>('title-select');
+  const titleSettings = element('title-settings');
+  const menuSelect = element<HTMLButtonElement>('menu-select');
+  const menuSettings = element('menu-settings');
+  const selectView = createSelectView(actions.chooseWhale);
+  fillSettings(element('settings-list'), actions.settings);
+  // 上の列は右端から左へ並ぶので、先頭のメニューがいつも右上の角に来る。画風などの項目はここへ足す
+  const toolbar: (ButtonSpec | undefined)[] = [
+    { id: 'open-menu', label: 'pause', icon: ICONS.menu, press: () => actions.openMenu() },
+    fullscreenButton(),
+  ];
+  fillButtons(element('toolbar'), toolbar.filter((spec) => spec !== undefined), actions.bindHold);
+  fillButtons(element('pad-left'), SPEED_BUTTONS, actions.bindHold);
+  fillButtons(element('pad-right'), LIFT_BUTTONS, actions.bindHold);
   const menuButton = element('open-menu');
   const unlockedButton = element('play-unlocked');
-  // タッチ端末ではロックできても Esc キーが無い
-  const touch = matchMedia('(pointer: coarse)');
+  let mode: InputMode = 'desktop';
   const languageButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-language]')];
   let language: Language = 'en';
   let statusKey: MessageKey | null = 'loading';
   let helpRemaining = HELP_SECONDS;
   let screenName: Screen['name'] = 'title';
 
+  // タッチではロックできていても Esc キーが無いので、ボタンを出す
+  const showMenuButton = () => {
+    menuButton.hidden = !(screenName === 'playing' && (mode === 'touch' || !actions.isPointerLocked()));
+  };
+
   start.addEventListener('click', actions.requestPlay);
   resume.addEventListener('click', actions.requestPlay);
-  menuButton.addEventListener('click', actions.openMenu);
   unlockedButton.addEventListener('click', actions.playUnlocked);
   element('to-title').addEventListener('click', actions.toTitle);
+  for (const button of [titleSelect, menuSelect]) button.addEventListener('click', actions.openSelect);
+  for (const button of [titleSettings, menuSettings]) button.addEventListener('click', actions.openSettings);
+  for (const id of ['select-back', 'settings-back']) element(id).addEventListener('click', actions.back);
   for (const button of languageButtons) {
     button.addEventListener('click', () => actions.chooseLanguage(button.dataset.language as Language));
   }
@@ -57,6 +111,21 @@ export function createUi(actions: UiActions) {
   function setStatus(key: MessageKey | null) {
     statusKey = key;
     status.textContent = key ? DICTIONARY[language][key] : '';
+  }
+
+  function listControls() {
+    const text = DICTIONARY[language];
+    for (const list of document.querySelectorAll('.controls')) {
+      list.replaceChildren(
+        ...(mode === 'touch' ? TOUCH_CONTROLS : CONTROLS).flatMap(([key, description]) => {
+          const term = document.createElement('dt');
+          term.textContent = key in text ? text[key as MessageKey] : key;
+          const detail = document.createElement('dd');
+          detail.textContent = text[description];
+          return [term, detail];
+        }),
+      );
+    }
   }
 
   return {
@@ -68,48 +137,71 @@ export function createUi(actions: UiActions) {
       for (const node of document.querySelectorAll<HTMLElement>('[data-i18n]')) {
         node.textContent = text[node.dataset.i18n as MessageKey];
       }
-      setStatus(statusKey);
-      for (const list of document.querySelectorAll('.controls')) {
-        list.replaceChildren(
-          ...CONTROLS.flatMap(([key, description]) => {
-            const term = document.createElement('dt');
-            term.textContent = key in text ? text[key as MessageKey] : key;
-            const detail = document.createElement('dd');
-            detail.textContent = text[description];
-            return [term, detail];
-          }),
-        );
+      for (const node of document.querySelectorAll<HTMLElement>('[data-i18n-label]')) {
+        node.setAttribute('aria-label', text[node.dataset.i18nLabel as MessageKey]);
       }
+      setStatus(statusKey);
+      listControls();
+      selectView.setLanguage(language);
       for (const button of languageButtons) {
         button.setAttribute('aria-pressed', String(button.dataset.language === language));
       }
     },
     show(screen: Screen) {
+      const previous = screenName;
       screenName = screen.name;
       document.body.dataset.screen = screen.name;
       title.hidden = screen.name !== 'title';
       menu.hidden = screen.name !== 'menu';
+      select.hidden = screen.name !== 'select';
+      settings.hidden = screen.name !== 'settings';
       hud.hidden = screen.name !== 'playing';
       lockNotice.hidden = !screen.lockFailed;
       unlockedButton.hidden = !screen.lockFailed;
-      menuButton.hidden = !(screen.name === 'playing' && (!actions.isPointerLocked() || touch.matches));
+      playButtons.hidden = screen.name !== 'playing';
+      showMenuButton();
       if (screen.name === 'title') helpRemaining = HELP_SECONDS;
+      // 戻ったときは、その画面を開いたボタンにフォーカスを返す
+      const opener = (fromSelect: HTMLElement, fromSettings: HTMLElement, otherwise: HTMLElement) =>
+        previous === 'select' ? fromSelect : previous === 'settings' ? fromSettings : otherwise;
       if (screen.name === 'playing') {
         (document.activeElement as HTMLElement | null)?.blur();
         hud.classList.toggle('faded', helpRemaining <= 0);
+      } else if (screen.name === 'select') {
+        selectView.focus();
+      } else if (screen.name === 'settings') {
+        settings.querySelector('input')?.focus();
       } else if (screen.name === 'menu') {
-        resume.focus();
-      } else if (!start.disabled) {
-        start.focus();
+        opener(menuSelect, menuSettings, resume).focus();
+      } else {
+        opener(titleSelect, titleSettings, start).focus();
       }
+    },
+    showChoice: selectView.show,
+    /** ロックできていないときだけ出すボタンを、状態に合わせる */
+    lockChanged: showMenuButton,
+    setSelectionState: (state: LoadState) => selectView.setState(state),
+    /** パネルがクジラに重なる画面では、映す範囲のずらし方 */
+    framing(): Framing | null {
+      if (screenName !== 'select') return null;
+      return previewFraming(innerWidth, innerHeight, select.getBoundingClientRect());
+    },
+    setInputMode(next: InputMode) {
+      mode = next;
+      document.body.dataset.input = mode;
+      showMenuButton();
+      listControls();
     },
     ready() {
       start.disabled = false;
       setStatus(null);
-      if (screenName === 'title') start.focus();
+      // 読み込み中に別のボタンへ移っていたら、フォーカスを奪わない
+      if (screenName === 'title' && document.activeElement === document.body) start.focus();
     },
-    fail(key: 'meshError' | 'webglError') {
+    fail(key: 'meshError' | 'terrainError' | 'webglError') {
       start.disabled = true;
+      // メッシュの失敗は、別のクジラを選べば直ることがある
+      if (key === 'webglError') titleSelect.disabled = menuSelect.disabled = true;
       setStatus(key);
     },
     tick(dt: number) {

@@ -32,13 +32,13 @@ blows[0].start = 0;
 
 let drawn = 0;
 for (const style of STYLES) {
-  const lighting = createLighting({ x: 0, y: 1, z: 0 });
+  const lighting = createLighting(style);
   const view = createWhaleView(lighting, style, meshes);
   view.draw(whales, { x: 0, y: 0, z: 40 });
   const spouts = createSpouts(lighting, style);
   spouts.draw(blows, 1, { x: 0, z: 0 });
   const scene = new THREE.Scene().add(view.object, spouts.object);
   scene.traverseVisible((object) => void (drawn += object instanceof THREE.Mesh ? 1 : 0));
-  renderer.render(scene, { position: { x: 0, y: 0, z: 40 }, target: { x: 0, y: 0, z: 0 } } as never);
+  renderer.render({ scene }, { position: { x: 0, y: 0, z: 40 }, target: { x: 0, y: 0, z: 0 } } as never);
 }
 document.body.dataset.compiled = String(drawn);

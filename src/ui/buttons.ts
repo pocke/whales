@@ -1,0 +1,88 @@
+import type { MessageKey } from '../i18n/dictionary';
+import type { Controls } from '../sim/flight';
+import { isAppleTouchDevice } from './platform';
+
+export type ButtonSpec = {
+  id: string;
+  label: MessageKey;
+  /** 24x24 の SVG の path。線で描く */
+  icon: string;
+} & (
+  | { press(): void }
+  /** 押している間だけ control を direction の向きに入れる */
+  | { control: keyof Controls; direction: 1 | -1 }
+);
+
+export type BindHold = (button: HTMLElement, control: keyof Controls, direction: 1 | -1) => void;
+
+export const ICONS = {
+  menu: 'M5 7h14M5 12h14M5 17h14',
+  fullscreen: 'M9 4H4v5M15 4h5v5M20 15v5h-5M9 20H4v-5',
+};
+
+export const SPEED_BUTTONS: ButtonSpec[] = [
+  { id: 'faster', label: 'faster', icon: 'M5 6l6 6-6 6M13 6l6 6-6 6', control: 'throttle', direction: 1 },
+  { id: 'slower', label: 'slower', icon: 'M9 6l6 6-6 6', control: 'throttle', direction: -1 },
+];
+
+export const LIFT_BUTTONS: ButtonSpec[] = [
+  { id: 'rise', label: 'rise', icon: 'M12 19V5M6 11l6-6 6 6', control: 'climb', direction: 1 },
+  { id: 'sink', label: 'sink', icon: 'M12 5v14M6 13l6 6 6-6', control: 'climb', direction: -1 },
+];
+
+const SVG = 'http://www.w3.org/2000/svg';
+
+function createButton(spec: ButtonSpec, bindHold: BindHold) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.id = spec.id;
+  button.dataset.i18nLabel = spec.label;
+  const icon = document.createElementNS(SVG, 'svg');
+  icon.setAttribute('viewBox', '0 0 24 24');
+  icon.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', spec.icon);
+  icon.append(path);
+  const text = document.createElement('span');
+  text.dataset.i18n = spec.label;
+  button.append(icon, text);
+
+  if ('control' in spec) {
+    bindHold(button, spec.control, spec.direction);
+    return button;
+  }
+  button.addEventListener('click', () => spec.press());
+  // 2 本以上の指が触れると click が出ないことがあるので、タッチは touchend で受ける。
+  // preventDefault で click を止めて 2 回押されないようにする。
+  // pointerType では分けない。Apple Pencil は pen でも TouchEvent を出す
+  button.addEventListener('touchend', (event) => {
+    event.preventDefault();
+    // changedTouches には、同時に離れた他の要素の指も入る
+    const lifted = [...event.changedTouches].some(
+      ({ target, clientX, clientY }) =>
+        button.contains(target as Node) && button.contains(document.elementFromPoint(clientX, clientY)),
+    );
+    if (lifted) spec.press();
+  });
+  return button;
+}
+
+export function fillButtons(container: HTMLElement, specs: ButtonSpec[], bindHold: BindHold) {
+  container.append(...specs.map((spec) => createButton(spec, bindHold)));
+}
+
+/** 全画面にできないか、iPadOS のように下へのスワイプで全画面を抜けてしまう端末では undefined */
+export function fullscreenButton(): ButtonSpec | undefined {
+  if (!document.fullscreenEnabled || isAppleTouchDevice(navigator)) return undefined;
+  return {
+    id: 'fullscreen',
+    label: 'fullscreen',
+    icon: ICONS.fullscreen,
+    press() {
+      const done = document.fullscreenElement
+        ? document.exitFullscreen()
+        : document.documentElement.requestFullscreen();
+      done.catch((error: unknown) => console.warn(error));
+    },
+  };
+}
