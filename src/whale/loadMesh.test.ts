@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { createWhaleMeshes } from './loadMesh';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createWhaleMeshes, RETRY_DELAYS } from './loadMesh';
 import type { MeshRequest } from './meshWorker';
 
 function fakeWorkers() {
@@ -19,6 +19,8 @@ function fakeWorkers() {
 const reply = (worker: Worker, data: object) => worker.onmessage!({ data } as MessageEvent);
 
 describe('createWhaleMeshes', () => {
+  afterEach(() => void vi.useRealTimers());
+
   it('asks the worker once for the same mesh', async () => {
     const { workers, create } = fakeWorkers();
     const meshes = createWhaleMeshes(create);
@@ -30,24 +32,48 @@ describe('createWhaleMeshes', () => {
     expect(meshes.get('orca', 'male', 'near')).toBe(await first);
   });
 
-  it('asks again after a mesh failed', async () => {
+  const failLast = (worker: { posted: MeshRequest[]; worker: Worker }) =>
+    reply(worker.worker, { id: worker.posted.at(-1)!.id, error: 'boom' });
+
+  it('retries a failed mesh after a pause and resolves the same promise', async () => {
+    vi.useFakeTimers();
     const { workers, create } = fakeWorkers();
     const meshes = createWhaleMeshes(create);
     const first = meshes.load('blue', 'adult', 'far');
-    reply(workers[0].worker, { id: workers[0].posted[0].id, error: 'boom' });
-    await expect(first).rejects.toThrow('boom');
-    void meshes.load('blue', 'adult', 'far');
+    failLast(workers[0]);
+    await vi.advanceTimersByTimeAsync(RETRY_DELAYS[0] - 1);
+    expect(workers[0].posted).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(workers[0].posted).toHaveLength(2);
+    reply(workers[0].worker, { id: workers[0].posted[1].id, mesh: {}, milliseconds: 1 });
+    expect(await first).toBe(meshes.get('blue', 'adult', 'far'));
+  });
+
+  it('gives up after the last retry and does not ask the worker again', async () => {
+    vi.useFakeTimers();
+    const { workers, create } = fakeWorkers();
+    const meshes = createWhaleMeshes(create);
+    const first = meshes.load('blue', 'adult', 'far');
+    const failure = expect(first).rejects.toThrow('boom');
+    for (const delay of RETRY_DELAYS) {
+      failLast(workers[0]);
+      await vi.advanceTimersByTimeAsync(delay);
+    }
+    failLast(workers[0]);
+    await failure;
+    await expect(meshes.load('blue', 'adult', 'far')).rejects.toThrow('boom');
+    expect(workers[0].posted).toHaveLength(RETRY_DELAYS.length + 1);
   });
 
   it('starts a new worker after the worker itself failed', async () => {
+    vi.useFakeTimers();
     const { workers, create } = fakeWorkers();
     const meshes = createWhaleMeshes(create);
-    const first = meshes.load('blue', 'adult', 'far');
-    workers[0].worker.onerror!({ message: 'gone' } as ErrorEvent);
-    await expect(first).rejects.toThrow('gone');
-    expect(workers[0].terminated).toBe(true);
     void meshes.load('blue', 'adult', 'far');
+    workers[0].worker.onerror!({ message: 'gone' } as ErrorEvent);
+    expect(workers[0].terminated).toBe(true);
+    await vi.advanceTimersByTimeAsync(RETRY_DELAYS[0]);
     expect(workers).toHaveLength(2);
+    expect(workers[1].posted).toHaveLength(1);
   });
 });

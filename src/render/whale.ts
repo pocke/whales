@@ -284,7 +284,6 @@ export function createWhaleView(lighting: Lighting, style: StyleId, meshes: Whal
   const batches = new Map<string, Batch>();
   const orientation = new THREE.Object3D();
   const requested = new Set<string>();
-  const failures = new Map<string, number>();
 
   const createBatch = (data: WhaleMeshData, material: THREE.ShaderMaterial, capacity: number): Batch => {
     const geometry = new THREE.InstancedBufferGeometry();
@@ -312,14 +311,9 @@ export function createWhaleView(lighting: Lighting, style: StyleId, meshes: Whal
     const wanted = meshes.get(species, variant, lod);
     if (wanted) return [lod, wanted];
     const key = `${species} ${variant} ${lod}`;
-    // 毎フレーム呼ばれるので、失敗し続けるメッシュは 3 回で諦める
-    if (!requested.has(key) && (failures.get(key) ?? 0) < 3) {
+    if (!requested.has(key)) {
       requested.add(key);
-      meshes.load(species, variant, lod).catch((error: unknown) => {
-        failures.set(key, (failures.get(key) ?? 0) + 1);
-        requested.delete(key);
-        console.error(error);
-      });
+      meshes.load(species, variant, lod).catch((error: unknown) => console.error(error));
     }
     for (const other of ['mid', 'far', 'near', 'lowPoly'] as const) {
       const found = meshes.get(species, variant, other);

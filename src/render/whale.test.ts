@@ -57,7 +57,7 @@ describe('createWhaleView', () => {
     expect(view.object.children).toHaveLength(0);
   });
 
-  it('asks again for a mesh that failed, but not on every frame forever', async () => {
+  it('asks for a mesh once, leaving retries to the loader', async () => {
     let calls = 0;
     const meshes: WhaleMeshes = {
       get: () => undefined,
@@ -78,6 +78,6 @@ describe('createWhaleView', () => {
     } finally {
       console.error = original;
     }
-    expect(calls).toBe(3);
+    expect(calls).toBe(1);
   });
 });
