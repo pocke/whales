@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildWhaleMesh, LODS, type Lod, type WhaleMeshData } from './buildMesh';
-import { bodyTable, interpolate, shapeField, xOf } from './shape';
+import { bodyTable, interpolate, shapeField, sideAt, xOf } from './shape';
 import { shapeOf, SPECIES, SPECIES_IDS } from './species';
 import { surfaceNets } from './surfaceNets';
 import { tuskAxis } from './tusk';
@@ -129,11 +129,16 @@ describe('species meshes', () => {
     expect(Math.max(...fast.positions.map((v, i) => Math.abs(v - full.positions[i])))).toBeLessThan(0.005);
   });
 
-  it.each(SPECIES_IDS)('%s has its blowhole on the surface', (id) => {
-    const shape = shapeOf(id, SPECIES[id].variants[0].id);
+  it.each(every)('%s %s has its mouth corner, eye and blowhole on its own surface', (id, variant) => {
+    const shape = shapeOf(id, variant);
     const { sdf } = shapeField(shape, 0);
-    const [x, y, z] = SPECIES[id].blowhole.position;
-    expect(Math.abs(sdf(x, y, z))).toBeLessThan(shape.length * 0.002);
+    const { mouth, eye, blowhole } = SPECIES[id].variants.find((v) => v.id === variant)!;
+    const [eyeS, eyeY] = SPECIES[id].features.eye;
+    const [mouthS, mouthY] = SPECIES[id].features.mouth[0];
+    const L = shape.length;
+    expect(eye).toEqual([xOf(shape, eyeS), eyeY * L, sideAt(shape, eyeS, eyeY)]);
+    expect(mouth).toEqual([xOf(shape, mouthS), mouthY * L, 0]);
+    expect(Math.abs(sdf(...blowhole.position))).toBeLessThan(L * 0.002);
   });
 });
 
