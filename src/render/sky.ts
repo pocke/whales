@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { cloudSpaceOffset } from '../sim/clouds';
 import type { Herd } from '../sim/herd';
 import { smoothstep } from '../sim/math';
+import { SEA_LEVEL } from '../sim/terrain';
 import { moonPhase, skimStrength, TRAIL_LIFE } from '../sim/nightSky';
 import { overcastAt, rainAt, rainbowStrength, weatherLight } from '../sim/weather';
 import { CELESTIAL_POLE, daylight, starAngle } from '../sim/timeLight';
@@ -22,6 +23,8 @@ const fragmentShader = /* glsl */ `
 ${COMMON}
 uniform vec3 trueSun, moonDir, sunDiscColor;
 uniform float night, moonStrength, twinkleTime, moonAngle, overcast, rainbow;
+uniform float sunVeil;
+uniform vec2 deckDrift;
 uniform mat3 starRotation;
 uniform vec4 aurora;
 precision highp sampler3D;
@@ -201,7 +204,7 @@ void main() {
   if (overcast > 0.) {
     // 雲の模型だけでは空が埋まらないので、奥に一面の雲を敷く。風の向きにゆっくり流れる
     vec2 deck = d.xz / (abs(d.y) + .16);
-    vec3 at = vec3(deck * 1.3 + twinkleTime * vec2(.006, .002), 4.);
+    vec3 at = vec3(deck * 1.3 - deckDrift, 4.);
     float thick = baked(at).r * .65 + baked(at * 3.1).g * .35;
 #if STYLE == 1
     thick = floor(thick * 7.) / 7.;
@@ -226,9 +229,9 @@ void main() {
 
   float toSun = dot(d, trueSun);
 #if STYLE == 3
-  color += sunDiscColor * smoothstep(.99995, .99998, toSun) * 30. * horizon;
+  color += sunDiscColor * smoothstep(.99995, .99998, toSun) * 30. * horizon * (1. - sunVeil);
 #else
-  color += sunDiscColor * smoothstep(.9993, .9994, toSun) * 1.2 * horizon;
+  color += sunDiscColor * smoothstep(.9993, .9994, toSun) * 1.2 * horizon * (1. - sunVeil);
 #endif
   if (rainbow > 0.) color = withRainbow(color, d);
   if (mist.x > 0.) color = mix(color, mistColor(d), mistAmount(cameraPosition, d, 30000.));
@@ -251,13 +254,14 @@ function writeSeaGlow(lighting: Lighting, state: World, herd: Herd) {
     if (low > 0) add(x, z, 25 + altitude * 1.8, low * opacity * 0.6);
   };
   const { position } = state.whale;
-  under(position.x, position.z, position.y, 1);
+  under(position.x, position.z, Math.max(0, position.y - SEA_LEVEL), 1);
   for (const point of state.sky.trail) {
     add(point.x - origin.x, point.z - origin.z, 24 + point.age * 2, point.strength * (1 - point.age / TRAIL_LIFE));
   }
   for (const pod of herd.pods) {
     for (const whale of pod.whales) {
-      under(whale.position.x - origin.x, whale.position.z - origin.z, whale.position.y, whale.opacity);
+      const altitude = Math.max(0, whale.position.y - SEA_LEVEL);
+      under(whale.position.x - origin.x, whale.position.z - origin.z, altitude, whale.opacity);
     }
   }
   lighting.seaGlowCount.value = count;
@@ -320,6 +324,7 @@ export function createSky(lighting: Lighting, style: StyleId) {
     twinkleTime: { value: 0 },
     starRotation: { value: new THREE.Matrix3() },
     moonAngle: { value: 0 },
+    deckDrift: { value: new THREE.Vector2() },
     rainbow: { value: 0 },
     aurora: { value: new THREE.Vector4() },
     noiseMap: { value: noiseTexture() },
@@ -345,7 +350,10 @@ export function createSky(lighting: Lighting, style: StyleId) {
   sky.renderOrder = -1;
   const meteors = createMeteors(style);
   const rain = createRain(lighting, style);
-  const object = new THREE.Group().add(sky, meteors.object, rain.object);
+  const object = new THREE.Group().add(sky, meteors.object);
+  // 写実の雲は場面の後から重ねるので、雨は雲の合成の後に描く
+  const overlay = realistic ? new THREE.Scene().add(rain.object) : null;
+  if (!overlay) object.add(rain.object);
   const fogBase = lighting.fogParams.value.x;
 
   const pole = new THREE.Vector3(CELESTIAL_POLE.x, CELESTIAL_POLE.y, CELESTIAL_POLE.z);
@@ -358,6 +366,7 @@ export function createSky(lighting: Lighting, style: StyleId) {
 
   return {
     object,
+    overlay: overlay && { scene: overlay, depth: rain.sceneDepth },
     /** renderer の warmUp に渡す、天気と夜の効果を 1 回ずつ描くメッシュ */
     warmUpTargets: () => [meteors.warmUpTarget(), ...rain.warmUpTargets()],
     update(state: World, others: Herd) {
@@ -391,13 +400,21 @@ export function createSky(lighting: Lighting, style: StyleId) {
       view.starRotation.value.setFromMatrix4(rotation.makeRotationAxis(pole, starAngle(hour)));
       view.moonAngle.value = moonPhase(world.clock.weatherSeconds) * Math.PI * 2;
       shared.overcast.value = overcast;
+      lighting.sunVeil.value = smoothstep((overcast - 0.15) / 0.5);
+      // 雲の模様は 8 ごとと 8 / 3.1 ごとに繰り返すので、80 で折り返すと継ぎ目が出ない
+      view.deckDrift.value.set((world.clock.weatherSeconds * 0.006) % 80, (world.clock.weatherSeconds * 0.002) % 80);
       view.rainbow.value = rainbowStrength(weather, light.sun.y);
       const { auroraAim, aurora } = night;
       view.aurora.value.set(auroraAim.x, auroraAim.z, aurora, night.time);
       lighting.auroraShine.value.set(auroraAim.x, auroraAim.z, aurora);
       lighting.seaDarkness.value = light.night;
       if (light.night > 0) writeSeaGlow(lighting, world, herd);
-      meteors.update(night.meteors, smoothstep((light.night - 0.5) / 0.4) * (1 - smoothstep((overcast - 0.1) / 0.5)));
+      // 流れ星は別のメッシュなので、空のシェーダーが星を隠すのと同じだけ弱める
+      const veiled =
+        smoothstep((overcast - 0.1) / 0.5) +
+        lighting.cameraCloud.value +
+        weather.fog * (1 - smoothstep((altitude - 100) / 300));
+      meteors.update(night.meteors, smoothstep((light.night - 0.5) / 0.4) * Math.max(0, 1 - veiled));
 
       const offset = cloudSpaceOffset(world.origin, world.clock.weatherSeconds);
       const x = camera.position.x + offset.x;

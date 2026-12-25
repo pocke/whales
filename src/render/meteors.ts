@@ -1,10 +1,8 @@
-// 流れ星。カメラから一定の距離の空に描くので、地形とクジラと雲の後ろになる
+// 流れ星。カメラから 20km の空に描くので、クジラと雲と、それより近い地形の後ろになる
 import * as THREE from 'three';
-import { METEOR_LIFE, type Meteor } from '../sim/nightSky';
+import { MAX_METEORS, METEOR_LIFE, type Meteor } from '../sim/nightSky';
 import { shader } from './material';
 import { styleDefines, type StyleId } from './style';
-
-const CAPACITY = 12;
 
 const vertexShader = /* glsl */ `
 #include <common>
@@ -60,8 +58,8 @@ void main() {
 
 export function createMeteors(style: StyleId) {
   const geometry = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(1, 1) as never);
-  const from = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4).setUsage(THREE.DynamicDrawUsage);
-  const to = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4).setUsage(THREE.DynamicDrawUsage);
+  const from = new THREE.InstancedBufferAttribute(new Float32Array(MAX_METEORS * 4), 4).setUsage(THREE.DynamicDrawUsage);
+  const to = new THREE.InstancedBufferAttribute(new Float32Array(MAX_METEORS * 4), 4).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('iFrom', from);
   geometry.setAttribute('iTo', to);
   geometry.instanceCount = 0;
@@ -89,7 +87,7 @@ export function createMeteors(style: StyleId) {
       return target;
     },
     update(meteors: readonly Meteor[], brightness: number) {
-      const count = brightness > 0 ? Math.min(meteors.length, CAPACITY) : 0;
+      const count = brightness > 0 ? Math.min(meteors.length, MAX_METEORS) : 0;
       geometry.instanceCount = count;
       mesh.visible = count > 0;
       for (let i = 0; i < count; i++) {

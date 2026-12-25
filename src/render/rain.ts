@@ -6,11 +6,26 @@ import { styleDefines, type StyleId } from './style';
 
 const BOX = new THREE.Vector3(110, 70, 110);
 const FALL = { x: 2.5, y: -26, z: 0.9 };
-/** 落下の向きにこの周期で繰り返すと、経過秒を割った余りにしても粒が飛ばない */
-const PERIOD_SECONDS = 700;
 const DROPS: Record<StyleId, number> = { pictureBook: 1500, lowPoly: 1100, watercolor: 850, realistic: 4200 };
 const SHAFTS = 7;
 const SHAFT_CELL = 2400;
+
+const OCCLUSION = /* glsl */ `
+#ifdef OVERLAY
+uniform sampler2D sceneDepth;
+/** 雲の後に描くときは深度テストが使えないので、場面の深度と比べる */
+void hideBehindScene() {
+  float behind = texelFetch(sceneDepth, ivec2(gl_FragCoord.xy), 0).r;
+#if defined(USE_LOGARITHMIC_DEPTH_BUFFER)
+  if (behind < log2(vFragDepth) * logDepthBufFC * .5) discard;
+#elif defined(USE_REVERSED_DEPTH_BUFFER)
+  if (behind > gl_FragCoord.z) discard;
+#else
+  if (behind < gl_FragCoord.z) discard;
+#endif
+}
+#endif
+`;
 
 const dropVertex = /* glsl */ `
 #include <common>
@@ -59,9 +74,13 @@ in vec2 vUv;
 in vec3 vWorld;
 in float vSeed;
 out vec4 outColor;
+${OCCLUSION}
 
 void main() {
   #include <logdepthbuf_fragment>
+#ifdef OVERLAY
+  hideBehindScene();
+#endif
   vec3 light = sunColor * .55 + ambientColor;
   float ends = 1. - abs(vUv.y);
 #if STYLE == 0
@@ -121,17 +140,22 @@ in vec2 vUv;
 in vec3 vWorld;
 in float vSeed;
 out vec4 outColor;
+${OCCLUSION}
 
 void main() {
   #include <logdepthbuf_fragment>
+#ifdef OVERLAY
+  hideBehindScene();
+#endif
   float streak = noise3(vec3(vUv.x * 7. + vSeed * 40., vUv.y * .8, vSeed * 9.));
   float fine = noise3(vec3(vUv.x * 23., vUv.y * 2.5, vSeed * 17.));
   float away = distance(vWorld.xz, cameraPosition.xz);
   float alpha = (1. - smoothstep(.2, 1., abs(vUv.x))) * smoothstep(.3, .8, streak * .75 + fine * .25);
-  alpha *= (1. - smoothstep(.65, 1., vUv.y)) * smoothstep(900., 2200., away) * (1. - smoothstep(6000., 8500., away));
+  alpha *= smoothstep(0., .25, vUv.y) * (1. - smoothstep(.55, 1., vUv.y)) * smoothstep(900., 2200., away) * (1. - smoothstep(6000., 8500., away));
   if (alpha < .01) discard;
-  vec3 color = (sunColor * .25 + ambientColor * .75) * .8;
-  outColor = vec4(applyFog(color, vWorld), alpha * .75 * amount);
+  // 明るいと光の柱に見えるので、空より暗い灰色にする
+  vec3 color = (sunColor * .2 + ambientColor * .7) * .6;
+  outColor = vec4(applyFog(color, vWorld), alpha * .45 * amount);
 }`;
 
 const quad = (instances: number) => {
@@ -142,14 +166,17 @@ const quad = (instances: number) => {
 
 export function createRain(lighting: Lighting, style: StyleId) {
   const amount = { value: 0 };
+  const overlaid = style === 'realistic';
+  const sceneDepth = { value: null as THREE.Texture | null };
   const material = (uniforms: Record<string, THREE.IUniform>, vertex: string, fragmentShader: string) =>
     shader({
-      uniforms: { ...lighting, amount, ...uniforms },
-      defines: styleDefines(style),
+      uniforms: { ...lighting, amount, sceneDepth, ...uniforms },
+      defines: { ...styleDefines(style), ...(overlaid && { OVERLAY: '' }) },
       vertexShader: `${COMMON}\n${vertex}`,
       fragmentShader,
       transparent: true,
       depthWrite: false,
+      depthTest: !overlaid,
       side: THREE.DoubleSide,
     });
   const mesh = (geometry: THREE.BufferGeometry, of: THREE.Material, order: number) => {
@@ -179,6 +206,7 @@ export function createRain(lighting: Lighting, style: StyleId) {
 
   return {
     object: group,
+    sceneDepth,
     /** renderer の warmUp に渡す、1 回だけ描くメッシュ */
     warmUpTargets() {
       return [drops, shafts].flatMap((target) => {
@@ -188,7 +216,7 @@ export function createRain(lighting: Lighting, style: StyleId) {
         return [mesh(geometry, target.material as THREE.Material, 0)];
       });
     },
-    /** rain はカメラの高さでの雨の強さ, far は雨雲の下にある雨の強さ */
+    /** rain はカメラの高さでの雨の強さ */
     update(
       rain: number,
       camera: THREE.Camera,
@@ -200,11 +228,10 @@ export function createRain(lighting: Lighting, style: StyleId) {
       if (!group.visible) return;
       amount.value = rain;
       dropGeometry.instanceCount = Math.ceil(DROPS[style] * rain);
-      const seconds = time % PERIOD_SECONDS;
       drift.value.set(
-        wrap(FALL.x * seconds - origin.x, BOX.x),
-        wrap(FALL.y * seconds, BOX.y),
-        wrap(FALL.z * seconds - origin.z, BOX.z),
+        wrap(FALL.x * time - origin.x, BOX.x),
+        wrap(FALL.y * time, BOX.y),
+        wrap(FALL.z * time - origin.z, BOX.z),
       );
       camera.getWorldDirection(forward.value);
       shaftDrift.value.set(-cloudOffset.x, -cloudOffset.z);

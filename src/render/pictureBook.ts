@@ -24,7 +24,7 @@ export function createPictureBook(
   const spouts = createSpouts(lighting, style);
   const terrain = createTerrainView(lighting, style, terrainSource);
   const sky = createSky(lighting, style);
-  const clouds = createClouds(lighting, style);
+  const clouds = createClouds(lighting, style, sky.overlay);
   scene.add(sky.object, terrain.object, clouds.object, whales.object, spouts.object);
 
   const own = createInstance(player());

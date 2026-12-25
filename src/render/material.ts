@@ -21,6 +21,8 @@ export function createLighting(style: StyleId = 'pictureBook') {
     cameraCloud: { value: 0 },
     cloudFogColor: { value: new THREE.Color() },
     mist: { value: new THREE.Vector2(0, 0.01) },
+    /** 雲に覆われて、太陽の円盤と照り返しが隠れる度合い */
+    sunVeil: { value: 0 },
     /** 海面の波紋を作る雨の強さ */
     rainRipple: { value: 0 },
     /** xy: オーロラの方角, z: 明るさ */

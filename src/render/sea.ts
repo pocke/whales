@@ -46,7 +46,7 @@ uniform sampler2DArray heightMap;
 uniform sampler2D detailMap;
 uniform vec2 patternOffset;
 uniform float time;
-uniform float rainRipple, seaDarkness;
+uniform float rainRipple, seaDarkness, sunVeil;
 uniform vec3 auroraShine, seaGlowBounds;
 uniform vec4 seaGlow[${SEA_GLOW_SPOTS}];
 uniform int seaGlowCount;
@@ -60,22 +60,26 @@ vec2 ripple(vec2 p, float period, vec2 speed) {
   return texture(detailMap, (p + speed * time) / period).ba - .5;
 }
 
-/** 升目ごとに 1 つ、広がって消える輪を置く。cell は PATTERN_PERIOD を割り切る長さにする */
-float ripples(vec2 p, float cell, float speed) {
+/**
+ * 升目ごとに 1 つ、広がって消える輪を置く。cell は PATTERN_PERIOD を割り切る長さにする。
+ * footprint は 1 画素が覆う長さ。分岐の中では微分が定まらないので、呼ぶ側で求める
+ */
+float ripples(vec2 p, float cell, float speed, float footprint) {
+  float blur = footprint / cell;
   vec2 q = p / cell;
   ivec2 id = ivec2(floor(q)) & ivec2(int(${PATTERN_PERIOD}. / cell) - 1);
   float h = hash2(id);
   float phase = fract(time * speed + h);
-  vec2 c = fract(q) - .5 - (vec2(hash2(id + 31), hash2(id.yx + 57)) - .5) * .35;
+  vec2 c = fract(q) - .5 - (vec2(hash2(id + 31), hash2(id.yx + 57)) - .5) * .2;
 #if STYLE == 1
   float r = max(abs(c.x), abs(c.y)) * .5 + (abs(c.x) + abs(c.y)) * .5;
 #else
   float r = length(c);
 #endif
-  float width = max(STYLE == 2 ? .07 : .035, fwidth(q.x));
+  float width = max(STYLE == 2 ? .07 : .035, blur);
   float size = hash2(id + 89);
   if (size < .3) return 0.;
-  return (1. - smoothstep(0., width, abs(r - phase * (.12 + .26 * size)))) * (1. - phase) * min(1., .05 / fwidth(q.x));
+  return (1. - smoothstep(0., width, abs(r - phase * (.12 + .26 * size)))) * (1. - phase) * min(1., .05 / blur);
 }
 
 /** 夜光虫の青い光。surf は波打ち際の泡の濃さ */
@@ -85,13 +89,15 @@ vec3 seaLight(vec2 p, float surf, float dist) {
     for (int i = 0; i < seaGlowCount; i++) {
       vec4 spot = seaGlow[i];
       vec2 d = (vWorld.xz - spot.xy) / spot.z;
-      glow += spot.w * exp(-dot(d, d) * 2.2);
+      // 遠くの跡は地平線に強い筋になるので薄める
+      glow += spot.w * exp(-dot(d, d) * 2.2) * (1. - smoothstep(400., 1600., dist));
     }
   }
   if (glow < .004) return vec3(0.);
   // 粒の光は升目の中で明滅させる。遠くは粒が 1 画素より細かくなるので、ならす
-  vec2 q = p / (STYLE == 3 ? .5 : STYLE == 1 ? 2. : 1.);
-  ivec2 id = ivec2(floor(q)) & ivec2(8191);
+  float cell = STYLE == 3 ? .5 : STYLE == 1 ? 2. : 1.;
+  vec2 q = p / cell;
+  ivec2 id = ivec2(floor(q)) & ivec2(int(${PATTERN_PERIOD}. / cell) - 1);
   float spark = step(STYLE == 3 ? .9 : .93, hash2(id)) * (.5 + .5 * sin(time * 3. + 40. * hash2(id.yx)));
   vec2 inCell = fract(q) - .5;
 #if STYLE == 1
@@ -117,6 +123,7 @@ void main() {
   float dist = length(toEye);
   vec3 V = toEye / dist;
   vec2 p = vWorld.xz + patternOffset;
+  float footprint = max(fwidth(p.x), fwidth(p.y));
   vec3 bed = texture(heightMap, vec3((vTexel + .5) / ${SAMPLES}., float(vLayer))).rgb;
   float h = bed.r;
 
@@ -162,7 +169,7 @@ void main() {
   float cover = cloudCover(vWorld);
   float lit = 1. - cover * cloudShadowFrame.w;
   // 映り込みは雲に隠れると消える。太陽が低いと影の位置が実際の雲からずれるので、影の濃さと一緒に弱める
-  float unclouded = 1. - cover * min(cloudShadowFrame.w * 2., 1.);
+  float unclouded = (1. - cover * min(cloudShadowFrame.w * 2., 1.)) * (1. - sunVeil);
   vec3 color = mix(shallow, deep, depth) * (sunColor * max(sunDir.y, .15) * .7 * lit + ambientColor * .8);
 
   if (below) {
@@ -197,7 +204,7 @@ void main() {
     color += vec3(.02, .19, .13) * facing * streak * auroraShine.z * (.12 + fresnel * .6);
   }
   if (rainRipple > 0. && dist < 420.) {
-    float rings = ripples(p, STYLE == 3 ? 4. : 8., 1.3) + ripples(p + 3.7, STYLE == 3 ? 2. : 8., 1.7);
+    float rings = ripples(p, STYLE == 3 ? 4. : 8., 1.3, footprint) + ripples(p + 3.7, STYLE == 3 ? 2. : 8., 1.7, footprint);
     vec3 splash = (sunColor * .5 + ambientColor) * (STYLE == 3 ? .5 : .9);
     color = mix(color, splash, min(rings, 1.) * rainRipple * .65 * (1. - smoothstep(220., 420., dist)));
   }

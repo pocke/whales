@@ -219,7 +219,13 @@ void main() {
 const half = () =>
   new THREE.WebGLRenderTarget(1, 1, { count: 2, type: THREE.HalfFloatType, depthBuffer: false });
 
-export function createRealisticClouds(lighting: Lighting): CloudsView {
+/** 雲を重ねた後に描くもの。手前の物体には depth を読んで隠れる */
+export interface Overlay {
+  scene: THREE.Scene;
+  depth: { value: THREE.Texture | null };
+}
+
+export function createRealisticClouds(lighting: Lighting, overlay: Overlay | null = null): CloudsView {
   const volume = new THREE.Data3DTexture(
     new Uint8Array(VOLUME.columns * VOLUME.layers * VOLUME.columns),
     VOLUME.columns,
@@ -371,6 +377,13 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
       composite.cloudInfo.value = history.textures[1]!;
       renderer.setRenderTarget(output);
       renderer.render(compositeScene, screen);
+      if (overlay) {
+        overlay.depth.value = source.depthTexture;
+        const { autoClear } = renderer;
+        renderer.autoClear = false;
+        renderer.render(overlay.scene, view);
+        renderer.autoClear = autoClear;
+      }
       document.body.dataset.clouds = 'drawn';
       return output.texture;
     },
