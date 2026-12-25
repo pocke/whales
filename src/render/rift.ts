@@ -354,13 +354,13 @@ export function createRiftPortal(reversedDepth: boolean) {
       drawCurrent(webgl, camera) {
         webgl.render(punchScene, camera);
         webgl.autoClear = false;
-        // 透ける物 (雲、潮) は深度を書かないので、奥の画風を打ち抜いた後に重ねる
+        // 雲は深度を書かないので、打ち抜きより後に重ねる。潮より上に描くのは、裂け目が無いときの順と同じ
         const draw = (root: THREE.Object3D, transparent: boolean) => () =>
           only(root, transparent, () => webgl.render(root, camera));
         testingDepth(current.scene, draw(current.scene, false));
         punching(next.clipped, draw(next.clipped, false));
-        testingDepth(current.scene, draw(current.scene, true));
         punching(next.clipped, draw(next.clipped, true));
+        testingDepth(current.scene, draw(current.scene, true));
         webgl.render(edge, camera);
         if (current.composite) webgl.render(edgeDepth, camera);
         webgl.autoClear = true;

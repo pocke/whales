@@ -35,9 +35,9 @@ function drawn() {
 
 describe('drawCurrent', () => {
   // 透ける物は深度を書かないので、後から打ち抜くと手前の雲まで消える
-  it('draws the transparent things of the current style after punching the solid ones', () => {
+  it('draws the transparent things of the current style after punching those of the next one', () => {
     const { log } = drawn();
-    expect(log.map((entry) => entry.name)).toEqual(['currentWhale', 'nextWhale', 'currentCloud', 'nextSpout']);
+    expect(log.map((entry) => entry.name)).toEqual(['currentWhale', 'nextWhale', 'nextSpout', 'currentCloud']);
   });
 
   // 奥の画風を混ぜる割合は alpha で決まるので、透ける物は濃さの分だけ alpha を削る
