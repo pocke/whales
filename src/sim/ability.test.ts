@@ -18,7 +18,7 @@ function scene(species: SpeciesId, hour = 12) {
   stepHerd(herd, around, DT, () => 0);
   herd.pods = [];
   Object.assign(around.player, { x: 100, y: 800, z: -200, yaw: 0, speed: 14 });
-  const context: AbilityContext = { world, herd, around, sky: undefined };
+  const context: AbilityContext = { world, herd, around, sky: undefined, tusk: 1 };
   return { context, world, herd, around, abilities: createAbilities(1) };
 }
 
@@ -27,6 +27,7 @@ type Scene = ReturnType<typeof scene>;
 function run({ abilities, context, herd }: Scene, seconds: number, each = () => {}) {
   for (let i = 0; i < seconds / DT; i++) {
     herd.time += DT;
+    context.world.clock.weatherSeconds += DT;
     stepAbility(abilities, context, DT);
     each();
   }
@@ -80,6 +81,32 @@ describe('the blue whale', () => {
   });
 });
 
+describe('a special move', () => {
+  it('leaves a cloud behind the mouth alone', () => {
+    const s = scene('blue');
+    const id = cloudAt(s, 40, 800, -200);
+    useAbility(s.abilities, s.context);
+    run(s, 6);
+    expect(allClouds(s).map((c) => c.id)).toContain(id);
+  });
+
+  it('is dropped when the player changes into another whale', () => {
+    const s = scene('blue');
+    cloudAt(s, 160, 800, -200);
+    useAbility(s.abilities, s.context);
+    run(s, 1.5);
+    s.around.player.species = 'orca';
+    run(s, 10);
+    expect(s.abilities.mouth).toBe(0);
+    expect(allClouds(s)).toEqual([]);
+    s.around.player.species = 'humpback';
+    useAbility(s.abilities, s.context);
+    s.around.player.species = 'sperm';
+    expect(useAbility(s.abilities, s.context)).toBe(true);
+    expect(poseAt(s.abilities.gestures, PLAYER_BODY, s.herd.time + 1).roll).toBe(0);
+  });
+});
+
 describe('the humpback', () => {
   it('spirals and leaves a ring of clouds ahead, keeping only a few rings', () => {
     const s = scene('humpback');
@@ -91,12 +118,15 @@ describe('the humpback', () => {
     expect(ring.x + WIND.x * s.world.clock.weatherSeconds).toBeGreaterThan(s.around.player.x);
     const middle = ring.puffs.reduce((sum, p) => sum + p.y, 0) / ring.puffs.length;
     for (const p of ring.puffs) expect(Math.hypot(p.z, p.y - middle)).toBeCloseTo(45, 0);
+    // 雲は風で流れるので、泡も一緒に流れる
+    const drifted = () =>
+      s.abilities.motes
+        .filter((m) => m.size > 4 && s.herd.time - m.born < m.life)
+        .map((m) => m.from.x + ((m.to.x - m.from.x) * (s.herd.time - m.born)) / m.life - ring.x - WIND.x * s.world.clock.weatherSeconds);
+    run(s, 3);
+    for (const offset of drifted()) expect(Math.abs(offset)).toBeLessThan(1);
     // 雲だけだと輪の形が読めないので、泡の粒も輪に沿って並ぶ
-    const y = ring.puffs.reduce((sum, p) => sum + p.y, 0) / ring.puffs.length;
-    const x = ring.x + WIND.x * s.world.clock.weatherSeconds;
-    const bubbles = s.abilities.motes.filter((m) => s.herd.time - m.born < m.life && Math.abs(m.from.x - x) < 1);
-    expect(bubbles.length).toBeGreaterThan(30);
-    for (const { from } of bubbles) expect(Math.hypot(from.y - y, from.z - ring.z - WIND.z * s.world.clock.weatherSeconds)).toBeCloseTo(45, 0);
+    expect(drifted().length).toBeGreaterThan(30);
     for (let i = 0; i < 5; i++) {
       useAbility(s.abilities, s.context);
       run(s, 10);
@@ -134,6 +164,21 @@ describe('the narwhal', () => {
     expect(s.context.sky.summonShootingStar).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ['tip of a level tusk', 1, 0, 4.75, 0],
+    ['head without a tusk', 0, 0, 2.5, 0],
+    ['tip of a raised tusk', 1, 0.5, 4.75 * Math.cos(0.5), 4.75 * Math.sin(0.5)],
+  ])('sends the light from the %s', (_, tusk, pitch, ahead, up) => {
+    const s = scene('narwhal');
+    Object.assign(s.around.player, { length: 5, pitch });
+    s.context.tusk = tusk;
+    useAbility(s.abilities, s.context);
+    run(s, 0.5);
+    const [spark] = s.abilities.motes.filter((m) => m.kind === 'spark' && s.herd.time - m.born < m.life);
+    expect(spark.from.x - s.around.player.x).toBeCloseTo(ahead, 1);
+    expect(spark.from.y - s.around.player.y).toBeCloseTo(up, 1);
+  });
+
   it('lets grains of light flow from its tusk by day', () => {
     const s = scene('narwhal', 12);
     s.context.sky = sky();
@@ -165,6 +210,27 @@ describe('the orca', () => {
       }),
     );
     for (let i = 1; i < started.length; i++) expect(started[i]).toBeGreaterThan(started[i - 1] + 0.1);
+  });
+
+  it('does not let a whale jump back when it is used again and again', () => {
+    const s = scene('orca');
+    for (let seed = 1; !s.herd.pods.some((p) => p.species === 'orca' && p.whales.length >= 3); seed++) {
+      const other = createHerd(seed);
+      stepHerd(other, s.around, DT, () => 0);
+      s.herd.pods = other.pods.filter((p) => p.species === 'orca').slice(0, 1);
+    }
+    const [pod] = s.herd.pods;
+    pod.company = { slot: { x: 0, y: 0, z: 0 }, strayed: 0 };
+    pod.whales = Array.from({ length: 8 }, () => ({ ...pod.whales[0] }));
+    const rolls = pod.whales.map(() => 0);
+    run(s, 16, () => {
+      useAbility(s.abilities, s.context);
+      pod.whales.forEach((whale, i) => {
+        const { roll } = poseAt(s.abilities.gestures, whale, s.herd.time);
+        expect(Math.abs(Math.atan2(Math.sin(roll - rolls[i]), Math.cos(roll - rolls[i])))).toBeLessThan(0.4);
+        rolls[i] = roll;
+      });
+    });
   });
 
   it('twists alone without a pod', () => {

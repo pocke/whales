@@ -37,7 +37,7 @@ export const createSpoutPool = (): Spout[] =>
   }));
 
 /** 体の座標のベクトルを、orientBody と同じ順で回して out に入れる */
-function rotate(out: Vec3, x: number, y: number, z: number, npc: Npc) {
+export function rotate(out: Vec3, x: number, y: number, z: number, npc: Pick<Npc, 'yaw' | 'pitch' | 'roll'>) {
   const cosRoll = Math.cos(npc.roll);
   const sinRoll = Math.sin(npc.roll);
   const up = y * cosRoll - z * sinRoll;

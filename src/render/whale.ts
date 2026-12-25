@@ -6,7 +6,7 @@ import { HEAD_PIVOT, type Individual } from '../whale/individual';
 import type { Lod, WhaleMeshData } from '../whale/buildMesh';
 import type { WhaleMeshes } from '../whale/loadMesh';
 import { bladeFrame, type FinKind } from '../whale/shape';
-import { PALETTES, skinGlsl, type Palette, type Rgb } from '../whale/skin';
+import { mouthGlsl, PALETTES, skinGlsl, type Palette, type Rgb } from '../whale/skin';
 import { shapeOf, SPECIES, SPECIES_IDS, type SpeciesId } from '../whale/species';
 import { tuskAxis } from '../whale/tusk';
 import { COMMON } from './glsl';
@@ -31,7 +31,7 @@ export interface WhaleInstance {
   opacity: number;
   /** 指定しないと距離で粗さを選ぶ */
   lod?: Exclude<Lod, 'lowPoly'>;
-  /** 口を開ける、体をひねる、光る、尾を上げる仕草のための値。まだ使っていない */
+  /** [口の開き, 牙の光, 未使用, 未使用] */
   extra?: [number, number, number, number];
 }
 
@@ -91,7 +91,7 @@ export function lodFor(distance: number, length: number, previous?: Lod): 'near'
   return 'far';
 }
 
-const vertexShader = /* glsl */ `
+const vertexShader = (species: SpeciesId) => /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
 uniform float bodyLength;
@@ -108,12 +108,7 @@ flat out vec4 vTraits;
 flat out float vOpacity;
 out float vFinEdge;
 
-#if SPECIES == 0
-float mouthLine(float s) {
-  return s < .15 ? mix(-.003, -.008, s / .15) : mix(-.008, -.046, clamp((s - .15) / .082, 0., 1.));
-}
-#endif
-
+${mouthGlsl(species)}
 vec3 turn(vec4 r, vec3 v) { return v + 2. * cross(r.xyz, cross(r.xyz, v) + r.w * v); }
 
 void main() {
@@ -137,11 +132,11 @@ void main() {
 #if SPECIES == 0
   if (iExtra.x > 0.) {
     float s = .5 - p.x / L, y = p.y / L;
-    float lip = mouthLine(s);
+    float lip = mouthAt(s, y).y;
     // 下あごは口の角を軸に下がり、のどは下と横へ膨らむ
     float jaw = (1. - smoothstep(lip - .004, lip + .004, y)) * (1. - smoothstep(.2, .25, s));
     float a = -.6 * iExtra.x * jaw;
-    vec2 hinge = vec2(.5 - .232, -.046) * L;
+    vec2 hinge = vec2(.5 - MOUTH[4].x, MOUTH[4].y) * L;
     vec2 d = p.xy - hinge;
     p.xy = hinge + vec2(cos(a) * d.x - sin(a) * d.y, sin(a) * d.x + cos(a) * d.y);
     float pouch = iExtra.x * smoothstep(.08, .24, s) * (1. - smoothstep(.3, .56, s)) * (1. - smoothstep(lip - .045, lip, y));
@@ -285,13 +280,18 @@ void main() {
   if (vExtra.x > 0.) {
     // 開いた口の中は暗く、ひげ板の筋が並ぶ
     float s = .5 - q.x;
-    float lip = s < .15 ? mix(-.003, -.008, s / .15) : mix(-.008, -.046, clamp((s - .15) / .082, 0., 1.));
+    float lip = mouthAt(s, q.y).y;
     float inside = (1. - smoothstep(.004, .007, abs(q.y - lip))) * (1. - smoothstep(.22, .235, s)) * smoothstep(0., .15, vExtra.x);
+    #if STYLE == 1
+    // 面の粗い画風に筋を描くと、面の境でのこぎりの歯のように見える
+    vec3 baleen = vec3(.12, .08, .07);
+#else
     vec3 baleen = mix(vec3(.05, .02, .025), vec3(.3, .24, .2), step(.5, fract(s * 150.)));
+#endif
     color = mix(color, baleen * (sunColor * .6 + ambientColor), inside);
   }
 #endif
-  color += ECHO_COLOR * echoBand(vWorld) * (.15 + 1.6 * pow(clamp(1. - dot(N, V), 0., 1.), 2.));
+  color += ECHO_COLOR * echoBand(vWorld) * (.4 + 2.4 * pow(clamp(1. - dot(N, V), 0., 1.), 2.));
   color = mix(color, vec3(.3, .9, 1.) * 1.8, vExtra.y * step(.5, vFin.w));
   float kept = riftKept(vWorld);
   outColor = vec4(applyFog(color, vWorld) + riftGlow(kept), 1);
@@ -337,7 +337,7 @@ function materialFor(lighting: Lighting, style: StyleId, species: SpeciesId, var
       midColor: color(palette.mid),
       scarColor: color(palette.scar),
     },
-    vertexShader,
+    vertexShader: vertexShader(species),
     fragmentShader: fragmentShader(species),
   });
 }

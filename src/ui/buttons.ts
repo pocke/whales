@@ -57,14 +57,20 @@ function createButton(spec: ButtonSpec, bindHold: BindHold) {
   }
   if ('down' in spec) {
     button.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
       // 指が外へ出ても、離したことがこのボタンに届くようにする。合成したイベントでは例外になる
       try {
         button.setPointerCapture(event.pointerId);
       } catch {}
       spec.down();
     });
-    button.addEventListener('pointerup', () => spec.up());
+    button.addEventListener('pointerup', ({ clientX, clientY }) => {
+      // ほかのボタンと同じく、外で離したら押さなかったことにする
+      if (button.contains(document.elementFromPoint(clientX, clientY))) spec.up();
+      else spec.cancel();
+    });
     button.addEventListener('pointercancel', () => spec.cancel());
+    button.addEventListener('lostpointercapture', () => spec.cancel());
     // キーボードで押したときは pointer のイベントが出ない
     button.addEventListener('click', (event) => {
       if (event.detail !== 0) return;

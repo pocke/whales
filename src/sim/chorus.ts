@@ -153,7 +153,7 @@ export function callOut(chorus: Chorus, herd: Herd, around: Surroundings, seed: 
   chorus.sounds.push({ species: player.species, kind: 'call', position: copy(player), seed, follow: player });
   addRing(chorus, 'call', herd.time, player, player.length, player);
   // 返事を待っている間の呼び直しで、返事を増やさない
-  if (!chorus.pending.some((p) => p.toPlayer && !p.greeting)) invite(chorus, herd, around);
+  if (!chorus.pending.some((p) => p.toPlayer && !p.greeting && p.kind !== 'song')) invite(chorus, herd, around);
   return true;
 }
 
@@ -179,9 +179,9 @@ export function singOut(chorus: Chorus, herd: Herd, around: Surroundings, seed: 
   const { player } = around;
   chorus.sounds.push({ species: 'humpback', kind: 'song', position: copy(player), seed, follow: player, variation: chorus.songs++ });
   addRing(chorus, 'call', herd.time, player, player.length, player);
-  const heard = herd.pods.filter(
-    (pod) => pod.species === 'humpback' && !pod.leaving && distanceTo(pod.position, player) < VOICES.humpback.range,
-  );
+  const heard = herd.pods
+    .filter((pod) => pod.species === 'humpback' && !pod.leaving && distanceTo(pod.position, player) < VOICES.humpback.range)
+    .sort((a, b) => distanceTo(a.position, player) - distanceTo(b.position, player));
   for (const pod of heard.slice(0, MAX_ANSWERS)) {
     const npc = pod.whales[Math.floor(chorus.random() * pod.whales.length)];
     const at = herd.time + between(chorus, [6, 12]) + distanceTo(npc.position, player) / SOUND_SPEED;

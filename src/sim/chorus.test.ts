@@ -193,5 +193,26 @@ describe('calling', () => {
     chorus.sounds.length = 0;
     expect(listen(chorus, herd, around, 30)).toEqual([]);
   });
+
+  it('still answers a call made while a song is awaited', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'humpback', 900);
+    chorus.turns.set(pod, Infinity);
+    singOut(chorus, herd, around, 7);
+    callOut(chorus, herd, around, 7);
+    expect(chorus.pending.map((p) => p.kind)).toContain('reply');
+  });
+
+  it('is answered by the nearest pods first', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'humpback', 300);
+    const moved = (by: number) => ({
+      ...pod,
+      position: { ...pod.position, x: pod.position.x + by },
+      whales: pod.whales.map((w) => ({ ...w, position: { ...w.position, x: w.position.x + by } })),
+    });
+    const far = [900, 800, 700, 600].map(moved);
+    herd.pods = [...far, pod];
+    singOut(chorus, herd, around, 7);
+    expect(chorus.pending.map((p) => p.pod)).toContain(pod);
+  });
 });
 

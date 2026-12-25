@@ -15,10 +15,10 @@ export interface Gesture {
   at(progress: number): Partial<Pose>;
 }
 
-/** 体ごとに 1 つ。体はプレイヤーの状態や Npc など、何でもよい */
 /** プレイヤーの体を指す鍵。NPC は Npc そのものを鍵にする */
 export const PLAYER_BODY = {};
 
+/** 体ごとに 1 つ。体は PLAYER_BODY や Npc など、何でもよい */
 export type Gestures = WeakMap<object, { gesture: Gesture; start: number }>;
 
 export const createGestures = (): Gestures => new WeakMap();
@@ -42,7 +42,7 @@ export function poseAt(
 }
 
 /** 進む向きの周りに、体を回しながら 1 周する */
-export const spiral = (radius = 9, duration = 5): Gesture => ({
+export const spiral = (radius = 5, duration = 5): Gesture => ({
   duration,
   at(progress) {
     const angle = 2 * Math.PI * smoothstep(progress);

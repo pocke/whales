@@ -25,6 +25,10 @@ export function createTapHold(actions: TapHoldActions) {
     /** 毎フレーム呼ぶ */
     step(dt: number) {
       if (held === null) return;
+      if (!actions.holds()) {
+        held = null;
+        return;
+      }
       held += dt;
       if (held < HOLD_SECONDS) return;
       held = null;

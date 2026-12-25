@@ -32,6 +32,8 @@ describe('gestures', () => {
     startGesture(gestures, body, spiral(), 0);
     const half = poseAt(gestures, body, spiral().duration / 2);
     expect(Math.abs(half.roll)).toBeGreaterThan(2.5);
-    expect(half.up).toBeGreaterThan(10);
+    expect(half.up).toBeGreaterThan(6);
+    // 後ろから追うカメラの画面から出ない高さ
+    expect(half.up).toBeLessThan(11);
   });
 });

@@ -66,7 +66,15 @@ const surroundings = createSurroundings(player.length, player.species);
 const chorus = createChorus(Number(query.get('herd') ?? Date.now()));
 // 夜空の演出 (sky) は、空の担当の分が入ってからつなぐ
 const ability = createAbilityControls({
-  context: { world, herd, around: surroundings, sky: undefined },
+  context: {
+    world,
+    herd,
+    around: surroundings,
+    sky: undefined,
+    get tusk() {
+      return player.tusk;
+    },
+  },
   chorus,
   isPlaying: () => screen.name === 'playing',
   voice: () => choice.seed,

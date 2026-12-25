@@ -35,6 +35,19 @@ describe('a key or a button which may be held', () => {
     expect(tap).toHaveBeenCalledOnce();
   });
 
+  it('forgets a hold which has lost its meaning on the way', () => {
+    const tap = vi.fn();
+    const hold = vi.fn();
+    let holds = true;
+    const button = createTapHold({ tap, hold, holds: () => holds });
+    button.down();
+    holds = false;
+    button.step(HOLD_SECONDS * 2);
+    button.up();
+    expect(hold).not.toHaveBeenCalled();
+    expect(tap).not.toHaveBeenCalled();
+  });
+
   it('does nothing when it is cancelled', () => {
     const { tap, hold, button } = setup();
     button.down();

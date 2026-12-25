@@ -1,9 +1,10 @@
 import type { SpeciesId } from '../whale/species';
-import { addCloud, cloudsNear, placedPuff, removeCloud, setCloudStrength, WIND, type Puff } from './clouds';
+import { addCloud, cloudsNear, placedPuff, PUFF_SQUASH, removeCloud, setCloudStrength, WIND, type Puff } from './clouds';
 import type { Vec3 } from './flight';
 import { createGestures, PLAYER_BODY, spiral, startGesture, twist, type Gestures } from './gesture';
 import type { Herd, Surroundings } from './herd';
 import { createRandom, smoothstep } from './math';
+import { rotate } from './spouts';
 import type { World } from './world';
 
 /** 空の担当が用意する、夜空の演出 */
@@ -17,6 +18,8 @@ export interface AbilityContext {
   herd: Herd;
   around: Surroundings;
   sky: NightShow | undefined;
+  /** 牙の長さの割合 (0〜1)。牙が無ければ 0 */
+  tusk: number;
 }
 
 /** 特技で飛ぶ粒。位置は絶対座標で、from から to へ進む */
@@ -58,6 +61,8 @@ export interface Abilities {
   duration: number;
   /** 特技で作った雲の id。古いものから消す */
   breaths: string[];
+  /** 飲みかけの雲の id */
+  swallowing: string | undefined;
   rings: string[];
   tasks: Task[];
   random: () => number;
@@ -74,6 +79,8 @@ const RING_RADIUS = 45;
 const RING_AHEAD = 260;
 const MAX_RINGS = 3;
 const RING_BUBBLES = 64;
+/** 写実の画風では輪の雲が形にならないので、輪をくぐるまで泡の粒を残す */
+const RING_BUBBLE_SECONDS = 22;
 const MAX_BREATHS = 12;
 /** 仲間が 1 頭ずつ遅れてひねる間隔 (秒) */
 const TWIST_DELAY = 0.35;
@@ -95,16 +102,20 @@ export const createAbilities = (seed: number): Abilities => ({
   start: -Infinity,
   duration: 0,
   breaths: [],
+  swallowing: undefined,
   rings: [],
   tasks: [],
   random: createRandom(seed),
 });
 
-/** 体の前 ahead、上 up、右 right の位置 */
+/** 体の傾きに沿った、前 ahead、上 up、右 right の位置 */
 function beside({ player }: Surroundings, ahead: number, up: number, right: number): Vec3 {
-  const cos = Math.cos(player.yaw);
-  const sin = Math.sin(player.yaw);
-  return { x: player.x + cos * ahead - sin * right, y: player.y + up, z: player.z + sin * ahead + cos * right };
+  const at = { x: 0, y: 0, z: 0 };
+  rotate(at, ahead, up, right, player);
+  at.x += player.x;
+  at.y += player.y;
+  at.z += player.z;
+  return at;
 }
 
 function emit(
@@ -146,15 +157,18 @@ function after(abilities: Abilities, time: number, run: Task['run']): void {
   abilities.tasks.push({ at: time, run });
 }
 
-/** 口の先にある雲。特技で吐いた雲は吸い直さない */
-function cloudAtMouth(abilities: Abilities, { world }: AbilityContext, mouth: Vec3) {
+/** 口の先にある雲。体より後ろの雲と、特技で吐いた雲は吸わない */
+function cloudAtMouth(abilities: Abilities, { world, around }: AbilityContext, mouth: Vec3) {
   const at = toCloud(world, mouth);
+  const body = toCloud(world, around.player);
+  const ahead = { x: Math.cos(around.player.yaw), z: Math.sin(around.player.yaw) };
   let best: { id: string; center: Vec3; puffs: Puff[]; distance: number } | undefined;
   for (const { cloud, strength } of cloudsNear(world.clouds, at.x, at.z, SWALLOW_REACH)) {
     if (abilities.breaths.includes(cloud.id)) continue;
     const puffs = cloud.puffs.map((puff) => placedPuff(cloud, puff, strength));
     for (const puff of puffs) {
-      const distance = Math.hypot(puff.x - at.x, puff.y - at.y, puff.z - at.z) - puff.radius;
+      if ((puff.x - body.x) * ahead.x + (puff.z - body.z) * ahead.z <= 0) continue;
+      const distance = Math.hypot(puff.x - at.x, (puff.y - at.y) / PUFF_SQUASH, puff.z - at.z) - puff.radius;
       if (distance < SWALLOW_REACH && (!best || distance < best.distance)) {
         best = { id: cloud.id, center: puff, puffs, distance };
       }
@@ -168,11 +182,15 @@ function swallow(abilities: Abilities, context: AbilityContext, time: number): v
   const { length } = around.player;
   const found = cloudAtMouth(abilities, context, beside(around, length * 0.5, 0, 0));
   if (!found) return;
+  abilities.swallowing = found.id;
   const drift = () => ({ x: WIND.x * context.world.clock.weatherSeconds, z: WIND.z * context.world.clock.weatherSeconds });
   for (let step = 0; step < 5; step++) {
     after(abilities, time + 0.8 + step * 0.45, ({ world, herd, around }) => {
       setCloudStrength(world.clouds, found.id, 1 - (step + 1) / 5);
-      if (step === 4) removeCloud(world.clouds, found.id);
+      if (step === 4) {
+        removeCloud(world.clouds, found.id);
+        abilities.swallowing = undefined;
+      }
       const mouth = beside(around, length * 0.42, -length * 0.04, 0);
       const { x, z } = drift();
       for (let i = 0; i < 24; i++) {
@@ -199,7 +217,8 @@ function swallow(abilities: Abilities, context: AbilityContext, time: number): v
   for (let step = 0; step < 6; step++) {
     after(abilities, time + 5 + step * 0.6, ({ world, around }) => {
       for (const side of [-1, 1]) {
-        const tail = beside(around, -length * 1.2, -length * 0.12, side * length * 0.3);
+        // 後ろから追うカメラが突っ込まないように、横と下へ外す
+        const tail = beside(around, -length * 1.2, -length * 0.7, side * length * 1.6);
         const at = toCloud(world, tail);
         const puffs = Array.from({ length: 7 }, (_, i) => {
           const back = i * 4;
@@ -239,17 +258,18 @@ function bubble(abilities: Abilities, _: AbilityContext, time: number): void {
     });
     const id = addCloud(world.clouds, { x: center.x, z: center.z, base: center.y - RING_RADIUS - 10, puffs });
     keep(world, abilities.rings, id, MAX_RINGS);
-    const middle = beside(around, RING_AHEAD, RING_RADIUS * 0.2, 0);
     for (let i = 0; i < RING_BUBBLES; i++) {
-      after(abilities, time + gesture.duration + (i / RING_BUBBLES) * 1.5, ({ herd }) => {
+      after(abilities, time + gesture.duration + (i / RING_BUBBLES) * 1.5, ({ world, herd }) => {
         const angle = (i / RING_BUBBLES) * 2 * Math.PI;
         const side = Math.cos(angle) * RING_RADIUS;
-        const at = {
-          x: middle.x - Math.sin(yaw) * side,
-          y: middle.y + Math.sin(angle) * RING_RADIUS,
-          z: middle.z + Math.cos(yaw) * side,
+        const from = {
+          x: center.x + WIND.x * world.clock.weatherSeconds - Math.sin(yaw) * side,
+          y: center.y + Math.sin(angle) * RING_RADIUS,
+          z: center.z + WIND.z * world.clock.weatherSeconds + Math.cos(yaw) * side,
         };
-        emit(abilities, herd.time, 'vapor', at, at, 4.5, 9);
+        const drift = RING_BUBBLE_SECONDS * world.clock.speed;
+        const to = { x: from.x + WIND.x * drift, y: from.y, z: from.z + WIND.z * drift };
+        emit(abilities, herd.time, 'vapor', from, to, 4.5, RING_BUBBLE_SECONDS);
       });
     }
   });
@@ -259,7 +279,7 @@ function click(abilities: Abilities, { around }: AbilityContext, time: number): 
   const { echo } = abilities;
   echo.start = time;
   Object.assign(echo.origin, beside(around, around.player.length * 0.5, 0, 0));
-  Object.assign(echo.direction, { x: Math.cos(around.player.yaw), y: 0, z: Math.sin(around.player.yaw) });
+  rotate(echo.direction, 1, 0, 0, around.player);
 }
 
 const isNight = (hour: number) => hour < 5.5 || hour >= 18.5;
@@ -272,9 +292,10 @@ function shine(abilities: Abilities, context: AbilityContext, time: number): voi
     return;
   }
   for (let at = 0.3; at < 4; at += 0.04) {
-    after(abilities, time + at, ({ herd, around }) => {
+    after(abilities, time + at, ({ herd, around, tusk }) => {
       const { length, speed } = around.player;
-      const tip = beside(around, length * 0.95, 0, 0);
+      // 牙が無ければ、額から出す
+      const tip = beside(around, length * (0.5 + 0.45 * tusk), 0, 0);
       // 粒はその場に残るので、泳いで進む分を足して、牙の周りから後ろへゆっくり流す
       const life = 0.8 + abilities.random() * 0.6;
       const to = beside(
@@ -290,12 +311,15 @@ function shine(abilities: Abilities, context: AbilityContext, time: number): voi
 
 /** 一緒に泳ぐ群れがいれば、少しずつ遅れて同じひねりをする */
 function dance(abilities: Abilities, { herd }: AbilityContext, time: number): void {
-  startGesture(abilities.gestures, PLAYER_BODY, twist(), time);
+  const gesture = twist();
+  startGesture(abilities.gestures, PLAYER_BODY, gesture, time);
   let order = 0;
   for (const pod of herd.pods) {
     if (!pod.company) continue;
-    for (const whale of pod.whales) startGesture(abilities.gestures, whale, twist(), time + ++order * TWIST_DELAY);
+    for (const whale of pod.whales) startGesture(abilities.gestures, whale, gesture, time + ++order * TWIST_DELAY);
   }
+  // ひねっている途中の仲間にもう一度始めると、姿勢が跳ぶ
+  abilities.duration = Math.max(abilities.duration, order * TWIST_DELAY + gesture.duration);
 }
 
 const USE: Record<SpeciesId, (abilities: Abilities, context: AbilityContext, time: number) => void> = {
@@ -306,12 +330,26 @@ const USE: Record<SpeciesId, (abilities: Abilities, context: AbilityContext, tim
   narwhal: shine,
 };
 
+/** 特技の途中で別の種のクジラになったら、やりかけを捨てる */
+function settle(abilities: Abilities, { world, around }: AbilityContext): void {
+  if (abilities.species === around.player.species) return;
+  abilities.species = around.player.species;
+  abilities.tasks = [];
+  abilities.start = -Infinity;
+  abilities.duration = 0;
+  abilities.echo.start = -Infinity;
+  for (const mote of abilities.motes) mote.born = -Infinity;
+  if (abilities.swallowing) removeCloud(world.clouds, abilities.swallowing);
+  abilities.swallowing = undefined;
+  abilities.gestures.delete(PLAYER_BODY);
+}
+
 /** プレイヤーの種の特技を出す。前の特技が終わるまでは出ない */
 export function useAbility(abilities: Abilities, context: AbilityContext): boolean {
+  settle(abilities, context);
   const { time } = context.herd;
   if (time < abilities.start + abilities.duration) return false;
-  const { species } = context.around.player;
-  abilities.species = species;
+  const { species } = abilities;
   abilities.start = time;
   abilities.duration = DURATION[species];
   USE[species](abilities, context, time);
@@ -323,10 +361,13 @@ const hump = (t: number, rise: number, fall: number, end: number) =>
 
 export function stepAbility(abilities: Abilities, context: AbilityContext, dt: number): void {
   if (dt <= 0) return;
+  settle(abilities, context);
   const { time } = context.herd;
-  const due = abilities.tasks.filter((task) => task.at <= time);
-  abilities.tasks = abilities.tasks.filter((task) => task.at > time);
-  for (const task of due) task.run(context);
+  if (abilities.tasks.length > 0) {
+    const due = abilities.tasks.filter((task) => task.at <= time);
+    if (due.length > 0) abilities.tasks = abilities.tasks.filter((task) => task.at > time);
+    for (const task of due) task.run(context);
+  }
 
   const t = time - abilities.start;
   abilities.mouth = abilities.species === 'blue' && t < 5 ? hump(t, 1, 3.5, 5) : 0;
