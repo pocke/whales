@@ -21,6 +21,9 @@ import { wrapAngle } from './sim/math';
 import { createTerrain, SEA_LEVEL } from './sim/terrain';
 import { findStart, overrideStart, placeAt } from './sim/terrainStart';
 import { setHour } from './sim/time';
+import { cameraFloorAt } from './sim/water';
+import { createWaterStage, stepWaterStage } from './sim/waterStage';
+import { waveHeight } from './sim/terrainWaves';
 import { cloudDensityAt, createWorld, stepWorld } from './sim/world';
 import { loadStyle, saveStyle, styleOfKey } from './styleChoice';
 import { createDebugPanel } from './ui/debug';
@@ -55,7 +58,10 @@ let player = individualOf(choice.species, choice.seed);
 const floor = (x: number, z: number) => Math.max(SEA_LEVEL, terrain.height(x, z));
 placeAt(world, overrideStart(findStart(terrain), options, floor));
 /** カメラは原点からの相対座標で床を調べる */
-const cameraFloor = (x: number, z: number) => floor(x + world.origin.x, z + world.origin.z);
+const cameraFloor = (x: number, z: number) => cameraFloorAt(terrain.height(x + world.origin.x, z + world.origin.z), world.whale.position.y);
+/** 泳ぐ床。海の上では海底まで潜れる */
+const seabed = (x: number, z: number) => terrain.height(x, z);
+const water = createWaterStage(seabed);
 if (options.hour !== null) setHour(world.clock, options.hour);
 if (options.speed !== null) world.clock.speed = options.speed;
 if (options.pitch !== null) world.whale.pitch = world.whale.targetPitch = options.pitch;
@@ -237,10 +243,10 @@ function start() {
   meshes.onLoad(() => (needsRender = true));
   const rifts = (stage = createStyleStage({
     renderer,
-    createView: (next) => createPictureBook(() => player, meshes, terrainSource, next, chorus),
+    createView: (next) => createPictureBook(() => player, meshes, terrainSource, next, water, chorus),
     load: (next) => meshes.load(player.species, player.variant, next === 'lowPoly' ? 'lowPoly' : 'near'),
     initial: style,
-    floor,
+    floor: seabed,
     onEvent(event) {
       if (event === 'open') audio.playEffect('riftOpen');
       if (event === 'enter') audio.playEffect('riftPass');
@@ -272,7 +278,7 @@ function start() {
       // 切り替え中も読み捨てる。読まないとマウスの移動が溜まって、操作が戻った瞬間にまとめて効く
       const played = rifts.busy ? IDLE_INPUT : read;
       applyPlayerInput(world.whale, camera, played);
-      stepWorld(world, rifts.drive(world, dt) ?? played, dt, floor);
+      stepWorld(world, rifts.drive(world, dt) ?? played, dt, seabed);
       const cameraInput = { freeLook: played.lookingAround, title: name !== 'playing' && !rifts.busy };
       stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);
       observe(surroundings, world, camera);
@@ -283,6 +289,7 @@ function start() {
       world.whale.position.y += herd.nudge.y;
       world.whale.position.z += herd.nudge.z;
       rifts.step(world, herd, camera, player.length, dt);
+      for (const sound of stepWaterStage(water, world, herd, player.length, dt)) audio.playEffect(sound.name, sound);
       ui.tick(dt);
       needsRender = true;
     } else if (name === 'select') {
@@ -308,7 +315,7 @@ function start() {
       speed: whale.speed,
       altitude: whale.position.y - SEA_LEVEL,
       cloud: cloudDensityAt(world, whale.position),
-      underwater: false,
+      underwater: y < waveHeight(x + origin.x, z + origin.z, world.time),
       hour: world.clock.hour,
       listener: { position: { x: x + origin.x, y, z: z + origin.z }, yaw: camera.yaw + camera.lookYaw },
     });

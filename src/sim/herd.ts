@@ -1,6 +1,7 @@
 import { calfOf, individualOf, type Individual } from '../whale/individual';
 import { DEFAULT_SPECIES, SPECIES, SPECIES_IDS, type SpeciesId } from '../whale/species';
 import { bodyPitch, CEILING, CRUISE_SPEED, type FloorHeight, type Vec3 } from './flight';
+import { leapDue, mayLeap, stepLeap, type LeapBehavior } from './herdLeap';
 import type { World } from './world';
 import { createTrail, ECHO_DELAY, MATCH_SECONDS, recall, slotPosition, stepCompany, type Company, type Trail } from './company';
 import { approach, clamp, createRandom, wrapAngle } from './math';
@@ -63,7 +64,8 @@ export const minimumGap = (a: number, b: number) => (a + b) / 2;
 export type Behavior =
   | { kind: 'swim' }
   /** side は母親の右 (1) か左 (-1)。until に playing が切り替わる */
-  | { kind: 'calf'; mother: Npc; side: 1 | -1; playing: boolean; until: number };
+  | { kind: 'calf'; mother: Npc; side: 1 | -1; playing: boolean; until: number }
+  | LeapBehavior;
 
 /** プレイヤー以外の 1 頭。position は原点の移動に影響されないワールド座標 */
 export interface Npc {
@@ -134,6 +136,8 @@ export interface Herd {
   /** 最後にクジラがプレイヤーの近くにいた時刻 */
   lastEncounter: number;
   random: () => number;
+  /** 海底の高さ。渡すと、クジラが時々海へ潜って跳ねる */
+  seabed?: FloorHeight;
 }
 
 /** プレイヤーとカメラの様子。position はワールド座標 */
@@ -764,7 +768,11 @@ const follow: Steer = (herd, pod, npc, around, dt, floor) => {
   npc.swimStrength = 1;
 };
 
-const STEER: Record<Behavior['kind'], Steer> = { swim, calf: follow };
+const STEER: Record<Behavior['kind'], Steer> = {
+  swim,
+  calf: follow,
+  leap: (_herd, _pod, npc, _around, dt) => stepLeap(npc, dt),
+};
 
 /** 重なった分だけ押し戻す。床や天井の際では上下に押しても戻されるので、水平に押す */
 function push(
@@ -778,12 +786,14 @@ function push(
   limit = Infinity,
 ) {
   const { position } = npc;
+  // 潜っているクジラを床へ持ち上げると、跳ね上がって見える
+  const diving = npc.behavior.kind === 'leap';
   let ox = position.x - x;
   let oy = position.y - y;
   let oz = position.z - z;
   const distance = Math.hypot(ox, oy, oz);
   if (distance >= gap) return;
-  const lowest = lowestAt(floor, position.x, position.z, npc.individual.length);
+  const lowest = diving ? -Infinity : lowestAt(floor, position.x, position.z, npc.individual.length);
   if ((oy < 0 && position.y - lowest < 1) || (oy > 0 && position.y > CEILING - 2)) oy = 0;
   // 上下へは少しずつ押す。大きく押すと、真下や真上へ跳ねて見える
   else if (ox !== 0 || oz !== 0) oy *= 0.3;
@@ -797,7 +807,7 @@ function push(
   position.x += ox * amount;
   position.y += oy * amount;
   position.z += oz * amount;
-  position.y = clamp(position.y, lowestAt(floor, position.x, position.z, npc.individual.length), CEILING - 1);
+  position.y = clamp(position.y, diving ? -Infinity : lowest, CEILING - 1);
 }
 
 /** クジラの体をすり抜けないように、重なりの残りだけプレイヤーを外へ出す量を足す */
@@ -975,7 +985,12 @@ export function stepHerd(herd: Herd, around: Surroundings, dt: number, floor: Fl
   arrangeEncounter(herd, around, floor);
   for (const pod of herd.pods) steerPod(herd, pod, around, dt, floor);
   for (const pod of herd.pods) {
-    for (const npc of pod.whales) STEER[npc.behavior.kind](herd, pod, npc, around, dt, floor);
+    for (const npc of pod.whales) {
+      if (herd.seabed && mayLeap(pod, npc) && leapDue(npc, herd.time, dt, around.player, herd.seabed)) {
+        npc.behavior = { kind: 'leap', phase: 'dive', vy: 0, time: 0 };
+      }
+      STEER[npc.behavior.kind](herd, pod, npc, around, dt, floor);
+    }
   }
   separate(herd, around, dt, floor);
   easeNudge(herd, around, dt);
