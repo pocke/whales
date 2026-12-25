@@ -11,7 +11,7 @@ import { watchInputMode } from './input/mode';
 import { createTouchInput, mergeInputs } from './input/touch';
 import { cloudBaker } from './render/cloudBaker';
 import { createPictureBook } from './render/pictureBook';
-import { callOut, createChorus, stepChorus } from './sim/chorus';
+import { callOut, createChorus, hush, passSong, stepChorus } from './sim/chorus';
 import { createRenderer } from './render/renderer';
 import { STYLES, type StyleId } from './render/style';
 import { createStyleStage } from './render/styleStage';
@@ -171,9 +171,17 @@ function closePhoto() {
   if (mode.current !== 'touch' && !playingUnlocked && input.canLockPointer) void input.requestLock();
 }
 
+/** 群れの時間が止まる画面に移った時刻 (ミリ秒) */
+let pausedAt: number | null = null;
+
 const dispatch = (event: ScreenEvent) => {
   const previous = screen.name;
   screen = nextScreen(screen, event);
+  if (screen.name !== 'playing' && screen.name !== 'sleeping') pausedAt ??= performance.now();
+  else if (pausedAt !== null) {
+    passSong(chorus, (performance.now() - pausedAt) / 1000);
+    pausedAt = null;
+  }
   if (screen.name === 'menu' && previous === 'playing') menuOpened = performance.now();
   if (screen.name === 'select') {
     preview = { camera: createCamera(world.whale, camera.scale), seconds: 0 };
@@ -206,6 +214,10 @@ createSharing(storage, () => sceneOf(world, terrainSeed, shownStyle, choice));
 let held = shared !== null;
 
 const chooseWhale = (next: Choice) => {
+  if (next.species !== choice.species || next.seed !== choice.seed) {
+    relayVoices.silence(surroundings.player);
+    hush(chorus);
+  }
   choice = next;
   saveChoice(storage, choice);
   const individual = individualOf(choice.species, choice.seed);

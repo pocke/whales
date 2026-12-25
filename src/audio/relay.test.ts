@@ -25,4 +25,18 @@ describe('relaying the voices', () => {
     relay([], 0.1);
     expect(playing.setPosition).toHaveBeenCalledTimes(1);
   });
+
+  it('stops the voices which follow a whale that is gone', () => {
+    const [old, other] = [handle(), handle()];
+    const handles = [old, other];
+    const relay = createRelay({ playCall: () => handles.shift()! });
+    const player = { x: 0, y: 0, z: 0 };
+    const sound = { species: 'humpback' as const, kind: 'song' as const, seed: 1, position: { ...player } };
+    relay([{ ...sound, follow: player }, { ...sound, follow: { ...player } }], 0.1);
+    relay.silence(player);
+    relay([], 0.1);
+    expect(old.stop).toHaveBeenCalled();
+    expect(old.setPosition).not.toHaveBeenCalled();
+    expect(other.stop).not.toHaveBeenCalled();
+  });
 });

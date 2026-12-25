@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { whaleCall } from '../audio/calls';
 import type { SpeciesId } from '../whale/species';
-import { callOut, createChorus, PLAYER_CALL_INTERVAL, singOut, SONG_REST, stepChorus, VOICES, type Chorus, type Sound } from './chorus';
+import { callOut, passSong, createChorus, PLAYER_CALL_INTERVAL, singOut, SONG_REST, stepChorus, VOICES, type Chorus, type Sound } from './chorus';
 import { createHerd, createSurroundings, stepHerd, type Herd, type Surroundings } from './herd';
 
 const DT = 1 / 20;
+/** どの歌よりも長い秒数 */
+const LONGEST_SONG = 70;
 
 /** 指定の種の群れだけを残し、プレイヤーから distance の位置に置く */
 function scene(species: SpeciesId, player: SpeciesId, distance: number) {
@@ -149,6 +152,79 @@ describe('calling', () => {
     for (const sound of heard) expect(pod.whales.map((w) => w.position)).toContain(sound.follow);
   });
 
+  it('makes no other voice for the player while their song goes on', () => {
+    const { herd, around, chorus } = scene('humpback', 'humpback', 5000);
+    singOut(chorus, herd, around, 7);
+    const length = whaleCall('humpback', 'song', 7, 0).duration;
+    herd.time += length - 1;
+    expect(callOut(chorus, herd, around, 7)).toBe(false);
+    expect(singOut(chorus, herd, around, 7)).toBe(false);
+    herd.time += 1.1;
+    expect(callOut(chorus, herd, around, 7)).toBe(true);
+  });
+
+  it('keeps a singing humpback from calling over its own song', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'blue', 300);
+    pod.whales = pod.whales.slice(0, 1);
+    const heard = listen(chorus, herd, around, 1800);
+    const songs = heard.filter((sound) => sound.kind === 'song');
+    expect(songs.length).toBeGreaterThan(1);
+    for (const song of songs) {
+      const end = song.at + whaleCall('humpback', 'song', song.seed, song.variation!).duration;
+      expect(heard.filter((sound) => sound.at > song.at && sound.at < end)).toEqual([]);
+    }
+  });
+
+  it('does not let the player start a song over their own call', () => {
+    const { herd, around, chorus } = scene('humpback', 'humpback', 5000);
+    callOut(chorus, herd, around, 7);
+    const length = whaleCall('humpback', 'call', 7).duration;
+    herd.time += length - 0.1;
+    expect(singOut(chorus, herd, around, 7)).toBe(false);
+    herd.time += 0.2;
+    expect(singOut(chorus, herd, around, 7)).toBe(true);
+  });
+
+  it('does not have a humpback start a song over its own call', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'blue', 60);
+    pod.whales = pod.whales.slice(0, 1);
+    chorus.turns.set(pod, Infinity);
+    pod.company = { slot: { x: 0, y: 0, z: 0 }, strayed: 0 };
+    expect(listen(chorus, herd, around, 5).map((sound) => sound.kind)).toContain('reply');
+    pod.company = { slot: { x: 0, y: 0, z: 0 }, strayed: 0 };
+    chorus.greeted.delete(pod);
+    let replied = false;
+    for (let i = 0; i < 100 && !replied; i++) replied = listen(chorus, herd, around, DT).length > 0;
+    expect(replied).toBe(true);
+    for (let i = 0; i < 20; i++) {
+      chorus.turns.set(pod, herd.time);
+      chorus.nextSong = 0;
+      chorus.sounds.length = 0;
+      stepChorus(chorus, herd, around, DT);
+      expect(chorus.sounds.filter((sound) => sound.kind === 'song')).toEqual([]);
+    }
+  });
+
+  it('has another of the pod reply when the one picked is singing', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'blue', 60);
+    const [first, second] = pod.whales;
+    pod.whales = [first, second];
+    chorus.turns.set(pod, Infinity);
+    pod.company = { slot: { x: 0, y: 0, z: 0 }, strayed: 0 };
+    const nearest = [first, second].sort((a, b) => a.position.x - b.position.x)[0];
+    const other = nearest === first ? second : first;
+    chorus.singing.set(nearest, Infinity);
+    const heard = listen(chorus, herd, around, 20);
+    expect(heard.map((sound) => sound.follow)).toEqual([other.position]);
+  });
+
+  it('counts the time away from the game towards the song of the player', () => {
+    const { herd, around, chorus } = scene('humpback', 'humpback', 5000);
+    singOut(chorus, herd, around, 7);
+    passSong(chorus, whaleCall('humpback', 'song', 7, 0).duration);
+    expect(callOut(chorus, herd, around, 7)).toBe(true);
+  });
+
   it('has no song from the other species', () => {
     const { herd, around, chorus } = scene('orca', 'blue', 300);
     expect(listen(chorus, herd, around, 1800).some((s) => s.kind === 'song')).toBe(false);
@@ -207,6 +283,7 @@ describe('calling', () => {
     const { herd, around, chorus, pod } = scene('humpback', 'humpback', 900);
     chorus.turns.set(pod, Infinity);
     singOut(chorus, herd, around, 7);
+    herd.time += LONGEST_SONG;
     callOut(chorus, herd, around, 7);
     expect(chorus.pending.map((p) => p.kind)).toContain('reply');
   });

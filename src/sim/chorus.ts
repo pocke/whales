@@ -1,3 +1,4 @@
+import { whaleCall } from '../audio/calls';
 import type { SpeciesId } from '../whale/species';
 import type { Vec3 } from './flight';
 import type { Herd, Npc, Pod, Surroundings } from './herd';
@@ -80,6 +81,12 @@ export interface Chorus {
   nextSong: number;
   nextPlayerSong: number;
   songs: number;
+  /** 歌っている個体が、歌い終わる時刻 */
+  singing: WeakMap<Npc, number>;
+  /** 鳴いたり返事をしたりした個体が、その声を終える時刻 */
+  calling: WeakMap<Npc, number>;
+  playerCallEnd: number;
+  playerSongEnd: number;
   /** プレイヤーを迎えたことを知らせ済みの群れ */
   greeted: WeakSet<Pod>;
   turns: WeakMap<Pod, number>;
@@ -100,6 +107,10 @@ export const createChorus = (seed: number): Chorus => ({
   nextSong: 0,
   nextPlayerSong: 0,
   songs: 0,
+  singing: new WeakMap(),
+  calling: new WeakMap(),
+  playerCallEnd: 0,
+  playerSongEnd: 0,
   greeted: new WeakSet(),
   turns: new WeakMap(),
   random: createRandom(seed),
@@ -108,6 +119,23 @@ export const createChorus = (seed: number): Chorus => ({
 const between = (chorus: Chorus, [low, high]: [number, number]) => low + chorus.random() * (high - low);
 
 const voiceSeed = (npc: Npc) => Math.floor(npc.individual.pattern * 2 ** 30);
+
+const voiceEnd = (herd: Herd, species: SpeciesId, kind: Sound['kind'], seed: number, variation?: number) =>
+  herd.time + whaleCall(species, kind, seed, variation).duration;
+
+const isSinging = (chorus: Chorus, herd: Herd, npc: Npc) => herd.time < (chorus.singing.get(npc) ?? 0);
+
+const isCalling = (chorus: Chorus, herd: Herd, npc: Npc) => herd.time < (chorus.calling.get(npc) ?? 0);
+
+/** ゲームの外にいる間も歌は鳴り進むので、その秒数ぶん早く歌い終える */
+export function passSong(chorus: Chorus, seconds: number): void {
+  chorus.playerSongEnd -= seconds;
+}
+
+/** クジラを選び直したら、次のクジラはすぐ鳴ける */
+export function hush(chorus: Chorus): void {
+  chorus.playerCallEnd = chorus.playerSongEnd = 0;
+}
 
 const distanceTo = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
@@ -147,9 +175,10 @@ function invite(chorus: Chorus, herd: Herd, around: Surroundings): void {
 
 /** プレイヤーが鳴く。前の声からすぐは鳴かない */
 export function callOut(chorus: Chorus, herd: Herd, around: Surroundings, seed: number): boolean {
-  if (herd.time < chorus.nextCall) return false;
+  if (herd.time < Math.max(chorus.nextCall, chorus.playerSongEnd)) return false;
   chorus.nextCall = herd.time + PLAYER_CALL_INTERVAL;
   const { player } = around;
+  chorus.playerCallEnd = voiceEnd(herd, player.species, 'call', seed);
   chorus.sounds.push({ species: player.species, kind: 'call', position: copy(player), seed, follow: player });
   addRing(chorus, 'call', herd.time, player, player.length, player);
   // 返事を待っている間の呼び直しで、返事を増やさない
@@ -174,10 +203,12 @@ function greet(chorus: Chorus, herd: Herd, around: Surroundings): void {
 
 /** プレイヤーのザトウが長い歌を歌う。聞こえるザトウの群れは歌で応える */
 export function singOut(chorus: Chorus, herd: Herd, around: Surroundings, seed: number): boolean {
-  if (herd.time < chorus.nextPlayerSong) return false;
+  if (herd.time < Math.max(chorus.nextPlayerSong, chorus.playerCallEnd, chorus.playerSongEnd)) return false;
   chorus.nextPlayerSong = herd.time + PLAYER_SONG_INTERVAL;
   const { player } = around;
-  chorus.sounds.push({ species: 'humpback', kind: 'song', position: copy(player), seed, follow: player, variation: chorus.songs++ });
+  const variation = chorus.songs++;
+  chorus.playerSongEnd = voiceEnd(herd, 'humpback', 'song', seed, variation);
+  chorus.sounds.push({ species: 'humpback', kind: 'song', position: copy(player), seed, follow: player, variation });
   addRing(chorus, 'call', herd.time, player, player.length, player);
   const heard = herd.pods
     .filter((pod) => pod.species === 'humpback' && !pod.leaving && distanceTo(pod.position, player) < VOICES.humpback.range)
@@ -190,10 +221,19 @@ export function singOut(chorus: Chorus, herd: Herd, around: Surroundings, seed: 
   return true;
 }
 
-function utter(chorus: Chorus, herd: Herd, around: Surroundings, { npc, pod, toPlayer, kind, greeting }: Pending): void {
+function utter(chorus: Chorus, herd: Herd, around: Surroundings, pending: Pending): void {
+  const { pod, toPlayer, kind, greeting } = pending;
+  const free = (whale: Npc) => !isSinging(chorus, herd, whale) && (kind !== 'song' || !isCalling(chorus, herd, whale));
+  const npc = free(pending.npc) ? pending.npc : pod.whales.find(free);
+  if (!npc) return;
   const { player } = around;
   const sound: Sound = { species: pod.species, kind, position: copy(npc.position), seed: voiceSeed(npc), follow: npc.position };
-  if (kind === 'song') sound.variation = chorus.songs++;
+  if (kind === 'song') {
+    sound.variation = chorus.songs++;
+    chorus.singing.set(npc, voiceEnd(herd, pod.species, kind, sound.seed, sound.variation));
+  } else {
+    chorus.calling.set(npc, voiceEnd(herd, pod.species, kind, sound.seed));
+  }
   chorus.sounds.push(sound);
   addRing(chorus, toPlayer ? 'reply' : 'distant', herd.time, npc.position, npc.individual.length, npc.position);
   if (!toPlayer) return;
@@ -204,14 +244,10 @@ function utter(chorus: Chorus, herd: Herd, around: Surroundings, { npc, pod, toP
 
 function sing(chorus: Chorus, herd: Herd, npc: Npc): void {
   chorus.nextSong = herd.time + SONG_REST + chorus.random() * SONG_REST;
-  chorus.sounds.push({
-    species: 'humpback',
-    kind: 'song',
-    position: copy(npc.position),
-    seed: voiceSeed(npc),
-    follow: npc.position,
-    variation: chorus.songs++,
-  });
+  const seed = voiceSeed(npc);
+  const variation = chorus.songs++;
+  chorus.singing.set(npc, voiceEnd(herd, 'humpback', 'song', seed, variation));
+  chorus.sounds.push({ species: 'humpback', kind: 'song', position: copy(npc.position), seed, follow: npc.position, variation });
   addRing(chorus, 'distant', herd.time, npc.position, npc.individual.length, npc.position);
 }
 
@@ -225,7 +261,9 @@ function converse(chorus: Chorus, herd: Herd, around: Surroundings): void {
     chorus.turns.set(pod, herd.time + between(chorus, every));
     if (pod.leaving || distanceTo(pod.position, around.player) > range) continue;
     const caller = pod.whales[Math.floor(chorus.random() * pod.whales.length)];
-    if (pod.species === 'humpback' && herd.time >= chorus.nextSong && chorus.random() < SONG_CHANCE) {
+    if (isSinging(chorus, herd, caller)) continue;
+    const maySing = pod.species === 'humpback' && herd.time >= chorus.nextSong && !isCalling(chorus, herd, caller);
+    if (maySing && chorus.random() < SONG_CHANCE) {
       sing(chorus, herd, caller);
       continue;
     }
