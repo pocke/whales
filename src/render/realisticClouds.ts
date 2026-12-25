@@ -236,7 +236,6 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
   let baking = false;
   let built = false;
 
-  /** 焼き上がるまでは、前の地図を使い続ける */
   function updateVolume(x: number, z: number) {
     if (baking || !outdated(x, z, world.clouds.revision, performance.now() / 1000)) return;
     baking = true;
@@ -304,6 +303,7 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
   let world: World;
   let valid = false;
   let listening = false;
+  let compiled = false;
 
   return {
     object: new THREE.Group(),
@@ -323,6 +323,14 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
       const x = view.position.x + offset.x;
       const z = view.position.z + offset.z;
       updateVolume(x, z);
+      if (!compiled) {
+        compiled = true;
+        // 地図が届いた後の最初の描画でコンパイルすると、そのフレームが止まる。出力先でプログラムが変わるので合わせる
+        for (const [scene, target] of [[marchScene, raw], [resolveScene, next], [compositeScene, output]] as const) {
+          renderer.setRenderTarget(target);
+          void renderer.compileAsync(scene, screen);
+        }
+      }
       if (!built || !noiseReady()) return source.texture;
       march.volumeCorner.value.set(volumeCenter.x - VOLUME.size / 2 - offset.x, volumeCenter.z - VOLUME.size / 2 - offset.z);
       // 大きい方の周期で割った余りにすると、どちらのノイズもずれない
@@ -366,6 +374,7 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
       composite.cloudInfo.value = history.textures[1]!;
       renderer.setRenderTarget(output);
       renderer.render(compositeScene, screen);
+      document.body.dataset.clouds = 'drawn';
       return output.texture;
     },
   };
