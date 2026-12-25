@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { daylight, moonDirection, sunDirection } from './timeLight';
+import { CELESTIAL_POLE, daylight, moonDirection, starAngle, sunDirection } from './timeLight';
 
 const length = (v: { x: number; y: number; z: number }) => Math.hypot(v.x, v.y, v.z);
 
@@ -60,5 +60,32 @@ describe('daylight', () => {
 
   it('never lights from below', () => {
     for (let hour = 0; hour < 24; hour += 0.1) expect(daylight(hour, false).lightDirection.y).toBeGreaterThan(0);
+  });
+});
+
+describe('stars', () => {
+  // 天の北極まわりに angle だけ回す
+  const rotate = (v: { x: number; y: number; z: number }, angle: number) => {
+    const k = CELESTIAL_POLE;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const along = (k.x * v.x + k.y * v.y + k.z * v.z) * (1 - cos);
+    return {
+      x: v.x * cos + (k.y * v.z - k.z * v.y) * sin + k.x * along,
+      y: v.y * cos + (k.z * v.x - k.x * v.z) * sin + k.y * along,
+      z: v.z * cos + (k.x * v.y - k.y * v.x) * sin + k.z * along,
+    };
+  };
+
+  it('turn across the sky in the same direction as the sun', () => {
+    for (const hour of [1, 9, 20]) {
+      // starAngle は世界の向きから星の座標へ回す角度
+      const star = rotate(sunDirection(hour), starAngle(hour));
+      const later = rotate(star, -starAngle(hour + 1));
+      const sun = sunDirection(hour + 1);
+      expect(later.x).toBeCloseTo(sun.x, 6);
+      expect(later.y).toBeCloseTo(sun.y, 6);
+      expect(later.z).toBeCloseTo(sun.z, 6);
+    }
   });
 });

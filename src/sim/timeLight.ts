@@ -143,3 +143,9 @@ export function daylight(hour: number, realistic: boolean) {
     shadow: byMoon ? 0.5 * moonPower : smoothstep((elevation - 0.02) / 0.2),
   };
 }
+
+/** 天の北極の向き */
+export const CELESTIAL_POLE: Vec3 = { x: 0, y: Math.sin(LATITUDE), z: -Math.cos(LATITUDE) };
+
+/** 世界の向きを星の座標へ移すときに、天の北極まわりに回す角度 */
+export const starAngle = (hour: number) => hourAngle(hour);

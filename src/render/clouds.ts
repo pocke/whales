@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { CLOUD_FADE, createRebuildCheck } from '../sim/cloudMaps';
 import { cloudsNear, cloudSpaceOffset, placedPuff, PUFF_SQUASH, puffScale, type CloudField } from '../sim/clouds';
 import type { World } from '../sim/world';
 import { COMMON } from './glsl';
@@ -8,12 +9,10 @@ import { noiseTexture } from './noiseTexture';
 import { createRealisticClouds } from './realisticClouds';
 import { styleDefines, type StyleId } from './style';
 
-/** カメラから水平に start より遠い雲は薄れ、end で見えなくなる */
-const FADE = { start: 9000, end: 11_500 };
 const VIEW_RADIUS = 12_500;
 /** この距離より近い球は細かいメッシュで描く */
 const NEAR_RADIUS = 3000;
-/** この距離ぶん動いたら、球を奥から手前の順に並べ直す */
+/** この距離ぶん動いたら並べ直す */
 const SORT_STEP = 40;
 
 export interface CloudsView {
@@ -70,15 +69,14 @@ void main() {
   vec3 shape = m * position;
   float away = distance((modelMatrix * vec4(center, 1.)).xz, cameraPosition.xz);
 #if STYLE == 1
-  shape *= 1. - smoothstep(${FADE.start}., ${FADE.end}., away);
+  shape *= 1. - smoothstep(${CLOUD_FADE.start}., ${CLOUD_FADE.end}., away);
 #endif
   vec3 local = center + shape;
-  // 底を平らにする
   local.y = max(local.y, aCloud.y + (local.y - aCloud.y) * .12);
   vNormal = m * (normal / squared);
   vCloudNormal = (local - vec3(aCloud.x, aCloud.y + aHeight * .3, aCloud.z)) / vec3(aCloud.w, aHeight * .55, aCloud.w);
   vHeight = (local.y - aCloud.y) / aHeight;
-  vPresence = 1. - smoothstep(${FADE.start}., ${FADE.end}., away);
+  vPresence = 1. - smoothstep(${CLOUD_FADE.start}., ${CLOUD_FADE.end}., away);
   vNoise = local - vec3(aCloud.x, 0., aCloud.z);
   vec4 world = modelMatrix * vec4(local, 1.);
   vWorld = world.xyz;
@@ -150,6 +148,8 @@ function createLayer(lighting: Lighting, style: StyleId, detail: number, lumpine
     vertexShader,
     fragmentShader,
     transparent: soft,
+    // ふちの透けた面が深度を書くと、後ろの球が欠けて円形の段が出る
+    depthWrite: !soft,
     alphaToCoverage: !soft,
   });
   const mesh = new THREE.InstancedMesh(geometry, material, capacity);
@@ -163,6 +163,7 @@ interface PlacedPuff {
   y: number;
   z: number;
   radius: number;
+  yaw: number;
   cloudX: number;
   cloudZ: number;
   base: number;
@@ -171,7 +172,6 @@ interface PlacedPuff {
   distance: number;
 }
 
-/** 半径内の雲の球を、奥から手前の順に並べる */
 function puffsAround(field: CloudField, x: number, y: number, z: number): PlacedPuff[] {
   const puffs: PlacedPuff[] = [];
   for (const { cloud, strength } of cloudsNear(field, x, z, VIEW_RADIUS)) {
@@ -207,15 +207,16 @@ function createMeshClouds(lighting: Lighting, style: StyleId): CloudsView {
   const position = new THREE.Vector3();
   const size = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
-  const anchor = { x: Infinity, y: 0, z: Infinity, revision: -1 };
+  const anchor = { x: 0, z: 0 };
+  // 消えかけの雲があると毎フレーム中身が変わるので、間隔を空ける
+  const outdated = createRebuildCheck(SORT_STEP, 0.1);
   let world: World;
 
   function fill(layer: typeof near, puffs: PlacedPuff[]) {
     // あふれるときは奥の球から捨てる
     const shown = puffs.slice(Math.max(0, puffs.length - layer.capacity));
     shown.forEach((puff, i) => {
-      // 同じ形が並んで見えないように、球ごとに回す
-      rotation.setFromAxisAngle(up, (puff.x + puff.z * 1.7) % (Math.PI * 2));
+      rotation.setFromAxisAngle(up, puff.yaw);
       position.set(puff.x - anchor.x, puff.y, puff.z - anchor.z);
       size.set(puff.radius, puff.radius * PUFF_SQUASH, puff.radius);
       layer.mesh.setMatrixAt(i, matrix.compose(position, rotation, size));
@@ -223,6 +224,11 @@ function createMeshClouds(lighting: Lighting, style: StyleId): CloudsView {
       layer.height.setX(i, puff.height);
     });
     layer.mesh.count = shown.length;
+    // 使っている分だけを送る
+    for (const attribute of [layer.mesh.instanceMatrix, layer.cloud, layer.height]) {
+      attribute.clearUpdateRanges();
+      attribute.addUpdateRange(0, shown.length * attribute.itemSize);
+    }
     layer.mesh.instanceMatrix.needsUpdate = true;
     layer.cloud.needsUpdate = true;
     layer.height.needsUpdate = true;
@@ -239,9 +245,9 @@ function createMeshClouds(lighting: Lighting, style: StyleId): CloudsView {
       const x = camera.position.x + offset.x;
       const y = camera.position.y;
       const z = camera.position.z + offset.z;
-      const moved = Math.hypot(x - anchor.x, y - anchor.y, z - anchor.z) > SORT_STEP;
-      if (moved || world.clouds.revision !== anchor.revision) {
-        Object.assign(anchor, { x, y, z, revision: world.clouds.revision });
+      if (outdated(x, z, world.clouds.revision, performance.now() / 1000)) {
+        anchor.x = x;
+        anchor.z = z;
         const puffs = puffsAround(world.clouds, x, y, z);
         fill(far, puffs.filter((p) => p.distance >= NEAR_RADIUS));
         fill(near, puffs.filter((p) => p.distance < NEAR_RADIUS));

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addCloud, createCloudField } from './clouds';
-import { createRebuildCheck, distanceVolume, distanceVolumeSteps, decodeDistance, shadowMap, VOLUME } from './cloudMaps';
+import { CLOUD_FADE, createRebuildCheck, decodeSkip, REBUILD_DISTANCE, SKIP, skipMap, distanceVolume, distanceVolumeSteps, decodeDistance, shadowMap, VOLUME } from './cloudMaps';
+import { CEILING } from './flight';
 
 function single() {
   const field = createCloudField();
@@ -65,5 +66,29 @@ describe('building the distance volume over several frames', () => {
     }
     expect(pauses).toBeGreaterThan(10);
     expect(result.value).toEqual(distanceVolume(createCloudField(), 0, 0));
+  });
+});
+
+describe('range of the maps', () => {
+  it('reaches beyond where clouds fade out, even just before a rebuild', () => {
+    const needed = CLOUD_FADE.end + REBUILD_DISTANCE;
+    expect(VOLUME.size / 2).toBeGreaterThanOrEqual(needed);
+  });
+
+  it('covers the height up to which a whale can make clouds', () => {
+    expect(VOLUME.top).toBeGreaterThanOrEqual(CEILING);
+  });
+
+  it('tells a ray how far it can go sideways without meeting a cloud', () => {
+    const map = skipMap(single(), 0, 0);
+    const at = (x: number, z: number) =>
+      decodeSkip(map[column(z, 0, VOLUME.size, SKIP.texels) * SKIP.texels + column(x, 0, VOLUME.size, SKIP.texels)]!);
+    expect(at(1000, -500)).toBe(0);
+    expect(at(-6000, 6000)).toBe(SKIP.max);
+    // 雲の表面 (中心から 200m) より手前で止まる
+    for (const x of [1500, 2000, 2500]) {
+      expect(at(x, -500)).toBeGreaterThan(0);
+      expect(at(x, -500)).toBeLessThanOrEqual(x - 1200 + VOLUME.size / SKIP.texels);
+    }
   });
 });

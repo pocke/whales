@@ -1,6 +1,15 @@
 // 写実の雲。雲の配置を焼いた 3D テクスチャを低い解像度でレイマーチングし、前のフレームと混ぜてから合成する
 import * as THREE from 'three';
-import { createRebuildCheck, DISTANCE_RANGE, distanceVolumeSteps, VOLUME } from '../sim/cloudMaps';
+import {
+  CLOUD_FADE,
+  createRebuildCheck,
+  DISTANCE_RANGE,
+  distanceVolumeSteps,
+  REBUILD_DISTANCE,
+  SKIP,
+  skipMap,
+  VOLUME,
+} from '../sim/cloudMaps';
 import { cloudSpaceOffset } from '../sim/clouds';
 import type { World } from '../sim/world';
 import type { CloudsView } from './clouds';
@@ -34,6 +43,7 @@ ${COMMON}
 precision highp sampler3D;
 ${SCENE_DISTANCE}
 uniform sampler3D volumeMap, noiseMap;
+uniform sampler2D skipDistanceMap;
 uniform mat4 cameraMatrix;
 uniform vec4 lens;
 /** xy: テクスチャの角の位置 */
@@ -87,17 +97,20 @@ void main() {
   float m = dot(rd, sunDir);
   float phase = mix(.55 + .45 * pow(max(m, 0.), 6.) * 2.2, 1., .3);
   float t = t0 + noise * 30.;
-  for (int i = 0; i < 96; i++) {
+  for (int i = 0; i < 128; i++) {
     if (t >= t1 || T < .02) break;
     vec3 p = ro + rd * t;
     float step = max(26., t * .016);
     float sd = surface(p);
     // ノイズで膨らむ分より遠ければ、距離だけ一気に進める
     if (sd > 130.) {
-      t += max(sd - 110., step);
+      // 3D の距離は近くしか持たないので、遠くは水平方向の距離の地図で進む。斜めの視線でも進み過ぎない
+      vec2 uv = (p.xz - volumeCorner) / ${VOLUME.size}.;
+      float sideways = textureLod(skipDistanceMap, uv, 0.).r * ${SKIP.max}. - ${(VOLUME.size / SKIP.texels).toFixed(1)} - 110.;
+      t += max(max(sd - 110., sideways), step);
       continue;
     }
-    float fade = 1. - smoothstep(9000., 11500., length(p.xz - ro.xz));
+    float fade = 1. - smoothstep(${CLOUD_FADE.start}., ${CLOUD_FADE.end}., length(p.xz - ro.xz));
     float dense = fade > 0. ? density(p, sd) * fade : 0.;
     if (dense > .004) {
       float depth = 0.;
@@ -219,15 +232,23 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
   volume.format = THREE.RedFormat;
   volume.magFilter = volume.minFilter = THREE.LinearFilter;
   volume.unpackAlignment = 1;
-  const outdated = createRebuildCheck(2000);
+  const skip = new THREE.DataTexture(new Uint8Array(SKIP.texels * SKIP.texels), SKIP.texels, SKIP.texels, THREE.RedFormat);
+  skip.magFilter = skip.minFilter = THREE.LinearFilter;
+  const scratch = new Float32Array(VOLUME.columns * VOLUME.layers * VOLUME.columns);
+  const outdated = createRebuildCheck(REBUILD_DISTANCE);
   const volumeCenter = { x: 0, z: 0 };
-  let building: { steps: ReturnType<typeof distanceVolumeSteps>; x: number; z: number } | null = null;
+  let building: {
+    steps: ReturnType<typeof distanceVolumeSteps>;
+    skip: Uint8Array<ArrayBuffer>;
+    x: number;
+    z: number;
+  } | null = null;
   let built = false;
 
   /** 最初の 1 回はその場で作り、以降は描画を止めないように何フレームかに分ける */
   function updateVolume(x: number, z: number) {
     if (!building && outdated(x, z, world.clouds.revision, performance.now() / 1000)) {
-      building = { steps: distanceVolumeSteps(world.clouds, x, z), x, z };
+      building = { steps: distanceVolumeSteps(world.clouds, x, z, scratch), skip: skipMap(world.clouds, x, z), x, z };
     }
     if (!building) return;
     const deadline = built ? performance.now() + BUILD_BUDGET : Infinity;
@@ -236,6 +257,8 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
     if (!result.done) return;
     volume.image.data = result.value;
     volume.needsUpdate = true;
+    skip.image.data = building.skip;
+    skip.needsUpdate = true;
     volumeCenter.x = building.x;
     volumeCenter.z = building.z;
     building = null;
@@ -255,6 +278,7 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
   };
   const march = {
     volumeMap: { value: volume },
+    skipDistanceMap: { value: skip },
     noiseMap: { value: noiseTexture() },
     volumeCorner: { value: new THREE.Vector2() },
     noiseShift: { value: new THREE.Vector3() },
@@ -292,8 +316,8 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
 
   return {
     object: new THREE.Group(),
-    // 揺らして取ったサンプルが混ざりきるまで
-    settleFrames: 16,
+    // 前の結果を 9 割残すので、32 回で最初の画の寄与が 4% を切る
+    settleFrames: 32,
     update(state: World) {
       world = state;
     },
@@ -328,6 +352,7 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
       camera.cameraMatrix.value.copy(view.matrixWorld);
       camera.lens.value.set(p[0]!, p[5]!, p[8]!, p[9]!);
 
+      screen.position.setFromMatrixPosition(view.matrixWorld);
       renderer.setRenderTarget(raw);
       renderer.render(marchScene, screen);
 

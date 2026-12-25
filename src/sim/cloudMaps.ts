@@ -2,7 +2,13 @@
 import { cloudsNear, placedPuff, PUFF_SQUASH, type CloudField } from './clouds';
 import { smoothstep } from './math';
 
-export const VOLUME = { columns: 256, layers: 32, size: 24_000, bottom: 400, top: 2000 };
+/** カメラから水平に start より遠い雲は薄れ、end で見えなくなる */
+export const CLOUD_FADE = { start: 9000, end: 11_500 };
+/** この距離ぶん動いたら地図を焼き直す。範囲の半分は CLOUD_FADE.end + この距離より大きくする */
+export const REBUILD_DISTANCE = 1500;
+export const VOLUME = { columns: 256, layers: 40, size: 28_000, bottom: 400, top: 2350 };
+/** 雲の無い所を一気に進むための、水平方向の距離の地図 */
+export const SKIP = { texels: 128, max: 1500 };
 /** 雲の表面までの距離を 1 バイトに詰める範囲 (m) */
 export const DISTANCE_RANGE = { min: -60, max: 200 };
 /** 球どうしのつなぎ目をなめらかにする幅 (m) */
@@ -12,7 +18,7 @@ const span = DISTANCE_RANGE.max - DISTANCE_RANGE.min;
 export const decodeDistance = (byte: number) => (byte / 255) * span + DISTANCE_RANGE.min;
 
 /** 中心からこれより遠い雲は、描く範囲に入らないので焼かない */
-const VOLUME_RADIUS = 14_000;
+const VOLUME_RADIUS = 16_000;
 /** この数の球を焼くたびに中断できる */
 const PUFFS_PER_STEP = 40;
 
@@ -29,13 +35,14 @@ export function* distanceVolumeSteps(
   field: CloudField,
   centerX: number,
   centerZ: number,
+  scratch = new Float32Array(VOLUME.columns * VOLUME.layers * VOLUME.columns),
 ): Generator<void, Uint8Array<ArrayBuffer>> {
   const { columns, layers, size, bottom, top } = VOLUME;
   const texel = size / columns;
   const layer = (top - bottom) / layers;
   const left = centerX - size / 2;
   const back = centerZ - size / 2;
-  const distances = new Float32Array(columns * layers * columns).fill(DISTANCE_RANGE.max);
+  const distances = scratch.fill(DISTANCE_RANGE.max);
   const reach = DISTANCE_RANGE.max;
   const puffs = cloudsNear(field, centerX, centerZ, VOLUME_RADIUS).flatMap(({ cloud, strength }) =>
     cloud.puffs.map((puff) => ({ ...placedPuff(cloud, puff, strength), base: cloud.base })),
@@ -86,6 +93,35 @@ export function* distanceVolumeSteps(
   return data;
 }
 
+export const decodeSkip = (byte: number) => (byte / 255) * SKIP.max;
+
+/** 水平方向に一番近い雲の表面までの距離。VOLUME と同じ範囲を覆う */
+export function skipMap(field: CloudField, centerX: number, centerZ: number): Uint8Array<ArrayBuffer> {
+  const { texels, max } = SKIP;
+  const texel = VOLUME.size / texels;
+  const left = centerX - VOLUME.size / 2;
+  const back = centerZ - VOLUME.size / 2;
+  const data = new Uint8Array(texels * texels).fill(255);
+  for (const { cloud, strength } of cloudsNear(field, centerX, centerZ, VOLUME_RADIUS)) {
+    for (const puff of cloud.puffs) {
+      const { x: px, z: pz, radius } = placedPuff(cloud, puff, strength);
+      const x = px - left;
+      const z = pz - back;
+      const extent = radius + max;
+      const i1 = Math.min(texels - 1, Math.ceil((x + extent) / texel));
+      const k1 = Math.min(texels - 1, Math.ceil((z + extent) / texel));
+      for (let k = Math.max(0, Math.floor((z - extent) / texel)); k <= k1; k++) {
+        for (let i = Math.max(0, Math.floor((x - extent) / texel)); i <= i1; i++) {
+          const distance = Math.hypot((i + 0.5) * texel - x, (k + 0.5) * texel - z) - radius;
+          const value = Math.max(0, Math.floor((distance / max) * 255));
+          if (value < data[k * texels + i]!) data[k * texels + i] = value;
+        }
+      }
+    }
+  }
+  return data;
+}
+
 /** 真上から見た雲の濃さ。端の 1 列は、範囲の外を影にしないように 0 のままにする */
 export function shadowMap(
   field: CloudField,
@@ -109,7 +145,7 @@ export function shadowMap(
       for (let k = Math.max(1, Math.floor((z - radius) / texel)); k <= k1; k++) {
         for (let i = Math.max(1, Math.floor((x - radius) / texel)); i <= i1; i++) {
           const distance = Math.hypot((i + 0.5) * texel - x, (k + 0.5) * texel - z);
-          const value = 255 * strength * smoothstep((radius - distance) / (radius * 0.6));
+          const value = 255 * smoothstep((radius - distance) / (radius * 0.6));
           if (value > data[k * texels + i]!) data[k * texels + i] = value;
         }
       }

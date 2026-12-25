@@ -81,14 +81,16 @@ export function removeCloud(field: CloudField, id: string): void {
 /** 消えかけの雲の大きさの比。画風はこの大きさだけで濃さを表す */
 export const puffScale = (strength: number) => Math.sqrt(strength);
 
-/** 消えかけの雲を底の中心へ縮めた後の、球の位置と半径 */
-export function placedPuff(cloud: Cloud, puff: Puff, strength: number): Puff {
+/** 消えかけの雲を底の中心へ縮めた後の、球の位置と半径。yaw は同じ形の球が並んで見えないようにする回転 */
+export function placedPuff(cloud: Cloud, puff: Puff, strength: number): Puff & { yaw: number } {
   const k = puffScale(strength);
   return {
     x: cloud.x + puff.x * k,
     y: cloud.base + (puff.y - cloud.base) * k,
     z: cloud.z + puff.z * k,
     radius: puff.radius * k,
+    // 縮めた後の位置から決めると、薄れる間に回ってしまう
+    yaw: (cloud.x + puff.x + (cloud.z + puff.z) * 1.7) % (Math.PI * 2),
   };
 }
 
@@ -209,7 +211,7 @@ export function cloudDensity(field: CloudField, x: number, y: number, z: number)
     for (const puff of cloud.puffs) {
       const { radius, ...center } = placedPuff(cloud, puff, strength);
       const distance = Math.hypot(x - center.x, (y - center.y) / PUFF_SQUASH, z - center.z);
-      density = Math.max(density, strength * floor * smoothstep((radius * 1.1 - distance) / (radius * 0.4)));
+      density = Math.max(density, floor * smoothstep((radius * 1.1 - distance) / (radius * 0.4)));
     }
   }
   return density;

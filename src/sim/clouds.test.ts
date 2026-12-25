@@ -68,7 +68,6 @@ describe('cloud field', () => {
     const revision = field.revision;
     setCloudStrength(field, first.cloud.id, 0.5);
     expect(field.revision).toBeGreaterThan(revision);
-    expect(at()).toBeLessThanOrEqual(0.5);
     removeCloud(field, first.cloud.id);
     expect(ids(cloudsNear(field, 0, 0, 5000)).has(first.cloud.id)).toBe(false);
 
@@ -112,10 +111,26 @@ describe('barely present clouds', () => {
 });
 
 describe('thinning clouds', () => {
+  const shrunk: Cloud = { id: 'a', x: 100, z: 200, base: 1000, radius: 300, puffs: [] };
+
+  it('keep the direction of each puff, so that the surface does not spin', () => {
+    const puff = { x: 200, y: 1100, z: -40, radius: 100 };
+    expect(placedPuff(shrunk, puff, 0.98).yaw).toBeCloseTo(placedPuff(shrunk, puff, 1).yaw, 9);
+  });
+
+  it('are as dense inside as any cloud, only smaller', () => {
+    const field = createCloudField();
+    field.amount = 0;
+    const id = addCloud(field, { x: 0, z: 0, base: 1000, puffs: [{ x: 0, y: 1100, z: 0, radius: 200 }] });
+    field.strength.set(id, 0.25);
+    expect(cloudDensity(field, 0, 1050, 0)).toBeCloseTo(1, 6);
+    expect(cloudDensity(field, 0, 1100, 150)).toBe(0);
+  });
+
   it('shrink as a whole, without coming apart into separate puffs', () => {
     const cloud: Cloud = { id: 'a', x: 100, z: 200, base: 1000, radius: 300, puffs: [] };
     const puff = { x: 200, y: 1100, z: -40, radius: 100 };
-    expect(placedPuff(cloud, puff, 1)).toEqual({ x: 300, y: 1100, z: 160, radius: 100 });
-    expect(placedPuff(cloud, puff, 0.25)).toEqual({ x: 200, y: 1050, z: 180, radius: 50 });
+    expect(placedPuff(cloud, puff, 1)).toMatchObject({ x: 300, y: 1100, z: 160, radius: 100 });
+    expect(placedPuff(cloud, puff, 0.25)).toMatchObject({ x: 200, y: 1050, z: 180, radius: 50 });
   });
 });

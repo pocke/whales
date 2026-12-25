@@ -3,7 +3,6 @@ import type { CameraState } from '../sim/camera';
 import { verticalFov } from './fov';
 import { FULL_SCREEN_VERTEX, fullScreenTriangle, shader } from './material';
 
-/** 1 つの画風の描画一式 */
 export interface View {
   scene: THREE.Scene;
   /** 写実の仮のトーンマッピングをかける */

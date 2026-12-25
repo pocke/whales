@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { createRebuildCheck, shadowMap } from '../sim/cloudMaps';
 import { cloudSpaceOffset } from '../sim/clouds';
 import { smoothstep } from '../sim/math';
-import { daylight } from '../sim/timeLight';
+import { CELESTIAL_POLE, daylight, starAngle } from '../sim/timeLight';
 import { cloudDensityAt, type World } from '../sim/world';
+import { sharedCloudShadow } from './cloudShadow';
 import { COMMON } from './glsl';
 import { applyDaylight, FULL_SCREEN_VERTEX, fullScreenTriangle, shader, type Lighting } from './material';
 import { skyBakeSource } from './skyBake';
@@ -11,11 +11,6 @@ import { styleDefines, type StyleId } from './style';
 
 /** 空を焼き直すまでの時刻の差 (時間)。0.004 時間は実時間の 0.2 秒 */
 const REBAKE_HOURS = 0.004;
-const SHADOW_SIZE = 24_000;
-const SHADOW_TEXELS = 256;
-/** 天の北極の向き (緯度 35°) */
-const POLE = new THREE.Vector3(0, Math.sin((35 * Math.PI) / 180), -Math.cos((35 * Math.PI) / 180));
-
 const fragmentShader = /* glsl */ `
 ${COMMON}
 uniform vec3 trueSun, moonDir, sunDiscColor;
@@ -41,26 +36,26 @@ vec3 stars(vec3 d, float pixel) {
   float twinkle = .78 + .22 * sin(twinkleTime * (1.5 + 3. * h) + 40. * h2);
   float dist = length(offset);
 #if STYLE == 0
-  float big = step(.9, h2);
+  float big = step(.9, hash3(key + 73));
   float radius = max((.0026 + .0022 * h) * (1. + big * .8), pixel * 1.1);
-  float shape = smoothstep(radius, radius * .45, dist);
+  float shape = 1. - smoothstep(radius * .45, radius, dist);
   vec2 q = abs(offset) / (radius * 3.2);
-  shape = max(shape, big * smoothstep(1., .2, sqrt(q.x) + sqrt(q.y)) * .9);
+  shape = max(shape, big * (1. - smoothstep(.2, 1., sqrt(q.x) + sqrt(q.y))) * .9);
   return mix(vec3(1., .86, .5), vec3(.85, .93, 1.), h) * shape * twinkle * (.6 + .5 * h);
 #elif STYLE == 1
   float radius = max(.0034 + .003 * h * h, pixel * 1.4);
   vec2 q = abs(offset);
-  float shape = smoothstep(radius, radius - pixel, q.x + q.y);
+  float shape = 1. - smoothstep(radius - pixel, radius, q.x + q.y);
   return mix(vec3(1., .9, .62), vec3(.75, .9, 1.), step(.5, h2)) * shape * twinkle * (.6 + .5 * h);
 #elif STYLE == 2
   float radius = max(.005 + .006 * h * h, pixel * 1.5);
   float bleed = noise3(d * 260.) - .5;
   float t = dist / radius + bleed * .7;
-  float shape = smoothstep(.65, .25, t) * .8 + exp(-t * t * 1.6) * .3;
+  float shape = (1. - smoothstep(.25, .65, t)) * .8 + exp(-t * t * 1.6) * .3;
   return mix(vec3(1., .93, .75), vec3(.82, .9, 1.), h2) * shape * mix(1., twinkle, .5) * (.45 + .4 * h);
 #else
   float radius = max(.0009 + .0006 * h, pixel * .8);
-  float shape = smoothstep(radius, radius * .2, dist);
+  float shape = 1. - smoothstep(radius * .2, radius, dist);
   float brightness = .12 + 2.2 * pow(h2, 7.);
   return mix(vec3(1., .82, .66), vec3(.72, .82, 1.), h) * shape * brightness * mix(1., twinkle, .6);
 #endif
@@ -76,18 +71,18 @@ vec4 moon(vec3 d, float pixel) {
   // 八角形を、明るい面と暗い面に分ける
   vec2 q = abs(p);
   float r = max(max(q.x, q.y), (q.x + q.y) * .7071);
-  float disc = smoothstep(1., 1. - edge, r);
+  float disc = 1. - smoothstep(1. - edge, 1., r);
   vec3 color = vec3(.92, .94, .86) * (p.x + p.y * .6 > .25 ? 1. : .72);
   return vec4(color, disc);
 #elif STYLE == 3
-  float disc = smoothstep(1., 1. - edge, length(p));
+  float disc = 1. - smoothstep(1. - edge, 1., length(p));
   float sea = fbm3(vec3(p * 2.1, 3.), 4);
   vec3 color = vec3(1.5, 1.55, 1.65) * mix(.55, 1., smoothstep(.38, .62, sea)) * (1. - .18 * dot(p, p));
   return vec4(color, disc);
 #else
   // 三日月。欠けた側はうっすら見せる
   float wobble = STYLE == 2 ? (noise3(vec3(p * 4., 1.)) - .5) * .2 : 0.;
-  float disc = smoothstep(1., 1. - edge, length(p) + wobble);
+  float disc = 1. - smoothstep(1. - edge, 1., length(p) + wobble);
   float cut = smoothstep(1. - edge, 1. + edge, length(p - vec2(.55, .3)) + wobble);
   return vec4(vec3(1., .93, .68) * 1.05, disc * mix(.14, 1., cut));
 #endif
@@ -183,17 +178,7 @@ export function createSky(lighting: Lighting, style: StyleId) {
   );
   sky.renderOrder = -1;
 
-  const shadows = new THREE.DataTexture(
-    new Uint8Array(SHADOW_TEXELS * SHADOW_TEXELS),
-    SHADOW_TEXELS,
-    SHADOW_TEXELS,
-    THREE.RedFormat,
-  );
-  shadows.magFilter = shadows.minFilter = THREE.LinearFilter;
-  lighting.cloudShadowMap.value = shadows;
-  const shadowOutdated = createRebuildCheck(2000);
-  const shadowCenter = { x: 0, z: 0 };
-
+  const pole = new THREE.Vector3(CELESTIAL_POLE.x, CELESTIAL_POLE.y, CELESTIAL_POLE.z);
   const rotation = new THREE.Matrix4();
   let world: World;
   let bakedHour = NaN;
@@ -221,21 +206,18 @@ export function createSky(lighting: Lighting, style: StyleId) {
       view.sunDiscColor.value.setRGB(...light.sunDiscColor);
       view.moonStrength.value = 0.25 + 0.75 * light.night;
       view.twinkleTime.value = world.time;
-      view.starRotation.value.setFromMatrix4(rotation.makeRotationAxis(POLE, (-hour / 24) * Math.PI * 2));
+      view.starRotation.value.setFromMatrix4(rotation.makeRotationAxis(pole, starAngle(hour)));
 
       const offset = cloudSpaceOffset(world.origin, world.clock.weatherSeconds);
       const x = camera.position.x + offset.x;
       const z = camera.position.z + offset.z;
-      if (shadowOutdated(x, z, world.clouds.revision, performance.now() / 1000)) {
-        shadows.image.data = shadowMap(world.clouds, x, z, SHADOW_SIZE, SHADOW_TEXELS);
-        shadows.needsUpdate = true;
-        shadowCenter.x = x;
-        shadowCenter.z = z;
-      }
+      const shadow = sharedCloudShadow(world.clouds);
+      shadow.update(x, z);
+      lighting.cloudShadowMap.value = shadow.texture;
       lighting.cloudShadowFrame.value.set(
-        shadowCenter.x - SHADOW_SIZE / 2 - offset.x,
-        shadowCenter.z - SHADOW_SIZE / 2 - offset.z,
-        1 / SHADOW_SIZE,
+        shadow.center.x - shadow.size / 2 - offset.x,
+        shadow.center.z - shadow.size / 2 - offset.z,
+        1 / shadow.size,
         light.shadow,
       );
 

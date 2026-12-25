@@ -50,7 +50,8 @@ vec3 applyFog(vec3 color, vec3 worldPosition) {
   d /= l;
   float f = 1. - exp(-pow(l * fogParams.x, 1.35) * 1.5);
   color = mix(color, skyColor(normalize(vec3(d.x, max(d.y, fogParams.y), d.z))), f);
-  return mix(color, cloudFogColor, 1. - exp(-l * cameraCloud * .012));
+  // 遠くでの白さを空と同じ cameraCloud にして、水平線に段を作らない
+  return mix(color, cloudFogColor, cameraCloud * (1. - exp(-l * .012)));
 }
 
 /** 雲が落とす影の濃さ (0〜1)。直接光に 1 - cloudShadow(p) をかけて使う */
@@ -59,6 +60,8 @@ float cloudShadow(vec3 worldPosition) {
   float height = 1000. - worldPosition.y;
   vec2 p = worldPosition.xz + sunDir.xz * (max(height, 0.) / max(sunDir.y, .25));
   float shade = textureLod(cloudShadowMap, (p - cloudShadowFrame.xy) * cloudShadowFrame.z, 0.).r;
-  return shade * cloudShadowFrame.w * smoothstep(0., 300., height);
+  // 地図を焼き直すときに端の影が現れないように、雲が薄れるのと同じ距離で消す
+  float fade = 1. - smoothstep(9000., 11500., distance(worldPosition.xz, cameraPosition.xz));
+  return shade * cloudShadowFrame.w * fade * smoothstep(0., 300., height);
 }
 `;
