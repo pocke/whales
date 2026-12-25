@@ -60,6 +60,17 @@ vec2 ripple(vec2 p, float period, vec2 speed) {
   return texture(detailMap, (p + speed * time) / period).ba - .5;
 }
 
+#if STYLE == 3
+/**
+ * ripple を、タイルの繰り返しが軸に沿わない向きにずらして読む。軸に沿うと、遠くへ収束する筋に見える。
+ * 整数の行列なので、原点が移っても模様は動かない
+ */
+vec2 turned(vec2 p, float period, vec2 speed, mat2 turn) {
+  vec2 q = turn * (p + speed * time) / (2. * period);
+  return (texture(detailMap, q).ba - .5) * turn / sqrt(5.);
+}
+#endif
+
 #if STYLE == 1
 float bob(ivec2 id, int columns) {
   ivec2 key = id & (columns - 1);
@@ -201,9 +212,9 @@ void main() {
   vec2 slope = facets(p, dist) * .055 * exp(-dist / 4000.);
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
 #elif STYLE == 3
-  vec2 slope = ripple(p, 32., vec2(1.6, .7)) * .22 * exp(-dist / 500.)
-    + ripple(p.yx, 128., vec2(-1.2, 2.3)) * .3 * exp(-dist / 2500.)
-    + ripple(p, 1024., vec2(2., -1.)) * .12;
+  vec2 slope = turned(p, 32., vec2(1.6, .7), mat2(2., 1., -1., 2.)) * .22 * exp(-dist / 500.)
+    + turned(p, 128., vec2(-1.2, 2.3), mat2(2., -1., 1., 2.)) * .3 * exp(-dist / 2500.)
+    + turned(p, 1024., vec2(2., -1.), mat2(1., 2., -2., 1.)) * .12;
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
 #else
   vec2 slope = ripple(p, 256., vec2(2.4, 1.1)) * .16 * exp(-dist / 1500.) + ripple(p.yx, 1024., vec2(-2., 3.)) * .08;
