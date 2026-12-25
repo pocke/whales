@@ -56,6 +56,8 @@ test.describe('in Japanese', () => {
     await page.addInitScript(() => {
       const original = Element.prototype.requestPointerLock;
       let refused = false;
+      const activation = navigator.userActivation;
+      Object.defineProperty(navigator, 'userActivation', { value: { get isActive() { return !refused || activation.isActive; } } });
       Element.prototype.requestPointerLock = function (...args) {
         if (refused) return original.apply(this, args);
         refused = true;
@@ -136,6 +138,7 @@ test('starts and pauses without the Pointer Lock API', async ({ page }) => {
 
 test('can swim without the lock when the browser keeps refusing it', async ({ page }) => {
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userActivation', { value: { isActive: true } });
     Element.prototype.requestPointerLock = () => Promise.reject(new DOMException('refused', 'NotSupportedError'));
   });
   await page.goto('./');
