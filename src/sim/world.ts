@@ -29,6 +29,11 @@ export function stepWorld(world: World, controls: Controls, frameTime: number, f
   stepWhale(whale, controls, dt, (x, z) => floor(x + origin.x, z + origin.z));
   world.time += dt;
   stepClock(world.clock, dt);
+  rebase(world);
+}
+
+/** クジラが原点から離れたら、原点を近くへ移す */
+export function rebase({ whale, origin }: World): void {
   const { x, z } = whale.position;
   if (Math.abs(x) <= REBASE_DISTANCE && Math.abs(z) <= REBASE_DISTANCE) return;
   const shift = {
