@@ -631,7 +631,10 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
     makeWay(npc, around, dt);
   } else {
     dodge(urgent, npc, around);
-    npc.evade.x = npc.evade.y = npc.evade.z = 0;
+    // 群れを抜けた瞬間に横滑りが止まらないように、残りを徐々に消す
+    npc.evade.x = approach(npc.evade.x, 0, dt, 0.4);
+    npc.evade.y = approach(npc.evade.y, 0, dt, 0.4);
+    npc.evade.z = approach(npc.evade.z, 0, dt, 0.4);
   }
   const urgency = Math.hypot(urgent.x, urgent.y, urgent.z);
   const hard = Math.min(1, urgency / DODGE_SPEED);
