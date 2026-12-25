@@ -25,7 +25,7 @@ export function createPictureBook(
   const terrain = createTerrainView(lighting, style, terrainSource);
   const sky = createSky(lighting, style);
   const clouds = createClouds(lighting, style);
-  scene.add(sky.mesh, terrain.object, clouds.object, whales.object, spouts.object);
+  scene.add(sky.object, terrain.object, clouds.object, whales.object, spouts.object);
 
   const own = createInstance(player());
   const instances = new WeakMap<Npc, WhaleInstance>();
@@ -39,7 +39,7 @@ export function createPictureBook(
       clouds.prepare(renderer, camera);
     },
     composite: clouds.composite,
-    warmUpTargets: () => whales.warmUpTargets().add(spouts.warmUpTarget()),
+    warmUpTargets: () => whales.warmUpTargets().add(spouts.warmUpTarget(), ...sky.warmUpTargets()),
     preload: () => whales.preload(),
     update(state: World, herd: Herd, camera: THREE.Camera) {
       own.individual = player();
@@ -56,7 +56,7 @@ export function createPictureBook(
       whales.draw(list, camera.position, camera);
       spouts.draw(herd.spouts, herd.time, state.origin);
       terrain.update(state);
-      sky.update(state);
+      sky.update(state, herd);
       clouds.update(state);
     },
   };

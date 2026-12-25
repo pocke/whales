@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { PATTERN_PERIOD, WAVES, wavePhase } from '../sim/terrainWaves';
 import { SAMPLES, TEXELS } from '../sim/terrainChunk';
 import { COMMON } from './glsl';
-import { shader } from './material';
+import { SEA_GLOW_SPOTS, shader } from './material';
 import { styleDefines, type StyleId } from './style';
 import { CHUNK_VERTEX, chunkGrid, createBatch, type TerrainUniforms } from './terrainBatch';
 import type { TerrainSource } from './terrainSource';
@@ -46,6 +46,10 @@ uniform sampler2DArray heightMap;
 uniform sampler2D detailMap;
 uniform vec2 patternOffset;
 uniform float time;
+uniform float rainRipple, seaDarkness;
+uniform vec3 auroraShine, seaGlowBounds;
+uniform vec4 seaGlow[${SEA_GLOW_SPOTS}];
+uniform int seaGlowCount;
 in vec3 vWorld;
 in vec2 vTexel;
 flat in int vLayer;
@@ -54,6 +58,57 @@ out vec4 outColor;
 // テクスチャの繰り返しの幅が PATTERN_PERIOD を割り切れば、原点の移動で模様は動かない
 vec2 ripple(vec2 p, float period, vec2 speed) {
   return texture(detailMap, (p + speed * time) / period).ba - .5;
+}
+
+/** 升目ごとに 1 つ、広がって消える輪を置く。cell は PATTERN_PERIOD を割り切る長さにする */
+float ripples(vec2 p, float cell, float speed) {
+  vec2 q = p / cell;
+  ivec2 id = ivec2(floor(q)) & ivec2(int(${PATTERN_PERIOD}. / cell) - 1);
+  float h = hash2(id);
+  float phase = fract(time * speed + h);
+  vec2 c = fract(q) - .5 - (vec2(hash2(id + 31), hash2(id.yx + 57)) - .5) * .35;
+#if STYLE == 1
+  float r = max(abs(c.x), abs(c.y)) * .5 + (abs(c.x) + abs(c.y)) * .5;
+#else
+  float r = length(c);
+#endif
+  float width = max(STYLE == 2 ? .07 : .035, fwidth(q.x));
+  float size = hash2(id + 89);
+  if (size < .3) return 0.;
+  return (1. - smoothstep(0., width, abs(r - phase * (.12 + .26 * size)))) * (1. - phase) * min(1., .05 / fwidth(q.x));
+}
+
+/** 夜光虫の青い光。surf は波打ち際の泡の濃さ */
+vec3 seaLight(vec2 p, float surf, float dist) {
+  float glow = surf * .55;
+  if (distance(vWorld.xz, seaGlowBounds.xy) < seaGlowBounds.z) {
+    for (int i = 0; i < seaGlowCount; i++) {
+      vec4 spot = seaGlow[i];
+      vec2 d = (vWorld.xz - spot.xy) / spot.z;
+      glow += spot.w * exp(-dot(d, d) * 2.2);
+    }
+  }
+  if (glow < .004) return vec3(0.);
+  // 粒の光は升目の中で明滅させる。遠くは粒が 1 画素より細かくなるので、ならす
+  vec2 q = p / (STYLE == 3 ? .5 : STYLE == 1 ? 2. : 1.);
+  ivec2 id = ivec2(floor(q)) & ivec2(8191);
+  float spark = step(STYLE == 3 ? .9 : .93, hash2(id)) * (.5 + .5 * sin(time * 3. + 40. * hash2(id.yx)));
+  vec2 inCell = fract(q) - .5;
+#if STYLE == 1
+  spark *= step(abs(inCell.x) + abs(inCell.y), .42);
+#else
+  spark *= 1. - smoothstep(STYLE == 2 ? .1 : .25, .45, length(inCell));
+#endif
+  spark *= 1. - smoothstep(40., 260., dist);
+  float swirl = texture(detailMap, (p + time * vec2(1.5, .8)) / 64.).g;
+  float body = glow * (.45 + 1.1 * swirl);
+#if STYLE == 0
+  body = mix(body, floor(min(body, 1.) * 3. + .5) / 3., .5);
+#elif STYLE == 1
+  body = floor(min(body, 1.) * 4. + .5) / 4.;
+#endif
+  vec3 color = vec3(.02, .42, .72) * body + vec3(.35, .95, 1.) * spark * min(glow * 2., 1.);
+  return color * seaDarkness * (STYLE == 3 ? .9 : .8);
 }
 
 void main() {
@@ -134,6 +189,19 @@ void main() {
 #endif
 #endif
 
+  if (auroraShine.z > 0.) {
+    vec2 heading = normalize(R.xz + 1e-5);
+    float facing = smoothstep(.1, .95, dot(heading, auroraShine.xy));
+    float side = dot(heading, vec2(-auroraShine.y, auroraShine.x));
+    float streak = .6 + .4 * sin(side * 23. + sin(side * 7. + time * .35) * 2.);
+    color += vec3(.02, .19, .13) * facing * streak * auroraShine.z * (.12 + fresnel * .6);
+  }
+  if (rainRipple > 0. && dist < 420.) {
+    float rings = ripples(p, STYLE == 3 ? 4. : 8., 1.3) + ripples(p + 3.7, STYLE == 3 ? 2. : 8., 1.7);
+    vec3 splash = (sunColor * .5 + ambientColor) * (STYLE == 3 ? .5 : .9);
+    color = mix(color, splash, min(rings, 1.) * rainRipple * .65 * (1. - smoothstep(220., 420., dist)));
+  }
+
   // 波打ち際の泡。遠浅でも幅が広がらないように、深さを海底の傾きで割って岸までの距離にする
   float incline = length(bed.gb) / sqrt(max(1. - dot(bed.gb, bed.gb), .1));
   float offshore = -h / max(incline, .04);
@@ -145,6 +213,8 @@ void main() {
 #else
   color = mix(color, vec3(.95) * (sunColor * .9 * lit + ambientColor), surf * (STYLE == 1 ? .6 : .85));
 #endif
+
+  if (seaDarkness > 0.) color += seaLight(p, surf, dist);
 
   outColor = vec4(applyFog(color, vWorld), 1);
 }`;

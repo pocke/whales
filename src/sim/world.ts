@@ -1,11 +1,11 @@
 import { cloudDensity, cloudSpaceOffset, createCloudField, setCloudAmount, type CloudField } from './clouds';
-import { createWhale, MAX_DT, stepWhale, type Controls, type FloorHeight, type WhaleState } from './flight';
+import { createWhale, forwardVector, MAX_DT, stepWhale, type Controls, type FloorHeight, type WhaleState } from './flight';
 import { smoothstep } from './math';
-import { createNightSky, stepNightSky, type NightSky } from './nightSky';
+import { createNightSky, skimStrength, stepNightSky, summonAurora, type NightSky } from './nightSky';
 import { SEA_LEVEL } from './terrain';
 import { createClock, stepClock, type Clock } from './time';
 import { daylight } from './timeLight';
-import { createWeather, stepWeather, type Weather } from './weather';
+import { createWeather, stepWeather, type Weather, type WeatherMode } from './weather';
 
 export const REBASE_DISTANCE = 1024;
 
@@ -62,13 +62,29 @@ function stepSkies(world: World, dt: number, floor: FloorHeight): void {
 
   const x = whale.position.x + origin.x;
   const z = whale.position.z + origin.z;
-  const skim = 1 - smoothstep((whale.position.y - SEA_LEVEL - 12) / 50);
+  const skim = skimStrength(whale.position.y - SEA_LEVEL);
   stepNightSky(world.sky, dt, {
     weatherSeconds,
     darkness: daylight(hour, false).night,
     clearness: 1 - smoothstep((weather.overcast - 0.1) / 0.5),
     touch: skim > 0 && floor(x, z) <= SEA_LEVEL ? { x, z, strength: skim } : null,
   });
+}
+
+/** 世界を止めている間に天気を指定し直したときは、移り変わりを待たずに切り替える */
+export function refreshWeather(world: World): void {
+  world.weather.started = false;
+  stepSkies(world, 0, () => Infinity);
+}
+
+/** URL の指定。rainbow は雨上がりの晴れ */
+export function applyWeatherOptions(
+  world: World,
+  { weather, aurora }: { weather: WeatherMode | 'rainbow' | null; aurora: boolean },
+): void {
+  world.weather.override = weather === 'rainbow' ? 'clear' : weather;
+  if (weather === 'rainbow') world.weather.wet = 1;
+  if (aurora) summonAurora(world.sky, forwardVector(world.whale.yaw, 0), 1);
 }
 
 /** 原点からの相対座標の点が、どれだけ雲の中にあるか (0〜1)。クジラの位置を渡せばクジラの周りの濃さになる */

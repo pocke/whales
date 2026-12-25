@@ -98,9 +98,15 @@ export function weatherLight(light: ReturnType<typeof daylight>, overcast: numbe
   if (overcast <= 0) return light;
   return {
     ...light,
-    lightColor: dull(light.lightColor, overcast, 0.7),
-    ambientColor: dull(light.ambientColor, overcast, 0.15),
+    lightColor: dull(light.lightColor, overcast, 0.75),
+    ambientColor: dull(light.ambientColor, overcast, 0.28),
     sunDiscColor: dull(light.sunDiscColor, overcast, 1),
     shadow: light.shadow * (1 - 0.9 * overcast),
   };
 }
+
+/** 雨雲の底より上には降らない */
+export const rainAt = (rain: number, altitude: number) => rain * (1 - smoothstep((altitude - 550) / 300));
+
+/** 雲の上へ抜けると空は晴れている */
+export const overcastAt = (overcast: number, altitude: number) => overcast * (1 - smoothstep((altitude - 1100) / 700));

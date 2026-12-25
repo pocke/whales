@@ -1,5 +1,5 @@
 import type { Vec3 } from './flight';
-import { clamp } from './math';
+import { clamp, smoothstep } from './math';
 import { hash01 } from './random';
 import { DAY_SECONDS } from './time';
 
@@ -36,6 +36,9 @@ export interface Meteor {
 
 const AURORA_RISE = 8;
 const SUMMONED_SECONDS = 45;
+
+/** 海面からの高さ altitude を泳ぐクジラが、下の海を光らせる強さ (0〜1) */
+export const skimStrength = (altitude: number) => 1 - smoothstep((altitude - 25) / 45);
 
 export const TRAIL_LIFE = 9;
 const TRAIL_POINTS = 16;

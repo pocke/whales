@@ -3,6 +3,8 @@ import {
   CONDITIONS,
   createWeather,
   forecast,
+  overcastAt,
+  rainAt,
   rainbowStrength,
   SPELL_SECONDS,
   stepWeather,
@@ -107,5 +109,14 @@ describe('weatherLight', () => {
 
   it('leaves a clear sky as it is', () => {
     expect(weatherLight(daylight(17, true), 0)).toEqual(daylight(17, true));
+  });
+});
+
+describe('altitude', () => {
+  it('has no rain and an open sky above the rain clouds', () => {
+    expect(rainAt(1, 100)).toBe(1);
+    expect(rainAt(1, 1000)).toBe(0);
+    expect(overcastAt(0.9, 100)).toBeCloseTo(0.9);
+    expect(overcastAt(0.9, 2000)).toBe(0);
   });
 });
