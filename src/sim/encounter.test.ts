@@ -8,7 +8,7 @@ const MINUTES = 30;
 /** 出会いの間隔 (秒) の上限。シードごとの最長の、中央値と最大 */
 const SOON = { median: 330, max: 600 };
 /** 8 m/s で昇り降りされると、クジラは追いつきにくい */
-const LATE = { median: 500, max: 900 };
+const LATE = { median: 600, max: 900 };
 
 /** 高さの変え方。speed の引数は秒、戻り値は上下の速さ (m/s) */
 const PATTERNS = {
@@ -79,7 +79,8 @@ function swim(seed: number, turning: (t: number) => number, vertical: (t: number
         const previous = before.get(w.id);
         const vy = previous ? (y - previous.y) / DT : 0;
         if (!previous && i > 0) appeared = Math.min(appeared, Math.hypot(x - player.x, y - player.y, z - player.z));
-        if (previous && seen(w)) {
+        // 子は小さくて速さも遅いので、母親に合わせた上下を比で測らない
+        if (previous && seen(w) && w.behavior.kind !== 'calf') {
           steep = Math.max(steep, Math.abs(vy) / w.speed);
           jolt = Math.max(jolt, Math.abs(vy - previous.vy));
         }

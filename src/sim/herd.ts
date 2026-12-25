@@ -1,4 +1,4 @@
-import { individualOf, type Individual } from '../whale/individual';
+import { calfOf, individualOf, type Individual } from '../whale/individual';
 import { SPECIES, SPECIES_IDS, type SpeciesId } from '../whale/species';
 import { CEILING, type FloorHeight, type Vec3 } from './flight';
 import type { World } from './world';
@@ -25,6 +25,8 @@ const RETIRE_DISTANCE = 1200;
 /** これより遠い群れは小さくしか見えないので、急いで昇り降りしてもよい */
 const HURRY_DISTANCE = 1800;
 const HURRY_CLIMB = 12;
+/** 群れに子がいる割合 */
+const CALF_CHANCE = 0.3;
 /** この秒数クジラが近くに来なければ、群れを 1 つ会いに向かわせる */
 const LONELY_SECONDS = 70;
 
@@ -55,7 +57,10 @@ export const floorClearance = (length: number) => 8 + 0.6 * length;
 export const minimumGap = (a: number, b: number) => (a + b) / 2;
 
 /** 頭ごとの行動。種類を増やすときは STEER に動きを足す */
-export type Behavior = { kind: 'swim' };
+export type Behavior =
+  | { kind: 'swim' }
+  /** side は母親の右 (1) か左 (-1)。until に playing が切り替わる */
+  | { kind: 'calf'; mother: Npc; side: 1 | -1; playing: boolean; until: number };
 
 /** プレイヤー以外の 1 頭。position は原点の移動に影響されないワールド座標 */
 export interface Npc {
@@ -253,33 +258,47 @@ function spawn(herd: Herd, around: Surroundings, floor: FloorHeight, kind: Arriv
 
   const cos = Math.cos(course);
   const sin = Math.sin(course);
-  const whales = slots.map((slot): Npc => {
-    const individual = individualOf(species, Math.floor(random() * 2 ** 31));
-    return {
-      id: herd.nextId++,
-      individual,
-      behavior: { kind: 'swim' },
-      position: {
+  const create = (individual: Individual, slot: Vec3, position: Vec3, behavior: Behavior): Npc => ({
+    id: herd.nextId++,
+    individual,
+    behavior,
+    position,
+    yaw: course,
+    pitch: 0,
+    roll: 0,
+    yawRate: 0,
+    speed: motion.speed,
+    drift: { x: 0, y: 0, z: 0 },
+    climb: 0,
+    slot,
+    swimPhase: random() * 2 * Math.PI,
+    swimStrength: 1,
+    opacity: initial ? 1 : 0,
+    nextSpout: herd.time + spoutInterval(random) * random(),
+    lastSpout: 0,
+    answering: false,
+  });
+  const whales = slots.map((slot) =>
+    create(
+      individualOf(species, Math.floor(random() * 2 ** 31)),
+      slot,
+      {
         x: x + cos * slot.x - sin * slot.z,
         y: altitude + slot.y,
         z: z + sin * slot.x + cos * slot.z,
       },
-      yaw: course,
-      pitch: 0,
-      roll: 0,
-      yawRate: 0,
-      speed: motion.speed,
-      drift: { x: 0, y: 0, z: 0 },
-      climb: 0,
-      slot,
-      swimPhase: random() * 2 * Math.PI,
-      swimStrength: 1,
-      opacity: initial ? 1 : 0,
-      nextSpout: herd.time + spoutInterval(random) * random(),
-      lastSpout: 0,
-      answering: false,
-    };
-  });
+      { kind: 'swim' },
+    ),
+  );
+  const mother = whales.find((w) => w.individual.variant !== 'male');
+  if (mother && count < room && random() < CALF_CHANCE) {
+    const individual = calfOf(species, Math.floor(random() * 2 ** 31), mother.individual.length);
+    const side = random() < 0.5 ? -1 : 1;
+    const behavior: Behavior = { kind: 'calf', mother, side, playing: false, until: herd.time + 10 + random() * 30 };
+    const calf = create(individual, mother.slot, { x: 0, y: 0, z: 0 }, behavior);
+    besideMother(calf.position, mother, individual.length, side);
+    whales.push(calf);
+  }
   herd.pods.push({
     species,
     position: { x, y: altitude, z },
@@ -374,7 +393,7 @@ const DODGE_SPEED = 14;
 /** 身をかわすときも超えない速さ (m/s) */
 const TOP_SPEED = 20;
 /** 重なったプレイヤーからクジラを押し戻す速さの上限 (m/s)。残りはプレイヤーの側をずらす */
-const SHOVE_SPEED = 5;
+const SHOVE_SPEED = 4;
 
 /** プレイヤーの通り道に入っていたら、通り道と直角の向きへ出る速度を out に入れる */
 function dodge(out: Vec3, npc: Npc, { player }: Surroundings): void {
@@ -411,6 +430,8 @@ function dodge(out: Vec3, npc: Npc, { player }: Surroundings): void {
 
 /** 身をかわすときに、ふだんの旋回に上乗せする速さ (rad/s) */
 const STARTLE_TURN = 0.8;
+/** 子は体が小さいので、大人よりずっと速く曲がる (rad/s) */
+const CALF_TURN = 0.9;
 const urgent: Vec3 = { x: 0, y: 0, z: 0 };
 const wish: Vec3 = { x: 0, y: 0, z: 0 };
 
@@ -461,7 +482,7 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
   );
   for (const other of herd.pods) {
     for (const whale of other.whales) {
-      if (whale === npc) continue;
+      if (whale === npc || (whale.behavior.kind === 'calf' && whale.behavior.mother === npc)) continue;
       const safe = minimumGap(length, whale.individual.length) * 1.25 + 2;
       const p = whale.position;
       if (Math.abs(p.x - position.x) > safe + 150 || Math.abs(p.z - position.z) > safe + 150) continue;
@@ -491,7 +512,71 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
   npc.swimStrength = 0.8 + 0.2 * effort + 0.5 * hard;
 };
 
-const STEER: Record<Behavior['kind'], Steer> = { swim };
+/** 母親の少し後ろの横 */
+function besideMother(out: Vec3, mother: Npc, length: number, side: number): Vec3 {
+  const gap = minimumGap(length, mother.individual.length);
+  const cos = Math.cos(mother.yaw);
+  const sin = Math.sin(mother.yaw);
+  out.x = mother.position.x - cos * gap * 0.35 - sin * gap * 1.1 * side;
+  out.y = mother.position.y + gap * 0.15;
+  out.z = mother.position.z - sin * gap * 0.35 + cos * gap * 1.1 * side;
+  return out;
+}
+
+const goal: Vec3 = { x: 0, y: 0, z: 0 };
+
+/** 母親に寄り添い、ときどき周りを回って遊ぶ */
+const follow: Steer = (herd, _pod, npc, around, dt, floor) => {
+  if (npc.behavior.kind !== 'calf') return;
+  const { behavior, position, drift } = npc;
+  const { mother, side } = behavior;
+  const { length } = npc.individual;
+  if (herd.time >= behavior.until) {
+    behavior.playing = !behavior.playing;
+    behavior.until = herd.time + (behavior.playing ? 8 + herd.random() * 6 : 25 + herd.random() * 35);
+  }
+  if (behavior.playing) {
+    const radius = minimumGap(length, mother.individual.length) * 3;
+    const angle = herd.time * 0.5 * side + npc.id;
+    goal.x = mother.position.x + Math.cos(angle) * radius;
+    goal.y = mother.position.y + Math.sin(angle * 1.7) * radius * 0.4;
+    goal.z = mother.position.z + Math.sin(angle) * radius;
+  } else {
+    besideMother(goal, mother, length, side);
+  }
+  let vx = (goal.x - position.x) * 0.5;
+  let vz = (goal.z - position.z) * 0.5;
+  const catchUp = 4 + mother.speed * 0.8;
+  const reach = Math.hypot(vx, vz);
+  if (reach > catchUp) {
+    vx *= catchUp / reach;
+    vz *= catchUp / reach;
+  }
+  vx += Math.cos(mother.yaw) * mother.speed + mother.drift.x;
+  vz += Math.sin(mother.yaw) * mother.speed + mother.drift.z;
+
+  dodge(urgent, npc, around);
+  vx += urgent.x;
+  vz += urgent.z;
+  const turn = CALF_TURN * dt;
+  const step = clamp(wrapAngle(Math.atan2(vz, vx) - npc.yaw), -turn, turn);
+  npc.yaw = wrapAngle(npc.yaw + step);
+  npc.yawRate = approach(npc.yawRate, step / dt, dt, 1);
+  npc.speed = approach(npc.speed, Math.min(TOP_SPEED, Math.hypot(vx, vz)), dt, 0.8);
+  drift.x = drift.y = drift.z = 0;
+  const limit = Math.min(5, npc.speed * 0.6);
+  npc.climb = approach(npc.climb, clamp((goal.y - position.y) * 0.5 + mother.climb + urgent.y, -limit, limit), dt, 0.8);
+  npc.pitch = approach(npc.pitch, clamp(Math.atan2(npc.climb, npc.speed), -0.6, 0.6), dt, 1);
+  npc.roll = approach(npc.roll, clamp(npc.yawRate * (behavior.playing ? 1.5 : 0.5), -1, 1), dt, 0.6);
+  position.x += Math.cos(npc.yaw) * npc.speed * dt;
+  position.y += npc.climb * dt;
+  position.z += Math.sin(npc.yaw) * npc.speed * dt;
+  position.y = clamp(position.y, lowestAt(floor, position.x, position.z, length), CEILING - 1);
+  npc.swimPhase += (1.2 + npc.speed * 0.08) * dt;
+  npc.swimStrength = 1;
+};
+
+const STEER: Record<Behavior['kind'], Steer> = { swim, calf: follow };
 
 /** 重なった分だけ押し戻す。床や天井の際では上下に押しても戻されるので、水平に押す */
 function push(

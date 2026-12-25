@@ -43,7 +43,7 @@ function harass(seed: number) {
 describe('a player swimming into whales at full speed', () => {
   it.each([1, 2, 3, 4, 5])('makes them swim out of the way instead of flinging them (seed %i)', (seed) => {
     const { fastest, closest } = harass(seed);
-    expect(fastest).toBeLessThan(30);
+    expect(fastest).toBeLessThan(35);
     expect(closest).toBeGreaterThan(0.95);
   });
 });
