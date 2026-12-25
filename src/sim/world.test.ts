@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { createCamera, stepCamera } from './camera';
 import { addCloud, cloudSpaceOffset } from './clouds';
 import { NO_CONTROLS } from './flight';
-import { cloudDensityAt, createWorld, REBASE_DISTANCE, stepWorld } from './world';
+import { summonAurora } from './nightSky';
+import { applyWeatherOptions, cloudDensityAt, createWorld, REBASE_DISTANCE, refreshWeather, stepWorld } from './world';
 
 describe('floating origin', () => {
   it('keeps world positions and the camera offset when the origin moves', () => {
@@ -66,6 +67,26 @@ describe('weather and night sky', () => {
     const revision = world.clouds.revision;
     stepWorld(world, NO_CONTROLS, 0.05, () => 0);
     expect(world.clouds.revision).toBe(revision);
+  });
+
+  it('shows the aurora above the rain clouds', () => {
+    const world = createWorld();
+    world.weather.override = 'rain';
+    world.clock.hour = 0;
+    world.clock.speed = 0;
+    world.whale.position.y = 2100;
+    summonAurora(world.sky, { x: 0, z: -1 }, 1);
+    for (let i = 0; i < 100; i++) stepWorld(world, NO_CONTROLS, 0.05, () => 0);
+    expect(world.sky.aurora).toBeGreaterThan(0.3);
+  });
+
+  it('applies the URL choices at once', () => {
+    const world = createWorld();
+    stepWorld(world, NO_CONTROLS, 0.05, () => 0);
+    applyWeatherOptions(world, { weather: 'rainbow', aurora: true });
+    refreshWeather(world);
+    expect(world.weather).toMatchObject({ override: 'clear', wet: 1, rain: 0 });
+    expect(world.sky.auroraAim.x).toBeCloseTo(Math.cos(world.whale.yaw));
   });
 
   it('leaves a glow where the whale skims the sea, but not over land or up high', () => {

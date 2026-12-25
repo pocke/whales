@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  chooseWeather,
   CONDITIONS,
   createWeather,
   forecast,
@@ -26,6 +27,12 @@ describe('forecast', () => {
     expect(after.filter((kind) => kind === 'clear').length / after.length).toBeGreaterThan(0.55);
   });
 
+  it('comes in another order for another seed', () => {
+    const other = Array.from({ length: 400 }, (_, i) => forecast(i * SPELL_SECONDS + 1, 12345));
+    expect(other).not.toEqual(spells);
+    expect(other[0]).toBe('clear');
+  });
+
   it('holds for a whole spell', () => {
     expect(forecast(SPELL_SECONDS * 7)).toBe(forecast(SPELL_SECONDS * 8 - 1));
   });
@@ -48,10 +55,61 @@ describe('stepWeather', () => {
     stepWeather(weather, 0, 0.1);
     weather.setting = 'rain';
     stepWeather(weather, 0, 0.1);
-    expect(weather.rain).toBeGreaterThan(0);
-    expect(weather.rain).toBeLessThan(0.05);
-    run(weather, 15);
+    expect(weather.overcast).toBeGreaterThan(0);
+    expect(weather.overcast).toBeLessThan(0.05);
+    run(weather, 20);
     expect(weather.rain).toBe(1);
+  });
+
+  it('starts raining only after the sky has clouded over', () => {
+    const weather = createWeather();
+    stepWeather(weather, 0, 0.1);
+    weather.setting = 'rain';
+    run(weather, 2);
+    expect(weather.rain).toBe(0);
+  });
+
+  it('keeps up with the forecast when time runs fast, without jumping', () => {
+    const weather = createWeather();
+    let seconds = 0;
+    let previous = 0;
+    let largest = 0;
+    let most = 0;
+    for (let i = 0; i < 3000; i++) {
+      seconds += 1.6;
+      stepWeather(weather, seconds, 0.1);
+      largest = Math.max(largest, Math.abs(weather.rain - previous));
+      most = Math.max(most, (previous = weather.rain));
+    }
+    expect(most).toBe(1);
+    expect(largest).toBeLessThan(0.05);
+  });
+
+  it('does not make the ground wet all at once', () => {
+    const weather = createWeather();
+    stepWeather(weather, 0, 0.1);
+    weather.setting = 'rain';
+    let largest = 0;
+    for (let i = 0; i < 400; i++) {
+      const before = weather.wet;
+      stepWeather(weather, 0, 0.1);
+      largest = Math.max(largest, weather.wet - before);
+    }
+    expect(weather.wet).toBe(1);
+    expect(largest).toBeLessThan(0.05);
+  });
+
+  it('lets a later choice in the settings win over the URL', () => {
+    const weather = createWeather();
+    weather.override = 'rain';
+    chooseWeather(weather, 'fog');
+    expect(weather.override).toBe('rain');
+    stepWeather(weather, 0, 0.1);
+    chooseWeather(weather, 'fog');
+    expect(weather.override).toBe('rain');
+    chooseWeather(weather, 'clear');
+    expect(weather.override).toBeNull();
+    expect(weather.setting).toBe('clear');
   });
 
   it('takes about a minute to follow the forecast', () => {

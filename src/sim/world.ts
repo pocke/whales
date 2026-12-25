@@ -5,7 +5,7 @@ import { createNightSky, skimStrength, stepNightSky, summonAurora, type NightSky
 import { SEA_LEVEL } from './terrain';
 import { createClock, stepClock, type Clock } from './time';
 import { daylight } from './timeLight';
-import { createWeather, stepWeather, type Weather, type WeatherMode } from './weather';
+import { createWeather, overcastAt, stepWeather, type Weather, type WeatherMode } from './weather';
 
 export const REBASE_DISTANCE = 1024;
 
@@ -22,14 +22,15 @@ export interface World {
   sky: NightSky;
 }
 
-export const createWorld = (): World => ({
+/** seed は自動の天気と、流星群やオーロラの夜の並びを変える */
+export const createWorld = (seed = 0): World => ({
   whale: createWhale(),
   origin: { x: 0, z: 0 },
   time: 0,
   clock: createClock(),
   clouds: createCloudField(),
-  weather: createWeather(),
-  sky: createNightSky(),
+  weather: createWeather(seed),
+  sky: createNightSky(seed),
 });
 
 export function stepWorld(world: World, controls: Controls, frameTime: number, floor: FloorHeight): void {
@@ -51,8 +52,8 @@ export function stepWorld(world: World, controls: Controls, frameTime: number, f
   origin.z += shift.z;
 }
 
-/** 雲の量はこの刻みで変える。細かいと雲の地図を焼き直し続ける */
-const AMOUNT_STEP = 0.02;
+/** 雲の量はこの刻みで変える。粗いと雲が目に見える大きさで現れる */
+const AMOUNT_STEP = 0.005;
 
 function stepSkies(world: World, dt: number, floor: FloorHeight): void {
   const { weatherSeconds, hour } = world.clock;
@@ -66,7 +67,7 @@ function stepSkies(world: World, dt: number, floor: FloorHeight): void {
   stepNightSky(world.sky, dt, {
     weatherSeconds,
     darkness: daylight(hour, false).night,
-    clearness: 1 - smoothstep((weather.overcast - 0.1) / 0.5),
+    clearness: 1 - smoothstep((overcastAt(weather.overcast, whale.position.y - SEA_LEVEL) - 0.1) / 0.5),
     touch: skim > 0 && floor(x, z) <= SEA_LEVEL ? { x, z, strength: skim } : null,
   });
 }

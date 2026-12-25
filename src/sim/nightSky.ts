@@ -11,23 +11,17 @@ export const moonPhase = (weatherSeconds: number) => {
   return phase < 0 ? phase + 1 : phase;
 };
 
-/** 風の時計は朝の 8 時から数えるので、番号は昼の側で変わる */
 const nightNumber = (weatherSeconds: number) => Math.floor(weatherSeconds / DAY_SECONDS);
-export const isMeteorShower = (weatherSeconds: number) => {
-  const night = nightNumber(weatherSeconds);
-  return night > 0 && hash01(night, 41) < 0.2;
-};
-const isAuroraNight = (weatherSeconds: number) => {
-  const night = nightNumber(weatherSeconds);
-  return night > 0 && hash01(night, 53) < 0.35;
-};
+export const isMeteorShower = (weatherSeconds: number, seed = 0) =>
+  hash01(nightNumber(weatherSeconds), 41 + seed * 101) < 0.2;
+const isAuroraNight = (weatherSeconds: number, seed: number) =>
+  hash01(nightNumber(weatherSeconds), 53 + seed * 101) < 0.35;
 
 export const METEOR_LIFE = 1.2;
-const MAX_METEORS = 12;
+export const MAX_METEORS = 12;
 const METEOR_GAP = { usual: 24, shower: 1.3 };
 
 export interface Meteor {
-  born: number;
   age: number;
   /** 光り始めと消える場所。空の向き (単位ベクトル) */
   from: Vec3;
@@ -41,7 +35,8 @@ const SUMMONED_SECONDS = 45;
 export const skimStrength = (altitude: number) => 1 - smoothstep((altitude - 25) / 45);
 
 export const TRAIL_LIFE = 9;
-const TRAIL_POINTS = 16;
+// 最高速で TRAIL_LIFE 秒進む距離を、途切れずに残せる数
+const TRAIL_POINTS = 20;
 /** この距離ぶん離れるまでは、同じ点を光らせ直す */
 const TRAIL_STEP = 14;
 
@@ -54,6 +49,8 @@ export interface Touch {
 }
 
 export interface NightSky {
+  /** 流星群とオーロラの夜を決める値 */
+  seed: number;
   time: number;
   drawn: number;
   wait: number;
@@ -61,17 +58,21 @@ export interface NightSky {
   /** 0〜1 */
   aurora: number;
   auroraAim: { x: number; z: number };
+  /** auroraAim が少しずつ向かう先 */
+  auroraToward: { x: number; z: number };
   summoned: { strength: number; left: number };
   trail: Touch[];
 }
 
-export const createNightSky = (): NightSky => ({
+export const createNightSky = (seed = 0): NightSky => ({
+  seed,
   time: 0,
   drawn: 0,
   wait: 6,
   meteors: [],
   aurora: 0,
   auroraAim: { x: 0, z: -1 },
+  auroraToward: { x: 0, z: -1 },
   summoned: { strength: 0, left: 0 },
   trail: [],
 });
@@ -99,26 +100,43 @@ export function summonShootingStar(sky: NightSky, direction?: Vec3): void {
       z: center.z + side.z * along * lean,
     });
   if (sky.meteors.length >= MAX_METEORS) sky.meteors.shift();
-  sky.meteors.push({ born: sky.time + sky.drawn * 1e-6, age: 0, from: offset(-length), to: offset(length) });
+  sky.meteors.push({ age: 0, from: offset(-length), to: offset(length) });
 }
 
 /** toward (水平の向き) の空にオーロラを呼ぶ。しばらくすると消える */
 export function summonAurora(sky: NightSky, toward: { x: number; z: number }, strength: number): void {
   const length = Math.hypot(toward.x, toward.z);
-  if (length > 0) sky.auroraAim = { x: toward.x / length, z: toward.z / length };
+  if (length > 0) sky.auroraToward = { x: toward.x / length, z: toward.z / length };
+  // 出ていないときは、呼んだ方角にそのまま現れる
+  if (sky.aurora === 0) sky.auroraAim = { ...sky.auroraToward };
   sky.summoned = { strength: clamp(strength, 0, 1), left: SUMMONED_SECONDS };
 }
 
 /** 海に触れた場所を青く光らせる。x と z は世界座標 */
 export function touchSea(sky: NightSky, x: number, z: number, strength: number): void {
-  const last = sky.trail.at(-1);
-  if (last && Math.hypot(last.x - x, last.z - z) < TRAIL_STEP) {
-    last.strength = Math.max(strength, last.strength);
-    last.age = 0;
+  const near = sky.trail.find((point) => Math.hypot(point.x - x, point.z - z) < TRAIL_STEP);
+  if (near) {
+    near.strength = Math.max(strength, near.strength);
+    near.age = 0;
     return;
   }
   if (sky.trail.length >= TRAIL_POINTS) sky.trail.shift();
   sky.trail.push({ x, z, strength, age: 0 });
+}
+
+/** オーロラの向きを変える速さ (rad/s) */
+const SWING = 0.3;
+
+function swingAurora(sky: NightSky, dt: number) {
+  const { auroraAim: from, auroraToward: to } = sky;
+  const rest = Math.atan2(from.x * to.z - from.z * to.x, from.x * to.x + from.z * to.z);
+  const turn = clamp(rest, -SWING * dt, SWING * dt);
+  if (turn === rest) sky.auroraAim = { ...to };
+  else {
+    const cos = Math.cos(turn);
+    const sin = Math.sin(turn);
+    sky.auroraAim = { x: from.x * cos - from.z * sin, z: from.x * sin + from.z * cos };
+  }
 }
 
 export interface NightState {
@@ -139,14 +157,15 @@ export function stepNightSky(sky: NightSky, dt: number, { weatherSeconds, darkne
   if (darkness > 0.6) {
     sky.wait -= dt;
     if (sky.wait <= 0) {
-      const gap = METEOR_GAP[isMeteorShower(weatherSeconds) ? 'shower' : 'usual'];
+      const gap = METEOR_GAP[isMeteorShower(weatherSeconds, sky.seed) ? 'shower' : 'usual'];
       sky.wait = gap * (0.3 + 1.4 * hash01(sky.drawn++, 11));
       summonShootingStar(sky);
     }
   }
 
   sky.summoned.left = Math.max(0, sky.summoned.left - dt);
-  const natural = isAuroraNight(weatherSeconds) ? 0.75 : 0;
+  swingAurora(sky, dt);
+  const natural = isAuroraNight(weatherSeconds, sky.seed) ? 0.75 : 0;
   const target = Math.max(natural, sky.summoned.left > 0 ? sky.summoned.strength : 0) * darkness * clearness;
   const gap = target - sky.aurora;
   const share = dt / AURORA_RISE;

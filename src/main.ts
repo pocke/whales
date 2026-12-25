@@ -17,7 +17,7 @@ import { wrapAngle } from './sim/math';
 import { createTerrain, SEA_LEVEL } from './sim/terrain';
 import { findStart, overrideStart, placeAt } from './sim/terrainStart';
 import { setHour } from './sim/time';
-import { rainAt } from './sim/weather';
+import { chooseWeather, rainAt } from './sim/weather';
 import { applyWeatherOptions, cloudDensityAt, createWorld, stepWorld } from './sim/world';
 import { createDebugPanel } from './ui/debug';
 import { parseOptions } from './ui/debugOptions';
@@ -33,7 +33,8 @@ const terrain = createTerrain(Number(query.get('world') ?? 1));
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const storage = () => window.localStorage;
 const options = parseOptions(location.search);
-const world = createWorld();
+// デバッグ中は、天気と夜の並びを毎回同じにする
+const world = createWorld(Number(query.get('sky') ?? (options.debug ? 0 : Date.now())));
 let choice = loadChoice(storage, query);
 let player = individualOf(choice.species, choice.seed);
 const floor = (x: number, z: number) => Math.max(SEA_LEVEL, terrain.height(x, z));
@@ -90,8 +91,7 @@ const dispatch = (event: ScreenEvent) => {
 
 const settings = createSettings(storage);
 settings.subscribe((values) => {
-  world.weather.setting = values.weather;
-  needsRender = true;
+  chooseWeather(world.weather, values.weather);
   audio.setVolumes(values);
   audio.setMuted(values.muted);
 });
