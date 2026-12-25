@@ -160,6 +160,7 @@ const dispatch = (event: ScreenEvent) => {
   if (screen.name !== 'playing') {
     input.releaseAll();
     touch.releaseAll();
+    ability.button.cancel();
   }
   audio.setMuffled(isMuffled(screen));
   ui.show(screen);
