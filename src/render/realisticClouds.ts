@@ -9,18 +9,18 @@ import {
   VOLUME,
 } from '../sim/cloudMaps';
 import { CLOUD_SWELL, cloudSpaceOffset } from '../sim/clouds';
+import { NOISE_SIZE } from '../sim/noiseData';
 import type { World } from '../sim/world';
 import { BAKE_WAIT, cloudBaker } from './cloudBaker';
 import type { CloudsView } from './clouds';
 import { COMMON } from './glsl';
 import { FULL_SCREEN_VERTEX, fullScreenTriangle, shader, type Lighting } from './material';
-import { NOISE_SIZE } from '../sim/noiseData';
 import { noiseReady, noiseTexture } from './noiseTexture';
 
 /** 雲を計算する解像度の、画面に対する比 */
-/** 積雲より上の、厚みの無い層 */
-const CIRRUS = { height: 4200, period: 20480 };
 const RESOLUTION = 0.5;
+/** 積雲より上の、厚みの無い層。skyDistance はこれより手前に地形がある画素を除く距離で、描画の遠い端より少し手前 */
+const CIRRUS = { height: 4200, period: 20480, skyDistance: 35_000 };
 const MAX_DISTANCE = 13_000;
 /** ノイズの繰り返しの周期 (m)。大きい方は小さい方の整数倍にする */
 const NOISE_PERIOD = { shape: 1280, detail: 256 };
@@ -50,6 +50,7 @@ uniform vec4 lens;
 uniform vec2 volumeCorner;
 uniform vec3 noiseShift;
 uniform vec2 cirrusShift;
+uniform float sunVeil;
 uniform float frame;
 in vec2 vUv;
 layout(location = 0) out vec4 outColor;
@@ -73,9 +74,10 @@ float shapeNoise(vec3 p, float spacing) {
   return (n.a - .5) * 200. + (n.r - .5) * 90.;
 }
 
-float density(vec3 p, float sd, float spacing) {
+/** detail は細かい凹凸を読むときの刻み。近くは 0 にして一番細かい段を読む */
+float density(vec3 p, float sd, float spacing, float detail) {
   float erosion = shapeNoise(p, spacing);
-  vec4 fine = noiseAt(p, ${NOISE_PERIOD.detail}., spacing);
+  vec4 fine = noiseAt(p, ${NOISE_PERIOD.detail}., detail);
   float edge = -sd + erosion + (fine.a - .45) * 70. + (fine.g - .5) * 40.;
   return clamp(edge / 55., 0., 1.);
 }
@@ -128,7 +130,7 @@ void main() {
       continue;
     }
     float fade = 1. - smoothstep(${CLOUD_FADE.start}., ${CLOUD_FADE.end}., length(p.xz - ro.xz));
-    float dense = fade > 0. ? density(p, sd, step) * fade : 0.;
+    float dense = fade > 0. ? density(p, sd, step, step * smoothstep(3000., 8000., t)) * fade : 0.;
     if (dense > .004) {
       float depth = 0.;
       float reach = 0.;
@@ -159,8 +161,8 @@ void main() {
   // 透けきらない値は切り上げ、空が薄く残らないようにする
   alpha = clamp(alpha / .98, 0., 1.);
   float high = (${CIRRUS.height}. - ro.y) / rd.y;
-  if (rd.y > .03 && alpha < 1. && clipDistance > min(high, ${MAX_DISTANCE}.)) {
-    float veil = cirrus(ro.xz + rd.xz * high, high * .002 / rd.y) * smoothstep(.03, .2, rd.y) * (1. - alpha);
+  if (rd.y > .03 && alpha < 1. && clipDistance > min(high, ${CIRRUS.skyDistance}.)) {
+    float veil = cirrus(ro.xz + rd.xz * high, high * .002 / rd.y) * smoothstep(.03, .2, rd.y) * (1. - alpha) * (1. - sunVeil);
     vec3 lit = sunColor * (.5 + .5 * phase) + ambientColor * .7;
     cirrusColor = mix(lit, applyFog(lit, ro + rd * high), .5) * veil;
     cirrusAlpha = veil;

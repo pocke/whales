@@ -264,22 +264,19 @@ void main() {
   float painted = 1. - smoothstep(600., 2500., dist);
   color *= 1. + (smoothstep(.56, .62, stroke) * .1 - smoothstep(.56, .62, wide) * .07) * painted;
 #elif STYLE == 2
-  float pooled = smoothstep(.04, .0, abs(wash - .52));
+  float pooled = 1. - smoothstep(0., .04, abs(wash - .52));
   color *= 1. + ((smoothstep(.48, .56, wash) - .5) * .1 - pooled * .09) * (1. - smoothstep(1500., 6000., dist))
     + (grain - .5) * .12 * (1. - smoothstep(100., 500., dist));
 #endif
 
-  // 雲の影の中は、空の色だけが届くので冷たくする
-  color *= mix(vec3(1.), vec3(.7, .86, 1.05), cover * cloudShadowFrame.w);
-
   // 浅瀬は底の砂が透けて、光の網目が揺れる
-  float shoal = exp(h / 6.) * (1. - smoothstep(600., 1400., dist));
+  float shoal = exp(min(h, 0.) / 6.) * (1. - smoothstep(600., 1400., dist));
   if (shoal > .02) {
     vec2 q = p + n.xz * 14. - sunDir.xz * h / max(sunDir.y, .35);
     float spread = log2(max(footprint * 16., 1.));
     float a = textureLod(causticMap, q / 16. + vec2(.019, .027) * time, spread).r;
-    float b = textureLod(causticMap, mat2(2., 1., -1., 2.) * q / 57. - vec2(.023, .014) * time, spread).r;
-    float web = (min(a, b) * 1.6 + a * b * .9) * smoothstep(.1, .7, sunDir.y) * lit;
+    float b = textureLod(causticMap, mat2(2., 1., -1., 2.) * q / 64. - vec2(.023, .014) * time, spread).r;
+    float web = (min(a, b) * 1.6 + a * b * .9) * smoothstep(.1, .7, sunDir.y) * lit * (1. - sunVeil);
 #if STYLE == 3
     vec3 sand = vec3(.12, .23, .18);
 #else
@@ -287,6 +284,9 @@ void main() {
 #endif
     color = mix(color, sand * sunlight + sunColor * web * (STYLE == 3 ? .16 : .34), shoal * .68);
   }
+
+  // 雲の影の中は、空の色だけが届くので冷たくする
+  color *= mix(vec3(1.), vec3(.7, .86, 1.05), cover * cloudShadowFrame.w);
 
   vec3 R = reflect(-V, n);
   R.y = abs(R.y);
@@ -332,11 +332,12 @@ void main() {
   float surf = 1. - smoothstep(4., 14., offshore + 7. * sin(time + foamNoise.r * 14.) * foamNoise.g);
   surf *= 1. - smoothstep(2000., 6000., dist);
   // 岸へ寄せる、切れ切れの泡の線
-  if (offshore < 32. && dist < 900.) {
+  if (offshore < 37. && dist < 900.) {
     float lace = textureLod(detailMap, (p + time * vec2(.8, .4)) / 32., log2(max(footprint * 8., 1.))).g;
     float phase = fract(time * .09 + foamNoise.r * .6);
-    float line = (1. - smoothstep(0., 2.2, abs(offshore - 30. * (1. - phase) - 4.))) * smoothstep(.4, .6, lace) * phase;
-    surf = max(surf * (.6 + .8 * smoothstep(.3, .7, lace)), line * .75 * (1. - smoothstep(400., 900., dist)));
+    float line = (1. - smoothstep(0., 2.2, abs(offshore - 30. * (1. - phase) - 4.))) * smoothstep(.4, .6, lace) * phase * (1. - smoothstep(.85, 1., phase));
+    float near = 1. - smoothstep(400., 900., dist);
+    surf = max(surf * mix(1., .6 + .8 * smoothstep(.3, .7, lace), near), line * .75 * near);
     surf = min(surf, 1.);
   }
 #if STYLE == 3
