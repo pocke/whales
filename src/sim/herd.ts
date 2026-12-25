@@ -346,6 +346,24 @@ function spawn(herd: Herd, around: Surroundings, floor: FloorHeight, kind: Arriv
   });
 }
 
+/** 行く手を見る距離 (m)。山の起伏を飛び越さないように刻む */
+const COMPANY_LOOK_AHEAD = [10, 20, 30, 45, 60, 80, 100, 130, 160, 200, 240, 290, 340, 400, 460];
+const COMPANY_CLIMB = 17;
+/** 床の高さより上に残す余裕 (m)。向きが少し変わっても、床に持ち上げられずに済む */
+const COMPANY_MARGIN = 25;
+
+/** 行く手の地面に届く前に越えるために要る上昇の速さ (m/s)。vx, vz は進む速度 */
+function climbOver(floor: FloorHeight, from: Vec3, vx: number, vz: number, clearance: number): number {
+  const speed = Math.hypot(vx, vz);
+  let needed = -Infinity;
+  for (const distance of COMPANY_LOOK_AHEAD) {
+    const seconds = distance / Math.max(speed, 1);
+    const ground = floor(from.x + vx * seconds, from.z + vz * seconds);
+    needed = Math.max(needed, (ground + clearance - from.y) / seconds);
+  }
+  return Math.min(needed, COMPANY_CLIMB);
+}
+
 /** 加わったプレイヤーの速さと向きに合わせて、定位置がプレイヤーに重なるように動く */
 function accompany(pod: Pod, { player }: Surroundings, dt: number, floor: FloorHeight): void {
   const { length } = SPECIES[pod.species];
@@ -367,13 +385,12 @@ function accompany(pod: Pod, { player }: Surroundings, dt: number, floor: FloorH
   const { x, z } = pod.velocity;
   pod.position.x += x * dt;
   pod.position.z += z * dt;
-  const ground = Math.max(
-    ...[0, 8, 20].map((ahead) => floor(pod.position.x + x * ahead, pod.position.z + z * ahead)),
-  );
-  const lowest = ground + floorClearance(length) + pod.radius * 0.3;
+  const clearance = floorClearance(length) + pod.radius * 0.3;
+  const lowest = floor(pod.position.x, pod.position.z) + clearance;
   const rise = clamp(player.climb + (player.y - slotPosition(pod).y) * 0.3, -10, 10);
-  const target = clamp(Math.max(pod.position.y + rise * dt, lowest), -Infinity, CEILING - CEILING_MARGIN);
-  pod.position.y += clamp(target - pod.position.y, -10 * dt, 10 * dt);
+  const needed = climbOver(floor, pod.position, x, z, clearance);
+  const climb = Math.max(rise, needed, Math.min(COMPANY_CLIMB, lowest - pod.position.y));
+  pod.position.y = Math.min(pod.position.y + climb * dt, CEILING - CEILING_MARGIN);
   pod.altitude = pod.position.y;
 }
 
@@ -518,16 +535,13 @@ const wish: Vec3 = { x: 0, y: 0, z: 0 };
 
 type Steer = (herd: Herd, pod: Pod, npc: Npc, around: Surroundings, dt: number, floor: FloorHeight) => void;
 
-/** 行く手の地面を越えるために要る上昇の速さ (m/s)。届く前から昇り始める */
-function climbOver(npc: Npc, floor: FloorHeight): number {
-  const { position, yaw, speed, individual } = npc;
-  let needed = -Infinity;
-  for (const ahead of [2, 5, 10, 20]) {
-    const x = position.x + Math.cos(yaw) * speed * ahead;
-    const z = position.z + Math.sin(yaw) * speed * ahead;
-    needed = Math.max(needed, (lowestAt(floor, x, z, individual.length) - position.y) / ahead);
-  }
-  return Math.min(needed, 12);
+/** 地面を越えるのに足りなければ、その速さまで素早く上げる */
+function overGround(npc: Npc, climb: number, floor: FloorHeight): [number, number] {
+  const { position, yaw, speed, drift, individual } = npc;
+  const vx = Math.cos(yaw) * speed + drift.x;
+  const vz = Math.sin(yaw) * speed + drift.z;
+  const needed = climbOver(floor, position, vx, vz, floorClearance(individual.length) + COMPANY_MARGIN);
+  return needed > climb ? [needed, 0.5] : [climb, 1.5];
 }
 
 /** 群れの定位置へ向かって泳ぎながら、プレイヤーとほかのクジラをよける */
@@ -605,8 +619,9 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
   const hurry = isHurrying(pod, around);
   const limit = hurry ? HURRY_CLIMB : npc.speed * 0.6;
   let climb = clamp((echo?.climb ?? 0) + ey * (hurry ? 1 : 0.15) + drift.y + urgent.y, -limit, limit);
-  if (accompanying) climb = Math.max(climb, climbOver(npc, floor));
-  npc.climb = approach(npc.climb, climb, dt, 1.5);
+  let tau = 1.5;
+  if (accompanying) [climb, tau] = overGround(npc, climb, floor);
+  npc.climb = approach(npc.climb, climb, dt, tau);
   const pitch = echo ? echo.pitch : clamp(Math.atan2(npc.climb, npc.speed), -0.5, 0.5);
   npc.pitch = approach(npc.pitch, pitch, dt, echo ? 0.3 : 2);
   const roll = echo ? echo.roll : clamp(npc.yawRate * (2 - hard), -0.5, 0.5);
@@ -676,8 +691,9 @@ const follow: Steer = (herd, pod, npc, around, dt, floor) => {
   drift.x = drift.y = drift.z = 0;
   const limit = Math.min(5, npc.speed * 0.6);
   let climb = clamp((goal.y - position.y) * 0.5 + mother.climb + urgent.y, -limit, limit);
-  if (pod.company) climb = Math.max(climb, climbOver(npc, floor));
-  npc.climb = approach(npc.climb, climb, dt, 0.8);
+  let tau = 0.8;
+  if (pod.company) [climb, tau] = overGround(npc, climb, floor);
+  npc.climb = approach(npc.climb, climb, dt, tau);
   npc.pitch = approach(npc.pitch, clamp(Math.atan2(npc.climb, npc.speed), -0.6, 0.6), dt, 1);
   npc.roll = approach(npc.roll, clamp(npc.yawRate * (behavior.playing ? 1.5 : 0.5), -1, 1), dt, 0.6);
   position.x += Math.cos(npc.yaw) * npc.speed * dt;

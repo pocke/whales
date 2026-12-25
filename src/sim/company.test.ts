@@ -185,47 +185,60 @@ describe('swimming with a pod', () => {
   });
 
   it.each(['orca', 'humpback', 'blue'] as const)('climbs over mountains without jumping (%s)', (species) => {
-    const { herd, around, pod } = scene(species);
-    around.player.speed = 8.5;
-    swim(herd, around, 30);
-    expect(pod.company).toBeDefined();
     const terrain = createTerrain(1);
-    let peak = { height: 0, x: 0, z: 0 };
+    const peaks: { height: number; x: number; z: number }[] = [];
     for (let x = -40000; x < 40000; x += 1000) {
-      for (let z = -40000; z < 40000; z += 1000) {
-        const height = terrain.height(x, z);
-        if (height > peak.height) peak = { height, x, z };
+      for (let z = -40000; z < 40000; z += 1000) peaks.push({ height: terrain.height(x, z), x, z });
+    }
+    peaks.sort((a, b) => b.height - a.height);
+    for (const peak of [peaks[0], peaks[20], peaks[40]]) {
+      const { herd, around, pod } = scene(species);
+      around.player.speed = 8.5;
+      swim(herd, around, 30);
+      expect(pod.company).toBeDefined();
+      // 群れごと、頂の 3000m 手前の空へ移して、下げ舵のまま山へ向かう
+      const { player } = around;
+      const ahead = { x: peak.x - Math.cos(player.yaw) * 3000, z: peak.z - Math.sin(player.yaw) * 3000 };
+      const shift = { x: ahead.x - player.x, z: ahead.z - player.z };
+      const floor = (x: number, z: number) => Math.max(0, terrain.height(x, z));
+      const height = floor(ahead.x, ahead.z) + 150;
+      const rise = height - player.y;
+      for (const moved of [player, pod.position, ...pod.whales.map((w) => w.position)]) {
+        moved.x += shift.x;
+        moved.y += rise;
+        moved.z += shift.z;
       }
+      pod.altitude = pod.position.y;
+      const world = createWorld();
+      const camera = createCamera(world.whale, 1);
+      const { whale, origin } = world;
+      const { length } = player;
+      origin.x = player.x;
+      origin.z = player.z;
+      whale.position.y = player.y;
+      whale.yaw = whale.targetYaw = player.yaw;
+      const before = pod.whales.map((w) => w.position.y);
+      let fastest = 0;
+      let together = true;
+      for (let i = 0; i < 300 / DT; i++) {
+        stepWorld(world, { turn: 0, climb: -0.8, throttle: 0 }, DT, floor);
+        observe(around, world, camera);
+        player.length = length;
+        stepHerd(herd, around, DT, floor);
+        whale.position.x += herd.nudge.x;
+        whale.position.y += herd.nudge.y;
+        whale.position.z += herd.nudge.z;
+        together &&= pod.company !== undefined;
+        pod.whales.forEach((w, j) => {
+          // 移した直後は定位置へ集まり直すので数えない
+          if (i * DT > 10) fastest = Math.max(fastest, Math.abs(w.position.y - before[j]) / DT);
+          before[j] = w.position.y;
+        });
+      }
+      expect(together).toBe(true);
+      expect(fastest).toBeLessThan(18);
     }
-    // 頂の 1500m 手前から、山肌に沿って下げ舵のまま旋回する
-    const { player } = around;
-    const shift = { x: peak.x - 1500 - player.x, z: peak.z - player.z };
-    const floor = (x: number, z: number) => Math.max(0, terrain.height(x + shift.x, z + shift.z));
-    const world = createWorld();
-    const camera = createCamera(world.whale, 1);
-    const { whale, origin } = world;
-    const { length } = player;
-    origin.x = player.x;
-    origin.z = player.z;
-    whale.position.y = Math.max(pod.position.y, floor(player.x, player.z) + 15);
-    whale.yaw = whale.targetYaw = pod.yaw;
-    const before = pod.whales.map((w) => w.position.y);
-    let fastest = 0;
-    for (let i = 0; i < 240 / DT; i++) {
-      stepWorld(world, { turn: i * DT > 30 ? 0.03 : 0, climb: -0.8, throttle: 0 }, DT, floor);
-      observe(around, world, camera);
-      player.length = length;
-      stepHerd(herd, around, DT, floor);
-      whale.position.x += herd.nudge.x;
-      whale.position.y += herd.nudge.y;
-      whale.position.z += herd.nudge.z;
-      pod.whales.forEach((w, j) => {
-        if (pod.company && i * DT > 15) fastest = Math.max(fastest, Math.abs(w.position.y - before[j]) / DT);
-        before[j] = w.position.y;
-      });
-    }
-    expect(fastest).toBeLessThan(18);
-  }, 60_000);
+  }, 120_000);
 });
 
 describe('the trail of the player', () => {
