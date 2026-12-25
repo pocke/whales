@@ -18,6 +18,8 @@ export function createLighting(style: StyleId = 'pictureBook') {
     fogParams: { value: new THREE.Vector2(1 / (realistic ? 30_000 : 12_000), 0) },
     cameraCloud: { value: 0 },
     cloudFogColor: { value: new THREE.Color() },
+    echoWave: { value: new THREE.Vector4() },
+    echoAim: { value: new THREE.Vector4() },
   };
   applyDaylight(lighting, daylight(START_HOUR, realistic));
   return lighting;

@@ -1,9 +1,12 @@
 import * as THREE from 'three';
+import type { Abilities } from '../sim/ability';
 import type { Chorus } from '../sim/chorus';
+import { PLAYER_BODY } from '../sim/gesture';
 import type { Herd, Npc } from '../sim/herd';
 import type { World } from '../sim/world';
 import type { Individual } from '../whale/individual';
 import type { WhaleMeshes } from '../whale/loadMesh';
+import { createAbilityFx } from './abilityFx';
 import { createClouds } from './clouds';
 import { createLighting } from './material';
 import { createRings } from './rings';
@@ -21,6 +24,7 @@ export function createPictureBook(
   terrainSource: TerrainSource,
   style: StyleId,
   chorus: Chorus,
+  abilities: Abilities,
 ) {
   const scene = new THREE.Scene();
   const clip = createRiftClip();
@@ -28,11 +32,12 @@ export function createPictureBook(
   const whales = createWhaleView(lighting, style, meshes);
   const spouts = createSpouts(lighting, style);
   const rings = createRings(lighting, style);
+  const fx = createAbilityFx(lighting, style, abilities);
   const terrain = createTerrainView(lighting, style, terrainSource);
   const sky = createSky(lighting, style);
   const clouds = createClouds(lighting, style);
   /** 裂け目の面で切って描く物。裂け目の奥にある分は、窓の外からも見える */
-  const clipped = new THREE.Group().add(whales.object, spouts.object, rings.object);
+  const clipped = new THREE.Group().add(whales.object, spouts.object, rings.object, fx.object);
   scene.add(sky.mesh, terrain.object, clouds.object, clipped);
 
   const own = createInstance(player());
@@ -51,17 +56,20 @@ export function createPictureBook(
     composite: clouds.composite,
     restart: clouds.restart,
     warmUp: clouds.warmUp,
-    warmUpTargets: () => whales.warmUpTargets().add(spouts.warmUpTarget(), rings.warmUpTarget()),
+    warmUpTargets: () => whales.warmUpTargets().add(spouts.warmUpTarget(), rings.warmUpTarget(), fx.warmUpTarget()),
     preload: () => whales.preload(),
     update(state: World, herd: Herd, camera: THREE.Camera) {
       own.individual = player();
       let count = 0;
       list[count++] = writePlayer(own, state.whale);
+      fx.pose(PLAYER_BODY, own, herd.time);
+      fx.update(own, herd.time, state);
       for (const pod of herd.pods) {
         for (const npc of pod.whales) {
           let instance = instances.get(npc);
           if (!instance) instances.set(npc, (instance = createInstance(npc.individual)));
           list[count++] = writeNpc(instance, npc, state.origin);
+          fx.pose(npc, instance, herd.time);
         }
       }
       list.length = count;

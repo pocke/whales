@@ -9,6 +9,8 @@ export type ButtonSpec = {
   icon: string;
 } & (
   | { press(): void }
+  /** 押し始めと離したときを別に受ける。長押しに使う */
+  | { down(): void; up(): void; cancel(): void }
   /** 押している間だけ control を direction の向きに入れる */
   | { control: keyof Controls; direction: 1 | -1 }
 );
@@ -19,6 +21,7 @@ export const ICONS = {
   menu: 'M5 7h14M5 12h14M5 17h14',
   fullscreen: 'M9 4H4v5M15 4h5v5M20 15v5h-5M9 20H4v-5',
   call: 'M6 12h.01M10 8a6 6 0 0 1 0 8M14 5a10 10 0 0 1 0 14',
+  ability: 'M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z',
 };
 
 export const SPEED_BUTTONS: ButtonSpec[] = [
@@ -50,6 +53,24 @@ function createButton(spec: ButtonSpec, bindHold: BindHold) {
 
   if ('control' in spec) {
     bindHold(button, spec.control, spec.direction);
+    return button;
+  }
+  if ('down' in spec) {
+    button.addEventListener('pointerdown', (event) => {
+      // 指が外へ出ても、離したことがこのボタンに届くようにする。合成したイベントでは例外になる
+      try {
+        button.setPointerCapture(event.pointerId);
+      } catch {}
+      spec.down();
+    });
+    button.addEventListener('pointerup', () => spec.up());
+    button.addEventListener('pointercancel', () => spec.cancel());
+    // キーボードで押したときは pointer のイベントが出ない
+    button.addEventListener('click', (event) => {
+      if (event.detail !== 0) return;
+      spec.down();
+      spec.up();
+    });
     return button;
   }
   button.addEventListener('click', () => spec.press());

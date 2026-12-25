@@ -1,4 +1,5 @@
 import './ui/style.css';
+import { createAbilityControls } from './abilityControls';
 import { createAudio } from './audio/audio';
 import { createRelay } from './audio/relay';
 import { loadLanguage, saveLanguage } from './i18n/language';
@@ -63,7 +64,14 @@ const camera = createCamera(world.whale, cameraScaleFor(SPECIES[player.species].
 const herd = createHerd(Number(query.get('herd') ?? Date.now()));
 const surroundings = createSurroundings(player.length, player.species);
 const chorus = createChorus(Number(query.get('herd') ?? Date.now()));
-if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, chorus, requestStyle, styles: STYLES } });
+// 夜空の演出 (sky) は、空の担当の分が入ってからつなぐ
+const ability = createAbilityControls({
+  context: { world, herd, around: surroundings, sky: undefined },
+  chorus,
+  isPlaying: () => screen.name === 'playing',
+  voice: () => choice.seed,
+});
+if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, chorus, abilities: ability.abilities, requestStyle, styles: STYLES } });
 const meshes = createWhaleMeshes();
 /** 初めて描くクジラで止まらないように済ませておく準備 */
 let warmed: Promise<unknown> = Promise.resolve();
@@ -156,6 +164,7 @@ const ui = createUi({
   },
   openMenu,
   call,
+  ability: ability.button,
   isPointerLocked: () => document.pointerLockElement === canvas,
   toTitle: () => dispatch('toTitle'),
   chooseLanguage(language) {
@@ -235,7 +244,7 @@ function start() {
   meshes.onLoad(() => (needsRender = true));
   const rifts = (stage = createStyleStage({
     renderer,
-    createView: (next) => createPictureBook(() => player, meshes, terrainSource, next, chorus),
+    createView: (next) => createPictureBook(() => player, meshes, terrainSource, next, chorus, ability.abilities),
     load: (next) => meshes.load(player.species, player.variant, next === 'lowPoly' ? 'lowPoly' : 'near'),
     initial: style,
     floor,
@@ -275,6 +284,7 @@ function start() {
       stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);
+      ability.step(dt);
       stepChorus(chorus, herd, surroundings, dt);
       relayVoices(chorus.sounds, dt);
       world.whale.position.x += herd.nudge.x;

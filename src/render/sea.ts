@@ -146,7 +146,9 @@ void main() {
   color = mix(color, vec3(.95) * (sunColor * .9 * lit + ambientColor), surf * (STYLE == 1 ? .6 : .85));
 #endif
 
-  outColor = vec4(applyFog(color, vWorld), 1);
+  float ripple = length(vWorld - echoWave.xyz) / 60.;
+  float line = 1. - smoothstep(0., 1.6, abs(fract(ripple + .5) - .5) / max(fwidth(ripple), 1e-4));
+  outColor = vec4(applyFog(color, vWorld) + ECHO_COLOR * echoBand(vWorld) * (.14 + .8 * line), 1);
 }`;
 
 /** 海面。海があるチャンクの上にだけ、高さの層を共有して張る。裏側も描く */
