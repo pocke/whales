@@ -1,6 +1,6 @@
 import { calfOf, individualOf, type Individual } from '../whale/individual';
-import { SPECIES, SPECIES_IDS, type SpeciesId } from '../whale/species';
-import { CEILING, type FloorHeight, type Vec3 } from './flight';
+import { DEFAULT_SPECIES, SPECIES, SPECIES_IDS, type SpeciesId } from '../whale/species';
+import { bodyPitch, CEILING, type FloorHeight, type Vec3 } from './flight';
 import type { World } from './world';
 import { approach, clamp, createRandom, wrapAngle } from './math';
 import { createSpoutPool, spoutInterval, stepSpouts, type Spout } from './spouts';
@@ -105,6 +105,8 @@ export interface Pod {
   leaving: boolean;
   /** プレイヤーに会いに向かっている */
   visiting: boolean;
+  /** 返事をしたプレイヤーへ、この時刻まで寄っていく */
+  drawnUntil: number;
   whales: Npc[];
 }
 
@@ -125,13 +127,25 @@ export interface Herd {
 /** プレイヤーとカメラの様子。position はワールド座標 */
 export interface Surroundings {
   /** speed は水平の速さ、turn は向きの変わる速さ (rad/s)、climb は上下の速さ */
-  player: { x: number; y: number; z: number; yaw: number; speed: number; turn: number; climb: number; length: number };
+  player: {
+    species: SpeciesId;
+    length: number;
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    pitch: number;
+    roll: number;
+    speed: number;
+    turn: number;
+    climb: number;
+  };
   /** カメラの位置と、向いている向きの単位ベクトル */
   view: { x: number; y: number; z: number; dx: number; dy: number; dz: number };
 }
 
-export const createSurroundings = (length: number): Surroundings => ({
-  player: { x: 0, y: 120, z: 0, yaw: 0, speed: 14, turn: 0, climb: 0, length },
+export const createSurroundings = (length: number, species: SpeciesId = DEFAULT_SPECIES): Surroundings => ({
+  player: { species, length, x: 0, y: 120, z: 0, yaw: 0, pitch: 0, roll: 0, speed: 14, turn: 0, climb: 0 },
   view: { x: -30, y: 128, z: 0, dx: 1, dy: 0, dz: 0 },
 });
 
@@ -143,6 +157,8 @@ export function observe(out: Surroundings, world: World, camera: { position: Vec
   player.y = whale.position.y;
   player.z = whale.position.z + origin.z;
   player.yaw = whale.yaw;
+  player.pitch = bodyPitch(whale);
+  player.roll = whale.roll;
   player.speed = whale.speed * Math.cos(whale.pitch);
   player.turn = whale.yawRate;
   player.climb = whale.verticalSpeed;
@@ -310,6 +326,7 @@ function spawn(herd: Herd, around: Surroundings, floor: FloorHeight, kind: Arriv
     radius,
     leaving: false,
     visiting: kind === 'visitor',
+    drawnUntil: 0,
     whales,
   });
 }
@@ -326,13 +343,25 @@ function steerPod(herd: Herd, pod: Pod, around: Surroundings, dt: number, floor:
     const gap = pod.radius + other.radius + 200;
     if (ox * ox + oz * oz < gap * gap && Math.abs(position.y - other.position.y) < gap) desired = Math.atan2(oz, ox);
   }
-  const turn = turnRate(length) * 0.5 * dt;
+  // 呼ばれて寄るあいだは急いで向かい、近くまで来たら並んで泳ぐ
+  let speed = motion.speed;
+  if (herd.time < pod.drawnUntil) {
+    const dx = around.player.x - position.x;
+    const dz = around.player.z - position.z;
+    if (Math.hypot(dx, dz) > pod.radius + 100) {
+      desired = Math.atan2(dz, dx);
+      speed *= 1.7;
+    } else desired = around.player.yaw;
+    pod.course = desired;
+    pod.altitude = approach(pod.altitude, around.player.y, dt, 10);
+  }
+  const turn = turnRate(length) * (herd.time < pod.drawnUntil ? 1 : 0.5) * dt;
   pod.yaw = wrapAngle(pod.yaw + clamp(wrapAngle(desired - pod.yaw), -turn, turn));
 
   const cos = Math.cos(pod.yaw);
   const sin = Math.sin(pod.yaw);
-  position.x += cos * motion.speed * dt;
-  position.z += sin * motion.speed * dt;
+  position.x += cos * speed * dt;
+  position.z += sin * speed * dt;
 
   const far = Math.hypot(position.x - around.player.x, position.z - around.player.z) > 1000;
   if (far && !pod.visiting) pod.altitude = approach(pod.altitude, around.player.y + pod.offset, dt, 60);
