@@ -126,12 +126,15 @@ void main() {
   color += sunColor * backlight * backlight * backlight * backlight * .22;
 
   float alpha = smoothstep(4., 55., range) * vPresence;
+#if STYLE != 1
+  float facing = abs(dot(normalize(vNormal), V));
 #if STYLE == 0
-  float facing = abs(dot(normalize(vNormal), V));
-  alpha *= smoothstep(0., .6, facing + (noise.a - .6) * .35);
-#elif STYLE == 2
-  float facing = abs(dot(normalize(vNormal), V));
-  alpha *= smoothstep(0., .85, facing + (noise.a - .6) * 1.1);
+  float edge = smoothstep(0., .6, facing + (noise.a - .6) * .35);
+#else
+  float edge = smoothstep(0., .85, facing + (noise.a - .6) * 1.1);
+#endif
+  // 球のふちを一律に透かすと、雲の内側のくぼみから向こうの色が筋になって見える。透かすのは雲全体の輪郭の近くだけにする
+  alpha *= max(edge, smoothstep(.1, .55, dot(shape, V)));
 #endif
   if (alpha < .02) discard;
   outColor = vec4(applyFog(color, vWorld), alpha);
