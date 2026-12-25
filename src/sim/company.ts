@@ -6,9 +6,11 @@ import { wrapAngle } from './math';
 const JOIN_SECONDS = 12;
 /** 群れのどれかの頭から、体の間隔にこの距離を足した中にいれば、そばとみなす (m) */
 const NEAR = 90;
-/** 向き (rad) と速さ (m/s) がこれより近い状態でそばにいる間だけ、秒数を数える */
+/** 向きがこれより近く (rad)、群れが合わせられる速さでそばを泳ぐ間だけ、秒数を数える */
 const JOIN_HEADING = 0.5;
-const JOIN_SPEED = 5;
+const JOIN_MAX_SPEED = CRUISE_SPEED + 2;
+/** この秒数そばを泳ぐと、群れが速さと向きを合わせ始める */
+export const MATCH_SECONDS = 2;
 /** 定位置から離れる、速く泳ぐ、向きを大きく変える、のどれかがこの秒数続くと解ける */
 const STRAY_DISTANCE = 150;
 const STRAY_SPEED = CRUISE_SPEED + 5;
@@ -132,6 +134,7 @@ export function stepCompany(herd: Herd, around: Surroundings, dt: number): void 
     if (company.strayed > STRAY_SECONDS || pod.leaving || pod.species !== player.species) {
       pod.company = undefined;
       pod.near = 0;
+      pod.drawnUntil = 0;
       pod.course = pod.yaw;
     } else joined = true;
   }
@@ -141,9 +144,7 @@ export function stepCompany(herd: Herd, around: Surroundings, dt: number): void 
     const near = pod.whales.some(
       (w) => distance(w.position, player) < minimumGap(w.individual.length, player.length) + NEAR,
     );
-    const along =
-      Math.abs(wrapAngle(player.yaw - pod.yaw)) < JOIN_HEADING &&
-      Math.abs(player.speed - Math.hypot(pod.velocity.x, pod.velocity.z)) < JOIN_SPEED;
+    const along = Math.abs(wrapAngle(player.yaw - pod.yaw)) < JOIN_HEADING && player.speed < JOIN_MAX_SPEED;
     pod.near = near && along ? pod.near + dt : Math.max(0, pod.near - dt);
     if (pod.near < JOIN_SECONDS) continue;
     pod.company = { slot: makeRoom(pod, around), strayed: 0 };
