@@ -1,4 +1,4 @@
-import { clamp } from '../sim/math';
+import { clamp, createRandom } from '../sim/math';
 import type { Vec } from './shape';
 import { SPECIES, type SpeciesId } from './species';
 
@@ -47,20 +47,8 @@ export function anchorOf(individual: Individual, point: Vec): Vec {
   return [x * individual.scale, y * individual.scale, z * individual.scale];
 }
 
-/** 同じシードから同じ列を返す (mulberry32) */
-function random(seed: number) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 export function individualOf(species: SpeciesId, seed: number): Individual {
-  const next = random(Math.imul(seed + 1, 2654435761) ^ (species.length * 7919 + species.charCodeAt(0)));
+  const next = createRandom(Math.imul(seed + 1, 2654435761) ^ (species.length * 7919 + species.charCodeAt(0)));
   const between = (low: number, high: number) => low + (high - low) * next();
   const { variants } = SPECIES[species];
   const variant = variants[Math.floor(next() * variants.length)];

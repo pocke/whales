@@ -1,0 +1,490 @@
+import { individualOf, type Individual } from '../whale/individual';
+import { SPECIES, SPECIES_IDS, type SpeciesId } from '../whale/species';
+import { CEILING, type FloorHeight, type Vec3 } from './flight';
+import { approach, clamp, createRandom, wrapAngle } from './math';
+
+export const MAX_WHALES = 28;
+/** 視界の中に出すときの、カメラからの最短距離 (m) */
+export const SPAWN_VISIBLE_DISTANCE = 2200;
+/** 視界とみなす円錐の、軸との角度の余弦。画面の対角より広く取る */
+export const VIEW_COS = 0.5;
+const SPAWN_HIDDEN_DISTANCE = 700;
+const SPAWN_MAX_DISTANCE = 3000;
+const DESPAWN_DISTANCE = 3800;
+const FADE_SECONDS = 6;
+const CEILING_MARGIN = 120;
+const ENCOUNTER_DISTANCE = 300;
+/** この秒数クジラが近くに来なければ、前方の群れを会いに向かわせる */
+const LONELY_SECONDS = 70;
+
+interface Motion {
+  /** m/s */
+  speed: number;
+  /** 上下のうねりの幅 (m) と周期 (s) */
+  bob: number;
+  period: number;
+  /** 群れの頭数。species.md の群れの大きさを、負荷に合わせて減らした値 */
+  pod: [min: number, max: number];
+}
+
+const MOTION: Record<SpeciesId, Motion> = {
+  blue: { speed: 7, bob: 14, period: 80, pod: [1, 2] },
+  humpback: { speed: 5.5, bob: 22, period: 55, pod: [1, 3] },
+  sperm: { speed: 4.5, bob: 45, period: 110, pod: [2, 7] },
+  orca: { speed: 8.5, bob: 7, period: 16, pod: [3, 7] },
+  narwhal: { speed: 5.5, bob: 5, period: 20, pod: [2, 8] },
+};
+
+/** 曲がれる速さ (rad/s)。体が長いほど遅い */
+const turnRate = (length: number) => 1.8 / length;
+
+export const floorClearance = (length: number) => 8 + 0.6 * length;
+
+/** 2 頭の中心がこれより近いと、向き次第で体が重なる */
+export const minimumGap = (a: number, b: number) => (a + b) / 2;
+
+/** 頭ごとの行動。種類を増やすときは STEER に動きを足す */
+export type Behavior = { kind: 'swim' };
+
+/** プレイヤー以外の 1 頭。position は原点の移動に影響されないワールド座標 */
+export interface Npc {
+  id: number;
+  individual: Individual;
+  behavior: Behavior;
+  position: Vec3;
+  yaw: number;
+  pitch: number;
+  roll: number;
+  yawRate: number;
+  speed: number;
+  /** 他のクジラをよけるための、向きと関係ない横滑りの速度 */
+  drift: Vec3;
+  /** 群れの中心から見た定位置。前、上、右 */
+  slot: Vec3;
+  swimPhase: number;
+  swimStrength: number;
+  opacity: number;
+}
+
+export interface Pod {
+  species: SpeciesId;
+  /** 群れの中心 */
+  position: Vec3;
+  yaw: number;
+  /** 蛇行の中心になる向き */
+  course: number;
+  /** 上下のうねりの中心の高さと、プレイヤーの高さからのずれ */
+  altitude: number;
+  offset: number;
+  phase: number;
+  /** 定位置が中心から離れている距離の最大値 */
+  radius: number;
+  leaving: boolean;
+  whales: Npc[];
+}
+
+export interface Herd {
+  pods: Pod[];
+  time: number;
+  nextId: number;
+  nextSpawn: number;
+  /** 最後にクジラがプレイヤーの近くにいた時刻 */
+  lastEncounter: number;
+  random: () => number;
+}
+
+/** プレイヤーとカメラの様子。position はワールド座標 */
+export interface Surroundings {
+  player: { x: number; y: number; z: number; yaw: number; speed: number; length: number };
+  /** カメラの位置と、向いている向きの単位ベクトル */
+  view: { x: number; y: number; z: number; dx: number; dy: number; dz: number };
+}
+
+export const createSurroundings = (length: number): Surroundings => ({
+  player: { x: 0, y: 120, z: 0, yaw: 0, speed: 14, length },
+  view: { x: -30, y: 128, z: 0, dx: 1, dy: 0, dz: 0 },
+});
+
+export const createHerd = (seed: number): Herd => ({
+  pods: [],
+  time: 0,
+  nextId: 1,
+  nextSpawn: 0,
+  lastEncounter: 0,
+  random: createRandom(seed),
+});
+
+function isInView({ view }: Surroundings, x: number, y: number, z: number) {
+  const ox = x - view.x;
+  const oy = y - view.y;
+  const oz = z - view.z;
+  return ox * view.dx + oy * view.dy + oz * view.dz > VIEW_COS * Math.hypot(ox, oy, oz);
+}
+
+const lowestAt = (floor: FloorHeight, x: number, z: number, length: number) => floor(x, z) + floorClearance(length);
+
+/** 前後に互い違いに並べた定位置。どの 2 つも体長の 1.6 倍以上離れる */
+function formation(random: () => number, count: number, length: number): Vec3[] {
+  const slots: Vec3[] = [{ x: 0, y: 0, z: 0 }];
+  let reach = length;
+  while (slots.length < count) {
+    const x = (random() - 0.6) * 2 * reach;
+    const y = (random() - 0.5) * reach * 0.5;
+    const z = (random() - 0.5) * 2 * reach;
+    if (slots.every((s) => Math.hypot(s.x - x, s.y - y, s.z - z) > length * 1.6)) slots.push({ x, y, z });
+    else reach += length * 0.1;
+  }
+  return slots;
+}
+
+function chooseSize(random: () => number, [min, max]: [number, number], room: number) {
+  // 小さい群れを多めにする
+  const size = min + Math.floor(random() ** 1.5 * (max - min + 1));
+  return Math.min(size, room);
+}
+
+const countOf = (herd: Herd) => herd.pods.reduce((sum, pod) => sum + pod.whales.length, 0);
+
+interface Place {
+  x: number;
+  z: number;
+  course: number;
+}
+
+/** 進む先に多く出し、そのうち一部はプレイヤーと出会う向きへ泳がせる */
+function choosePlace(herd: Herd, around: Surroundings, speed: number, initial: boolean): Place {
+  const { random } = herd;
+  const { player } = around;
+  const ahead = random() < 0.75;
+  const bearing = player.yaw + (ahead ? (random() - 0.5) * 1.8 : random() * 2 * Math.PI);
+  const nearest = initial ? 300 : ahead ? SPAWN_VISIBLE_DISTANCE + 200 : SPAWN_HIDDEN_DISTANCE;
+  const distance = nearest + random() * (SPAWN_MAX_DISTANCE - nearest);
+  const x = player.x + Math.cos(bearing) * distance;
+  const z = player.z + Math.sin(bearing) * distance;
+  if (random() >= 0.45) return { x, z, course: random() * 2 * Math.PI };
+  const time = distance / (player.speed + speed);
+  const meetX = player.x + Math.cos(player.yaw) * player.speed * time;
+  const meetZ = player.z + Math.sin(player.yaw) * player.speed * time;
+  return { x, z, course: Math.atan2(meetZ - z, meetX - x) + (random() - 0.5) * 0.3 };
+}
+
+function spawn(herd: Herd, around: Surroundings, floor: FloorHeight, initial: boolean): void {
+  const { random } = herd;
+  const room = MAX_WHALES - countOf(herd);
+  const species = SPECIES_IDS[Math.floor(random() * SPECIES_IDS.length)];
+  const motion = MOTION[species];
+  if (room < motion.pod[0]) return;
+  const count = chooseSize(random, motion.pod, room);
+  const { length } = SPECIES[species];
+  const slots = formation(random, count, length);
+  const radius = Math.max(...slots.map((s) => Math.hypot(s.x, s.y, s.z)));
+  const { x, z, course } = choosePlace(herd, around, motion.speed, initial);
+  const offset = (random() - 0.5) * 240;
+  const lowest = lowestAt(floor, x, z, length) + motion.bob + radius;
+  const altitude = clamp(around.player.y + offset, lowest, CEILING - CEILING_MARGIN);
+
+  // 後から出す群れは、どの頭も視界の手前に現れない場所だけを使う
+  const margin = radius + length;
+  const distance = Math.hypot(x - around.view.x, altitude - around.view.y, z - around.view.z);
+  if (!initial && isInView(around, x, altitude, z) && distance - margin < SPAWN_VISIBLE_DISTANCE) return;
+  if (Math.hypot(x - around.player.x, altitude - around.player.y, z - around.player.z) < margin + 150) return;
+  if (herd.pods.some((p) => Math.hypot(p.position.x - x, p.position.y - altitude, p.position.z - z) < p.radius + radius + 60)) return;
+
+  const cos = Math.cos(course);
+  const sin = Math.sin(course);
+  const whales = slots.map((slot): Npc => {
+    const individual = individualOf(species, Math.floor(random() * 2 ** 31));
+    return {
+      id: herd.nextId++,
+      individual,
+      behavior: { kind: 'swim' },
+      position: {
+        x: x + cos * slot.x - sin * slot.z,
+        y: altitude + slot.y,
+        z: z + sin * slot.x + cos * slot.z,
+      },
+      yaw: course,
+      pitch: 0,
+      roll: 0,
+      yawRate: 0,
+      speed: motion.speed,
+      drift: { x: 0, y: 0, z: 0 },
+      slot,
+      swimPhase: random() * 2 * Math.PI,
+      swimStrength: 1,
+      opacity: initial ? 1 : 0,
+    };
+  });
+  herd.pods.push({
+    species,
+    position: { x, y: altitude, z },
+    yaw: course,
+    course,
+    altitude,
+    offset,
+    phase: random() * 2 * Math.PI,
+    radius,
+    leaving: false,
+    whales,
+  });
+}
+
+function steerPod(herd: Herd, pod: Pod, around: Surroundings, dt: number, floor: FloorHeight): void {
+  const motion = MOTION[pod.species];
+  const { length } = SPECIES[pod.species];
+  const { position } = pod;
+  let desired = pod.course + 0.5 * Math.sin(herd.time * 0.02 + pod.phase);
+  for (const other of herd.pods) {
+    if (other === pod) continue;
+    const ox = position.x - other.position.x;
+    const oz = position.z - other.position.z;
+    const gap = pod.radius + other.radius + 200;
+    if (ox * ox + oz * oz < gap * gap && Math.abs(position.y - other.position.y) < gap) desired = Math.atan2(oz, ox);
+  }
+  const turn = turnRate(length) * 0.5 * dt;
+  pod.yaw = wrapAngle(pod.yaw + clamp(wrapAngle(desired - pod.yaw), -turn, turn));
+
+  const cos = Math.cos(pod.yaw);
+  const sin = Math.sin(pod.yaw);
+  position.x += cos * motion.speed * dt;
+  position.z += sin * motion.speed * dt;
+
+  // 遠くの群れはプレイヤーの高さへ寄せて、高く飛んでいても出会えるようにする
+  const far = Math.hypot(position.x - around.player.x, position.z - around.player.z) > 1000;
+  if (far) pod.altitude = approach(pod.altitude, around.player.y + pod.offset, dt, 60);
+  // 登り斜面は手前から避ける
+  const ground = Math.max(
+    floor(position.x, position.z),
+    floor(position.x + cos * motion.speed * 8, position.z + sin * motion.speed * 8),
+    floor(position.x + cos * motion.speed * 20, position.z + sin * motion.speed * 20),
+  );
+  const lowest = ground + floorClearance(length) + pod.radius * 0.3;
+  const wave = motion.bob * Math.sin((herd.time * 2 * Math.PI) / motion.period + pod.phase);
+  const target = clamp(Math.max(pod.altitude, lowest + motion.bob) + wave, lowest, CEILING - CEILING_MARGIN);
+  const climb = motion.speed * 0.35 * dt;
+  position.y += clamp((target - position.y) * 0.2 * dt, -climb, climb);
+}
+
+/** 相手と近づきすぎる前に離れる向きの速度を、drift の目標に足す */
+function avoid(
+  wish: Vec3,
+  npc: Npc,
+  x: number,
+  y: number,
+  z: number,
+  vx: number,
+  vz: number,
+  safe: number,
+): void {
+  const ox = npc.position.x - x;
+  const oy = npc.position.y - y;
+  const oz = npc.position.z - z;
+  const rvx = Math.cos(npc.yaw) * npc.speed - vx;
+  const rvz = Math.sin(npc.yaw) * npc.speed - vz;
+  const speed2 = rvx * rvx + rvz * rvz;
+  const time = speed2 > 0.01 ? clamp(-(ox * rvx + oz * rvz) / speed2, 0, 14) : 0;
+  let px = ox + rvx * time;
+  let pz = oz + rvz * time;
+  let miss = Math.hypot(px, oy, pz);
+  if (miss >= safe) return;
+  if (miss < 1) {
+    // 真正面から来る相手には右へよける
+    px = -Math.sin(npc.yaw);
+    pz = Math.cos(npc.yaw);
+    miss = 1;
+  }
+  const strength = ((safe - miss) / Math.max(time, 3)) * 1.5;
+  const norm = Math.hypot(px, oy, pz);
+  wish.x += (px / norm) * strength;
+  wish.y += (oy / norm) * strength;
+  wish.z += (pz / norm) * strength;
+}
+
+const wish: Vec3 = { x: 0, y: 0, z: 0 };
+
+type Steer = (herd: Herd, pod: Pod, npc: Npc, around: Surroundings, dt: number, floor: FloorHeight) => void;
+
+/** 群れの定位置へ向かって泳ぎながら、プレイヤーとほかのクジラをよける */
+const swim: Steer = (herd, pod, npc, around, dt, floor) => {
+  const motion = MOTION[pod.species];
+  const { length } = npc.individual;
+  const { position, slot, drift } = npc;
+  const cos = Math.cos(pod.yaw);
+  const sin = Math.sin(pod.yaw);
+  const ex = pod.position.x + cos * slot.x - sin * slot.z - position.x;
+  const ey = pod.position.y + slot.y - position.y;
+  const ez = pod.position.z + sin * slot.x + cos * slot.z - position.z;
+  // 定位置への引き寄せを速さの半分までに抑えると、戻るために反転することがない
+  const pull = Math.min(0.1, (motion.speed * 0.5) / Math.max(1, Math.hypot(ex, ez)));
+  const vx = cos * motion.speed + ex * pull;
+  const vz = sin * motion.speed + ez * pull;
+
+  const turn = turnRate(length) * dt;
+  const step = clamp(wrapAngle(Math.atan2(vz, vx) - npc.yaw), -turn, turn);
+  npc.yaw = wrapAngle(npc.yaw + step);
+  npc.yawRate = step / dt;
+  npc.speed = approach(npc.speed, clamp(Math.hypot(vx, vz), motion.speed * 0.6, motion.speed * 1.6), dt, 3);
+
+  wish.x = wish.y = wish.z = 0;
+  const { player } = around;
+  avoid(
+    wish,
+    npc,
+    player.x,
+    player.y,
+    player.z,
+    Math.cos(player.yaw) * player.speed,
+    Math.sin(player.yaw) * player.speed,
+    minimumGap(length, player.length) + 25,
+  );
+  for (const other of herd.pods) {
+    for (const whale of other.whales) {
+      if (whale === npc) continue;
+      const safe = minimumGap(length, whale.individual.length) * 1.25 + 2;
+      const p = whale.position;
+      if (Math.abs(p.x - position.x) > safe + 150 || Math.abs(p.z - position.z) > safe + 150) continue;
+      avoid(wish, npc, p.x, p.y, p.z, Math.cos(whale.yaw) * whale.speed, Math.sin(whale.yaw) * whale.speed, safe);
+    }
+  }
+  const strongest = motion.speed * 1.2;
+  const size = Math.hypot(wish.x, wish.y, wish.z);
+  const scale = size > strongest ? strongest / size : 1;
+  drift.x = approach(drift.x, wish.x * scale, dt, 1.5);
+  drift.y = approach(drift.y, wish.y * scale, dt, 1.5);
+  drift.z = approach(drift.z, wish.z * scale, dt, 1.5);
+
+  const limit = npc.speed * 0.4;
+  const vy = clamp(ey * 0.15, -limit, limit);
+  npc.pitch = approach(npc.pitch, clamp(Math.atan2(vy + drift.y, npc.speed), -0.5, 0.5), dt, 2);
+  npc.roll = approach(npc.roll, clamp(npc.yawRate * 2, -0.35, 0.35), dt, 1);
+  position.x += (Math.cos(npc.yaw) * npc.speed + drift.x) * dt;
+  position.y += (vy + drift.y) * dt;
+  position.z += (Math.sin(npc.yaw) * npc.speed + drift.z) * dt;
+  position.y = clamp(position.y, lowestAt(floor, position.x, position.z, length), CEILING - 1);
+
+  const effort = npc.speed / motion.speed;
+  npc.swimPhase += (0.5 + 0.7 * effort) * dt;
+  npc.swimStrength = 0.8 + 0.2 * effort;
+};
+
+const STEER: Record<Behavior['kind'], Steer> = { swim };
+
+/** 重なった分だけ押し戻す。床や天井の際では上下に押しても戻されるので、水平に押す */
+function push(npc: Npc, x: number, y: number, z: number, gap: number, share: number, floor: FloorHeight) {
+  const { position } = npc;
+  let ox = position.x - x;
+  let oy = position.y - y;
+  let oz = position.z - z;
+  const distance = Math.hypot(ox, oy, oz);
+  if (distance >= gap) return;
+  const lowest = lowestAt(floor, position.x, position.z, npc.individual.length);
+  if ((oy < 0 && position.y - lowest < 1) || (oy > 0 && position.y > CEILING - 2)) oy = 0;
+  let norm = Math.hypot(ox, oy, oz);
+  if (norm < 1e-3) {
+    ox = -Math.sin(npc.yaw);
+    oz = Math.cos(npc.yaw);
+    norm = 1;
+  }
+  const amount = ((gap - distance) * share) / norm;
+  position.x += ox * amount;
+  position.y += oy * amount;
+  position.z += oz * amount;
+  position.y = clamp(position.y, lowestAt(floor, position.x, position.z, npc.individual.length), CEILING - 1);
+}
+
+/** よけきれなかったときに体が重ならないようにする */
+function separate(herd: Herd, around: Surroundings, floor: FloorHeight): void {
+  const { player } = around;
+  for (let pass = 0; pass < 3; pass++) {
+    for (let i = 0; i < herd.pods.length; i++) {
+      for (let j = 0; j < herd.pods[i].whales.length; j++) {
+        const a = herd.pods[i].whales[j];
+        for (let k = i; k < herd.pods.length; k++) {
+          const others = herd.pods[k].whales;
+          for (let l = k === i ? j + 1 : 0; l < others.length; l++) {
+            const b = others[l];
+            const gap = minimumGap(a.individual.length, b.individual.length);
+            push(a, b.position.x, b.position.y, b.position.z, gap, 0.5, floor);
+            push(b, a.position.x, a.position.y, a.position.z, gap, 1, floor);
+          }
+        }
+        push(a, player.x, player.y, player.z, minimumGap(a.individual.length, player.length), 1, floor);
+      }
+    }
+  }
+}
+
+function fadeAndRemove(herd: Herd, around: Surroundings, dt: number): void {
+  for (let i = herd.pods.length - 1; i >= 0; i--) {
+    const pod = herd.pods[i];
+    const { x, y, z } = pod.position;
+    const { player } = around;
+    if (Math.hypot(x - player.x, y - player.y, z - player.z) > DESPAWN_DISTANCE) pod.leaving = true;
+    let visible = false;
+    let gone = true;
+    for (const whale of pod.whales) {
+      whale.opacity = clamp(whale.opacity + (pod.leaving ? -dt : dt) / FADE_SECONDS, 0, 1);
+      const p = whale.position;
+      visible ||= isInView(around, p.x, p.y, p.z);
+      gone &&= whale.opacity === 0;
+    }
+    if (pod.leaving && (!visible || gone)) herd.pods.splice(i, 1);
+  }
+}
+
+/** プレイヤーの進む先にいる一番近い群れの進路を、出会える向きへ寄せる。前方にいなければ、後ろの群れを消して空きを作る */
+function arrangeEncounter(herd: Herd, around: Surroundings): void {
+  const { player } = around;
+  const fx = Math.cos(player.yaw);
+  const fz = Math.sin(player.yaw);
+  let chosen: Pod | undefined;
+  let nearest = Infinity;
+  let behind: Pod | undefined;
+  let farthest = 0;
+  for (const pod of herd.pods) {
+    const ox = pod.position.x - player.x;
+    const oz = pod.position.z - player.z;
+    const distance = Math.hypot(ox, oz);
+    if (distance < ENCOUNTER_DISTANCE) {
+      herd.lastEncounter = herd.time;
+      return;
+    }
+    if (ox * fx + oz * fz > distance * 0.5) {
+      if (distance < nearest) [chosen, nearest] = [pod, distance];
+    } else if (distance > farthest) [behind, farthest] = [pod, distance];
+  }
+  if (herd.time - herd.lastEncounter < LONELY_SECONDS) return;
+  if (!chosen || nearest > SPAWN_MAX_DISTANCE) {
+    if (behind && farthest > SPAWN_VISIBLE_DISTANCE) {
+      behind.leaving = true;
+      // 後ろの群れは一度に 1 つだけ消し、出し直される間は待つ
+      herd.lastEncounter = herd.time - LONELY_SECONDS + 20;
+    }
+    return;
+  }
+  const { x, y, z } = chosen.position;
+  const time = nearest / (player.speed + MOTION[chosen.species].speed);
+  chosen.course = Math.atan2(player.z + fz * player.speed * time - z, player.x + fx * player.speed * time - x);
+  chosen.offset = 0;
+  chosen.altitude = approach(y, player.y, 1, 20);
+}
+
+export function stepHerd(herd: Herd, around: Surroundings, dt: number, floor: FloorHeight): void {
+  if (dt <= 0) return;
+  if (herd.time === 0) {
+    for (let attempt = 0; attempt < 40; attempt++) spawn(herd, around, floor, true);
+  }
+  herd.time += dt;
+  if (herd.time >= herd.nextSpawn) {
+    // まとめて消えた直後は、すぐに補充する
+    herd.nextSpawn = herd.time + (countOf(herd) < MAX_WHALES * 0.7 ? 0.25 : 3);
+    spawn(herd, around, floor, false);
+  }
+  arrangeEncounter(herd, around);
+  for (const pod of herd.pods) steerPod(herd, pod, around, dt, floor);
+  for (const pod of herd.pods) {
+    for (const npc of pod.whales) STEER[npc.behavior.kind](herd, pod, npc, around, dt, floor);
+  }
+  separate(herd, around, floor);
+  fadeAndRemove(herd, around, dt);
+}

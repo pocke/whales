@@ -10,3 +10,15 @@ export const approach = (current: number, target: number, dt: number, tau: numbe
   target + (current - target) * Math.exp(-dt / tau);
 
 export const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+/** 同じシードから 0 以上 1 未満の同じ列を返す (mulberry32) */
+export function createRandom(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
