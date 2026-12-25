@@ -222,6 +222,8 @@ export function createAudio({ createContext = defaultContext, musicSeed = Date.n
 
   const hidden = () => typeof document !== 'undefined' && document.hidden;
   const call = (method: 'resume' | 'suspend' | 'close') => {
+    // 消音中は、どの経路からも起こさない
+    if (method === 'resume' && muted) method = 'suspend';
     const context = engine?.context as Partial<AudioContext> | undefined;
     // iOS は操作の外で resume すると拒否する。次の操作でやり直す
     context?.[method]?.()?.catch(() => {});
@@ -301,7 +303,7 @@ export function createAudio({ createContext = defaultContext, musicSeed = Date.n
   }
 
   function play(kind: Playing['kind'], score: Score, position?: Vec3, interfaceSound = false): SoundHandle | null {
-    if (!engine || hidden()) return null;
+    if (!engine || hidden() || muted) return null;
     const { context, synth, graph } = engine;
     // 止まった context に予約すると、再開したときにまとめて鳴る。書き出し用の context は必ず進むので除く
     if (context.state !== 'running' && context.currentTime > 0 && !('startRendering' in context)) return null;
@@ -379,7 +381,7 @@ export function createAudio({ createContext = defaultContext, musicSeed = Date.n
     /** 毎フレーム呼ぶ */
     update(state: AudioState) {
       listener = state.listener;
-      if (!engine) return;
+      if (!engine || muted) return;
       const { context, graph } = engine;
       const now = context.currentTime;
       if (now - lastUpdate < UPDATE_INTERVAL) return;
@@ -404,6 +406,7 @@ export function createAudio({ createContext = defaultContext, musicSeed = Date.n
     setMuted(value: boolean) {
       muted = value;
       applyVolumes(0.05);
+      call(value || hidden() ? 'suspend' : 'resume');
     },
     setVolumes(next: Partial<Volumes>) {
       volumes = { ...volumes, ...next };

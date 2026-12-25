@@ -221,3 +221,33 @@ describe('createAudio', () => {
     expect(contexts[1].sources.length).toBeGreaterThan(before);
   });
 });
+
+describe('muting', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('suspends the context to save power, and no operation or tab change wakes it', () => {
+    const tab = fakeDocument();
+    const context = fakeContext();
+    const audio = createAudio({ createContext: use(context) });
+    audio.unlock();
+    audio.setMuted(true);
+    expect(context.state).toBe('suspended');
+    tab.operate('pointerup');
+    tab.hide(true);
+    tab.hide(false);
+    audio.unlock();
+    expect(context.state).toBe('suspended');
+    audio.setMuted(false);
+    expect(context.state).toBe('running');
+  });
+
+  it('starts suspended when muted before the first operation', () => {
+    fakeDocument();
+    const context = fakeContext();
+    const audio = createAudio({ createContext: use(context) });
+    audio.setMuted(true);
+    audio.unlock();
+    expect(context.state).toBe('suspended');
+    expect(audio.playEffect('blow')).toBeNull();
+  });
+});
