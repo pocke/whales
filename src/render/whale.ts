@@ -14,7 +14,7 @@ uniform float swimPhase, swimAmplitude, turnBend;
 out vec3 vObject, vNormal, vWorld;
 void main() {
   vec3 p = position, n = normal;
-  // 尾に近いほど大きい縦の波。法線はせん断の逆転置で合わせる
+  // 法線はせん断の逆転置で合わせる
   float k = clamp((3. - p.x) / 10., 0., 1.);
   float a = swimAmplitude * k * k;
   float wave = swimPhase + p.x * .28;

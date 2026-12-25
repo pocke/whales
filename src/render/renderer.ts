@@ -26,6 +26,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     type: THREE.HalfFloatType,
     samples: 4,
     depthTexture: new THREE.DepthTexture(1, 1, THREE.FloatType),
+    // 深度を読む画面効果が無いので、マルチサンプルの深度の解決を省く
+    resolveDepthBuffer: false,
   });
 
   const transfer = new THREE.Scene();
@@ -58,8 +60,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const camera = new THREE.PerspectiveCamera(50, 1, 2, 40000);
   const screenCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
+  const { reversedDepthBuffer, logarithmicDepthBuffer } = renderer.capabilities;
+
   return {
-    depthMode: renderer.capabilities.reversedDepthBuffer ? 'reversed' : 'logarithmic',
+    depthMode: reversedDepthBuffer ? 'reversed' : logarithmicDepthBuffer ? 'logarithmic' : 'standard',
     resize(width: number, height: number, pixelRatio: number) {
       renderer.setPixelRatio(pixelRatio);
       renderer.setSize(width, height, false);

@@ -1,14 +1,18 @@
 import * as THREE from 'three';
-import { CLOUD_CELL, cloudsAround } from '../sim/clouds';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { CLOUD_FADE, CLOUD_REPLACE_STEP, CLOUD_VIEW_RADIUS, cloudsAround } from '../sim/clouds';
 import type { World } from '../sim/world';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
 
 const CAPACITY = 900;
-const RADIUS = 4500;
 
 export function createClouds(lighting: Lighting) {
-  const geometry = new THREE.IcosahedronGeometry(1, 5);
+  const sphere = new THREE.IcosahedronGeometry(1, 5);
+  // 法線と uv を残すと、面の境目の頂点が共有されない
+  sphere.deleteAttribute('normal');
+  sphere.deleteAttribute('uv');
+  const geometry = mergeVertices(sphere);
   // noiseSeed は原点を移動しても変わらないワールド座標から作る
   const seed = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 3), 3);
   geometry.setAttribute('noiseSeed', seed);
@@ -24,10 +28,12 @@ export function createClouds(lighting: Lighting) {
         out vec3 vWorld, vNormal, vNoise;
         out float vHeight;
         void main() {
-          float radius = instanceMatrix[0][0];
+          float far = length(instanceMatrix[3].xyz - cameraPosition);
+          float size = instanceMatrix[0][0];
+          float radius = size * max(1. - smoothstep(${CLOUD_FADE.start}., ${CLOUD_FADE.end}., far), 1e-3);
           vec3 local = position * radius;
           local.y *= .82;
-          float bulge = fbm3((local + noiseSeed) / (radius * .55), 3) - .45;
+          float bulge = fbm3((position * size * vec3(1., .82, 1.) + noiseSeed) / (size * .55), 3) - .45;
           local += position * bulge * radius * .55;
           local.y = max(local.y, -radius * .4 + (local.y + radius * .4) * .12);
           vWorld = local + instanceMatrix[3].xyz;
@@ -66,10 +72,10 @@ export function createClouds(lighting: Lighting) {
     update(world: World) {
       const x = world.origin.x + world.whale.position.x;
       const z = world.origin.z + world.whale.position.z;
-      const key = [Math.floor(x / CLOUD_CELL), Math.floor(z / CLOUD_CELL), world.origin.x, world.origin.z].join();
+      const key = [Math.floor(x / CLOUD_REPLACE_STEP), Math.floor(z / CLOUD_REPLACE_STEP), world.origin.x, world.origin.z].join();
       if (key === placedAt) return;
       placedAt = key;
-      const puffs = cloudsAround(x, z, RADIUS).slice(0, CAPACITY);
+      const puffs = cloudsAround(x, z, CLOUD_VIEW_RADIUS).slice(0, CAPACITY);
       const matrix = new THREE.Matrix4();
       puffs.forEach((puff, i) => {
         matrix.makeScale(puff.radius, puff.radius, puff.radius);

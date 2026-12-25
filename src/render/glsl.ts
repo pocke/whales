@@ -39,6 +39,6 @@ vec3 applyFog(vec3 color, vec3 worldPosition) {
   float l = length(d);
   d /= l;
   float f = 1. - exp(-pow(l / 12000., 1.35) * 1.5);
-  return mix(color, skyColor(normalize(vec3(d.x, max(d.y, .015), d.z))), f);
+  return mix(color, skyColor(normalize(vec3(d.x, max(d.y, 0.), d.z))), f);
 }
 `;

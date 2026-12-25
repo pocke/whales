@@ -1,5 +1,10 @@
 // TODO: 空と雲を作る段階で差し替える仮の配置
 export const CLOUD_CELL = 900;
+export const CLOUD_VIEW_RADIUS = 5000;
+/** この距離ぶん移動するたびに雲を置き直す */
+export const CLOUD_REPLACE_STEP = 200;
+/** カメラから start より遠い雲は縮み、end で見えなくなる。置き直しで出入りする雲は end より遠い */
+export const CLOUD_FADE = { start: 3000, end: 3800 };
 
 export interface Puff {
   x: number;
