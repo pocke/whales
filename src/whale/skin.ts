@@ -95,11 +95,11 @@ const BODIES: Record<SpeciesId, string> = {
   // 背びれの後ろの鞍形
   vec2 saddleAt = vec2((s - .53 - (q.y - .07) * .55) / (.052 + .015 * tr.y), (q.y - .095) / (.052 + .012 * tr.z));
   float saddle = length(saddleAt) + (noise3(q * 28. + seed) - .5) * (.3 + tr.y * .7);
-  k.mid = (1. - smoothstep(.8, 1.1, saddle)) * (1. - fin.z) * (.45 + .55 * tr.w);
+  k.mid = (1. - smoothstep(.8, 1.1, saddle)) * (1. - fin.z) * (.45 + .55 * max(tr.w, 0.));
   k.scar = scratches(q, seed, px) * tr.y * .25;`,
   narwhal: /* glsl */ `
   // 若いと一様な灰色、年を取ると背と脇に黒いまだら、老いるとほぼ白
-  float age = tr.w;
+  float age = max(tr.w, 0.);
   float young = 1. - smoothstep(.18, .42, age);
   float up = smoothstep(-.07, .1, q.y);
   float head = 1. - smoothstep(.05, .22, s);

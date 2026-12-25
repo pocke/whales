@@ -65,3 +65,12 @@ export function stepLeap(npc: Npc, dt: number): void {
   npc.swimPhase += 1.2 * dt;
   npc.swimStrength = 1;
 }
+
+/** 子連れの母と、プレイヤーに付いてくる群れは潜らせない。空に残る相手と離れてしまう */
+export function mayLeap(pod: { whales: readonly Npc[]; company?: unknown }, npc: Npc): boolean {
+  return (
+    !pod.company &&
+    npc.behavior.kind === 'swim' &&
+    !pod.whales.some((other) => other.behavior.kind === 'calf' && other.behavior.mother === npc)
+  );
+}

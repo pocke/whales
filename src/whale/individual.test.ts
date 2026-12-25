@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { anchorOf, individualOf } from './individual';
+import { anchorOf, CALF_AGE, calfOf, individualOf } from './individual';
 import { SPECIES, SPECIES_IDS, type SpeciesId } from './species';
 
 const many = (id: SpeciesId) => Array.from({ length: 400 }, (_, seed) => individualOf(id, seed));
@@ -59,5 +59,36 @@ describe('individualOf', () => {
   it('gives smaller sperm whales smaller heads', () => {
     const sperm = many('sperm').sort((a, b) => a.length - b.length);
     expect(sperm[0].headScale).toBeLessThan(sperm[sperm.length - 1].headScale);
+  });
+});
+
+describe('calfOf', () => {
+  const mothers = (id: SpeciesId) => Array.from({ length: 200 }, (_, seed) => calfOf(id, seed, 1000));
+
+  it('is well under half the size of a mother of the same length, without tusk or scars', () => {
+    for (const id of SPECIES_IDS) {
+      for (const calf of mothers(id)) {
+        expect(calf.length / 1000).toBeGreaterThan(0.3);
+        expect(calf.length / 1000).toBeLessThan(0.5);
+        expect(calf.tusk).toBe(0);
+        expect(calf.strength).toBeLessThan(0.2);
+        expect(calf.age).toBe(CALF_AGE);
+      }
+    }
+  });
+
+  it('has a smaller head than adults for baleen and sperm whales, and a larger one for orcas and narwhals', () => {
+    for (const id of ['blue', 'humpback', 'sperm'] as const) expect(mothers(id)[0].headScale).toBeLessThan(1);
+    for (const id of ['orca', 'narwhal'] as const) expect(mothers(id)[0].headScale).toBeGreaterThan(1);
+  });
+
+  it('keeps the stretched or shrunk head within the body length', () => {
+    for (const id of SPECIES_IDS) {
+      const [calf] = mothers(id);
+      const variant = SPECIES[id].variants.find((v) => v.id === calf.variant)!;
+      const tail = -variant.length / 2 * calf.scale;
+      const nose = anchorOf(calf, [variant.length / 2, 0, 0])[0];
+      expect(nose - tail).toBeCloseTo(calf.length, 6);
+    }
   });
 });

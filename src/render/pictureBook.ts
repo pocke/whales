@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import type { WaterStage } from '../sim/waterStage';
+import type { Chorus } from '../sim/chorus';
 import type { Herd, Npc } from '../sim/herd';
 import type { World } from '../sim/world';
 import type { Individual } from '../whale/individual';
 import type { WhaleMeshes } from '../whale/loadMesh';
 import { createClouds } from './clouds';
 import { createLighting } from './material';
+import { createRings } from './rings';
 import { createRiftClip } from './riftClip';
 import { createSky } from './sky';
 import { createSplash } from './splash';
@@ -22,19 +24,21 @@ export function createPictureBook(
   terrainSource: TerrainSource,
   style: StyleId,
   water: WaterStage,
+  chorus: Chorus,
 ) {
   const scene = new THREE.Scene();
   const clip = createRiftClip();
   const lighting = { ...createLighting(style), ...clip };
   const whales = createWhaleView(lighting, style, meshes);
   const spouts = createSpouts(lighting, style);
+  const rings = createRings(lighting, style);
   const terrain = createTerrainView(lighting, style, terrainSource);
   const sky = createSky(lighting, style);
   const clouds = createClouds(lighting, style);
   const underwater = createUnderwater(lighting, style, water.seabed);
   const splash = createSplash(lighting, style, water.fx);
   /** 裂け目の面で切って描く物。裂け目の奥にある分は、窓の外からも見える */
-  const clipped = new THREE.Group().add(whales.object, spouts.object, splash.object);
+  const clipped = new THREE.Group().add(whales.object, spouts.object, splash.object, rings.object);
   scene.add(sky.mesh, terrain.object, underwater.object, clouds.object, clipped);
 
   const own = createInstance(player());
@@ -53,7 +57,7 @@ export function createPictureBook(
     composite: clouds.composite,
     restart: clouds.restart,
     warmUp: clouds.warmUp,
-    warmUpTargets: () => whales.warmUpTargets().add(spouts.warmUpTarget(), splash.warmUpTarget(), ...underwater.warmUpTargets()),
+    warmUpTargets: () => whales.warmUpTargets().add(spouts.warmUpTarget(), rings.warmUpTarget(), splash.warmUpTarget(), ...underwater.warmUpTargets()),
     preload: () => whales.preload(),
     update(state: World, herd: Herd, camera: THREE.Camera) {
       own.individual = player();
@@ -71,6 +75,7 @@ export function createPictureBook(
       spouts.draw(herd.spouts, herd.time, state.origin);
       splash.draw(state.origin);
       underwater.update(state, camera);
+      rings.draw(chorus.rings, herd.time, state.origin, camera.position);
       terrain.update(state);
       sky.update(state);
       clouds.update(state);

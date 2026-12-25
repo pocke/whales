@@ -18,6 +18,7 @@ export type BindHold = (button: HTMLElement, control: keyof Controls, direction:
 export const ICONS = {
   menu: 'M5 7h14M5 12h14M5 17h14',
   fullscreen: 'M9 4H4v5M15 4h5v5M20 15v5h-5M9 20H4v-5',
+  call: 'M6 12h.01M10 8a6 6 0 0 1 0 8M14 5a10 10 0 0 1 0 14',
 };
 
 export const SPEED_BUTTONS: ButtonSpec[] = [

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { individualOf } from '../whale/individual';
 import type { Npc } from './herd';
-import { leapDue, stepLeap } from './herdLeap';
+import { leapDue, mayLeap, stepLeap } from './herdLeap';
 
 const npcAt = (y: number): Npc => ({
   id: 3,
@@ -62,5 +62,17 @@ describe('stepLeap', () => {
     expect(jumped).toBe(true);
     expect(npc.behavior.kind).toBe('swim');
     expect(npc.position.y).toBeGreaterThan(25);
+  });
+});
+
+describe('mayLeap', () => {
+  const calf = (mother: Npc): Npc => ({ ...npcAt(80), id: 4, behavior: { kind: 'calf', mother, side: 1, playing: false, until: 0 } });
+
+  it('leaves whales with a calf and the company of the player in the sky', () => {
+    const mother = npcAt(80);
+    const other = npcAt(80);
+    expect(mayLeap({ whales: [other] }, other)).toBe(true);
+    expect(mayLeap({ whales: [mother, calf(mother)] }, mother)).toBe(false);
+    expect(mayLeap({ whales: [other], company: {} }, other)).toBe(false);
   });
 });

@@ -74,3 +74,34 @@ export function individualOf(species: SpeciesId, seed: number): Individual {
     tusk: species === 'narwhal' && variant.id === 'male' ? clamp(0.3 + 0.55 * age + between(-0.12, 0.15), 0.2, 1) : 0,
   };
 }
+
+/** 子クジラの age。模様のシェーダーは負の値で子と分かる */
+export const CALF_AGE = -1;
+
+/** 母親の体長に対する子の体長と、大人に対する頭の大きさ */
+const CALVES: Record<SpeciesId, { size: number; head: number }> = {
+  blue: { size: 0.36, head: 0.85 },
+  humpback: { size: 0.38, head: 0.85 },
+  sperm: { size: 0.36, head: 0.85 },
+  orca: { size: 0.42, head: 1.12 },
+  narwhal: { size: 0.45, head: 1.12 },
+};
+
+export function calfOf(species: SpeciesId, seed: number, motherLength: number): Individual {
+  const born = individualOf(species, seed);
+  // 雄の形には牙が付くので、子は雌か大人の形で作る
+  const { id: variant, length: modelled } = SPECIES[species].variants.at(-1)!;
+  const { size, head } = CALVES[species];
+  const length = motherLength * size * (0.92 + 0.16 * born.pattern);
+  return {
+    ...born,
+    variant,
+    length,
+    scale: length / (modelled * (1 - headShortening(head))),
+    strength: born.strength * 0.1,
+    age: CALF_AGE,
+    dorsalHeight: species === 'orca' ? 0.7 : 0.85,
+    headScale: head,
+    tusk: 0,
+  };
+}

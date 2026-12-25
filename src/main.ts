@@ -1,11 +1,13 @@
 import './ui/style.css';
 import { createAudio } from './audio/audio';
+import { createRelay } from './audio/relay';
 import { loadLanguage, saveLanguage } from './i18n/language';
 import { createDesktopInput } from './input/desktop';
 import { watchInputMode } from './input/mode';
 import { createTouchInput, mergeInputs } from './input/touch';
 import { cloudBaker } from './render/cloudBaker';
 import { createPictureBook } from './render/pictureBook';
+import { callOut, createChorus, stepChorus } from './sim/chorus';
 import { createRenderer } from './render/renderer';
 import { STYLES, type StyleId } from './render/style';
 import { createStyleStage } from './render/styleStage';
@@ -41,10 +43,11 @@ const options = parseOptions(location.search);
 const world = createWorld();
 const style = loadStyle(storage, query.get('style'));
 let stage: ReturnType<typeof createStyleStage> | undefined;
-/** 画風の切り替えを頼む。ボタンからもここを呼ぶ */
 function requestStyle(next: StyleId) {
-  stage?.requestStyle(next);
-  if (stage) saveStyle(storage, next);
+  if (!stage) return;
+  stage.requestStyle(next);
+  saveStyle(storage, next);
+  ui.showStyle(next);
 }
 addEventListener('keydown', (event) => {
   const next = styleOfKey(event.code);
@@ -64,8 +67,9 @@ if (options.speed !== null) world.clock.speed = options.speed;
 if (options.pitch !== null) world.whale.pitch = world.whale.targetPitch = options.pitch;
 const camera = createCamera(world.whale, cameraScaleFor(SPECIES[player.species].length));
 const herd = createHerd(Number(query.get('herd') ?? Date.now()));
-const surroundings = createSurroundings(player.length);
-if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, requestStyle, styles: STYLES } });
+const surroundings = createSurroundings(player.length, player.species);
+const chorus = createChorus(Number(query.get('herd') ?? Date.now()));
+if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, chorus, requestStyle, styles: STYLES } });
 const meshes = createWhaleMeshes();
 /** 初めて描くクジラで止まらないように済ませておく準備 */
 let warmed: Promise<unknown> = Promise.resolve();
@@ -79,6 +83,14 @@ let terrainReady = false;
 let playingUnlocked = false;
 let screen = INITIAL_SCREEN;
 const audio = createAudio();
+const relayVoices = createRelay(audio);
+
+function call() {
+  if (screen.name === 'playing') callOut(chorus, herd, surroundings, choice.seed);
+}
+addEventListener('keydown', (event) => {
+  if (event.code === 'KeyF' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) call();
+});
 
 const mode = watchInputMode(matchMedia('(pointer: coarse)').matches, (next) => {
   ui.setInputMode(next);
@@ -141,15 +153,7 @@ canvas.addEventListener('pointerdown', (event) => {
 });
 
 const ui = createUi({
-  requestPlay() {
-    audio.unlock();
-    if (screen.pending) return;
-    playingUnlocked = false;
-    dispatch('request');
-    // タッチの端末でロックを要求すると、拒否されてメニューに戻ることがある
-    if (input.canLockPointer && mode.current !== 'touch') void input.requestLock();
-    else dispatch('granted');
-  },
+  requestPlay,
   playUnlocked() {
     audio.unlock();
     playingUnlocked = true;
@@ -157,6 +161,7 @@ const ui = createUi({
     dispatch('granted');
   },
   openMenu,
+  call,
   isPointerLocked: () => document.pointerLockElement === canvas,
   toTitle: () => dispatch('toTitle'),
   chooseLanguage(language) {
@@ -168,6 +173,10 @@ const ui = createUi({
   openSettings: () => dispatch('openSettings'),
   back: () => dispatch('back'),
   chooseWhale,
+  chooseStyle(next) {
+    requestStyle(next);
+    requestPlay();
+  },
   settings,
 });
 
@@ -188,6 +197,16 @@ const input = createDesktopInput(canvas, {
   lockFailed: () => dispatch('refused'),
 });
 
+function requestPlay() {
+  audio.unlock();
+  if (screen.pending) return;
+  playingUnlocked = false;
+  dispatch('request');
+  // タッチの端末でロックを要求すると、拒否されてメニューに戻ることがある
+  if (input.canLockPointer && mode.current !== 'touch') void input.requestLock();
+  else dispatch('granted');
+}
+
 function openMenu() {
   input.exitLock();
   dispatch('paused');
@@ -196,6 +215,7 @@ function openMenu() {
 ui.setLanguage(loadLanguage(storage, navigator.language));
 ui.setInputMode(mode.current);
 ui.showChoice(choice, player);
+ui.showStyle(style);
 ui.show(screen);
 
 function start() {
@@ -221,7 +241,7 @@ function start() {
   meshes.onLoad(() => (needsRender = true));
   const rifts = (stage = createStyleStage({
     renderer,
-    createView: (next) => createPictureBook(() => player, meshes, terrainSource, next, water),
+    createView: (next) => createPictureBook(() => player, meshes, terrainSource, next, water, chorus),
     load: (next) => meshes.load(player.species, player.variant, next === 'lowPoly' ? 'lowPoly' : 'near'),
     initial: style,
     floor: seabed,
@@ -261,6 +281,11 @@ function start() {
       stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);
+      stepChorus(chorus, herd, surroundings, dt);
+      relayVoices(chorus.sounds, dt);
+      world.whale.position.x += herd.nudge.x;
+      world.whale.position.y += herd.nudge.y;
+      world.whale.position.z += herd.nudge.z;
       rifts.step(world, herd, camera, player.length, dt);
       for (const sound of stepWaterStage(water, world, herd, player.length, dt)) audio.playEffect(sound.name, sound);
       ui.tick(dt);
@@ -317,6 +342,7 @@ const selector = createSelector<Individual>({
     player = individual;
     camera.scale = preview.camera.scale = cameraScaleFor(SPECIES[individual.species].length);
     surroundings.player.length = individual.length;
+    surroundings.player.species = individual.species;
     needsRender = true;
     document.body.dataset.whale = `${individual.species} ${individual.variant} ${individual.length.toFixed(1)}`;
     if (terrainReady) ui.ready();
