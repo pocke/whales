@@ -122,6 +122,19 @@ h2::after {
     repeat-x;
 }
 
+.actions.world,
+#share-status {
+  margin-top: 0.8rem;
+}
+
+#share-status:empty {
+  display: none;
+}
+
+#share-url {
+  width: 100%;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;
