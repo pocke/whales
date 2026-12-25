@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyCameraLook, createCamera, stepCamera, zoomCamera, type CameraState } from './camera';
+import { applyCameraLook, cameraScaleFor, createCamera, stepCamera, zoomCamera, type CameraState } from './camera';
 import { createWhale, forwardVector, NO_CONTROLS, stepWhale, type WhaleState } from './flight';
 
 const sea = () => 0;
@@ -100,5 +100,26 @@ describe('camera', () => {
     applyCameraLook(camera, 0, 10);
     run(camera, whale, 2, { freeLook: true, title: false });
     expect(camera.position.y).toBeGreaterThanOrEqual(2);
+  });
+
+  it('keeps the humpback framing and scales with the body length', () => {
+    expect(cameraScaleFor(14)).toBe(1);
+    expect(cameraScaleFor(26)).toBeGreaterThan(1.4);
+    // 体長に比例させるより緩く寄せる
+    expect(cameraScaleFor(4.6)).toBeGreaterThan(4.6 / 14);
+    expect(cameraScaleFor(4.6)).toBeLessThan(0.6);
+  });
+
+  it('multiplies the whole offset by the scale, including a zoomed distance', () => {
+    const whale = createWhale();
+    const normal = createCamera(whale);
+    const small = createCamera(whale, 0.5);
+    for (const camera of [normal, small]) {
+      zoomCamera(camera, 0.5);
+      run(camera, whale, 3);
+    }
+    for (const axis of ['x', 'y', 'z'] as const) {
+      expect(offset(small, whale)[axis]).toBeCloseTo(offset(normal, whale)[axis] * 0.5, 6);
+    }
   });
 });

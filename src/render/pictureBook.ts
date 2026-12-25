@@ -1,31 +1,44 @@
 import * as THREE from 'three';
-import type { Vec3 } from '../sim/flight';
+import type { Herd, Npc } from '../sim/herd';
 import type { World } from '../sim/world';
 import type { Individual } from '../whale/individual';
 import type { WhaleMeshes } from '../whale/loadMesh';
 import { createClouds } from './clouds';
 import { createLighting } from './material';
+import { createRiftClip } from './riftClip';
 import { createSky } from './sky';
+import { createSpouts } from './spouts';
 import type { StyleId } from './style';
 import { createTerrainView } from './terrain';
 import type { TerrainSource } from './terrainSource';
-import { createWhaleView, playerInstance } from './whale';
+import { createInstance, createWhaleView, writeNpc, writePlayer, type WhaleInstance } from './whale';
 
 export function createPictureBook(
-  player: () => Individual | null,
+  player: () => Individual,
   meshes: WhaleMeshes,
   terrainSource: TerrainSource,
   style: StyleId,
+  hidesPlayer: () => boolean = () => false,
 ) {
   const scene = new THREE.Scene();
-  const lighting = createLighting(style);
+  const clip = createRiftClip();
+  const lighting = { ...createLighting(style), ...clip };
   const whales = createWhaleView(lighting, style, meshes);
+  const spouts = createSpouts(lighting, style);
   const terrain = createTerrainView(lighting, style, terrainSource);
   const sky = createSky(lighting, style);
   const clouds = createClouds(lighting, style);
-  scene.add(sky.mesh, terrain.object, clouds.object, whales.object);
+  /** 裂け目の面で切って描く物。裂け目の奥にある分は、窓の外からも見える */
+  const clipped = new THREE.Group().add(whales.object, spouts.object);
+  scene.add(sky.mesh, terrain.object, clouds.object, clipped);
+
+  const own = createInstance(player());
+  const instances = new WeakMap<Npc, WhaleInstance>();
+  const list: WhaleInstance[] = [];
   return {
     scene,
+    clip,
+    clipped,
     tonemap: style === 'realistic',
     settleFrames: clouds.settleFrames,
     prepare(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
@@ -33,9 +46,24 @@ export function createPictureBook(
       clouds.prepare(renderer, camera);
     },
     composite: clouds.composite,
-    update(state: World, viewpoint: Vec3) {
-      const shown = player();
-      whales.draw(shown ? [playerInstance(state.whale, shown)] : [], viewpoint);
+    restart: clouds.restart,
+    warmUp: clouds.warmUp,
+    warmUpTargets: () => whales.warmUpTargets().add(spouts.warmUpTarget()),
+    preload: () => whales.preload(),
+    update(state: World, herd: Herd, camera: THREE.Camera) {
+      own.individual = player();
+      let count = 0;
+      if (!hidesPlayer()) list[count++] = writePlayer(own, state.whale);
+      for (const pod of herd.pods) {
+        for (const npc of pod.whales) {
+          let instance = instances.get(npc);
+          if (!instance) instances.set(npc, (instance = createInstance(npc.individual)));
+          list[count++] = writeNpc(instance, npc, state.origin);
+        }
+      }
+      list.length = count;
+      whales.draw(list, camera.position, camera);
+      spouts.draw(herd.spouts, herd.time, state.origin);
       terrain.update(state);
       sky.update(state);
       clouds.update(state);

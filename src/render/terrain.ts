@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { chunkSize, SAMPLES, TEXELS } from '../sim/terrainChunk';
+import { PATTERN_PERIOD } from '../sim/terrainWaves';
 import { MAX_LEVEL } from '../sim/terrainLod';
 import type { World } from '../sim/world';
 import { COMMON } from './glsl';
@@ -18,11 +19,15 @@ const vertexShader = /* glsl */ `
 ${CHUNK_VERTEX}
 uniform vec2 morphRanges[${MAX_LEVEL + 1}];
 uniform int meshStride[${MAX_LEVEL + 2}];
+uniform vec2 patternOffset;
 out vec3 vWorld;
 out vec2 vTexel;
 out float vMorph, vMoisture;
 flat out int vLayer;
-#if STYLE != 1
+#if STYLE == 1
+// 三角形の最後の頂点の値。面の色を 1 色にする
+flat out vec4 vFace; // xy: 模様を読む位置, z: 高さ, w: 湿り気
+#else
 out vec2 vCoarseNormal;
 #endif
 
@@ -62,6 +67,9 @@ void main() {
     }
     h = mix(h, (heightAt(e0, c.layer) + heightAt(e1, c.layer)) * .5, k);
   }
+#if STYLE == 1
+  vFace = vec4(xz + patternOffset, h, texel.a);
+#endif
   h -= position.z * c.size * ${SKIRT_DEPTH};
 #if STYLE != 1
   vCoarseNormal = k > 0. ? coarseNormalAt(t, c.layer, c.size, texel.gb) : texel.gb;
@@ -87,7 +95,9 @@ in vec3 vWorld;
 in vec2 vTexel;
 in float vMorph, vMoisture;
 flat in int vLayer;
-#if STYLE != 1
+#if STYLE == 1
+flat in vec4 vFace;
+#else
 in vec2 vCoarseNormal;
 #endif
 out vec4 outColor;
@@ -112,8 +122,9 @@ void main() {
 #if STYLE == 1
   vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
   if (n.y < 0.) n = -n;
-  float h = vWorld.y;
-  float moisture = vMoisture;
+  p = vFace.xy;
+  float h = vFace.z;
+  float moisture = vFace.w;
 #else
   vec4 texel = texture(heightMap, vec3((vTexel + .5) / ${SAMPLES}., float(vLayer)));
   if (vMorph > 0.) {
@@ -166,6 +177,10 @@ void main() {
   color = mix(sand, color, smoothstep(STYLE == 3 ? 3. : 6., STYLE == 3 ? 10. : 11., h + (nz - .5) * 8.));
   color = mix(color, sand * .55, smoothstep(0., 40., -h));
 
+#if STYLE == 1
+  // 遠くは面の傾きの差がもやに埋もれるので、陰影を付けるときの起伏だけを強める
+  shadingNormal = normalize(n * vec3(1., 1. / (1. + 3. * smoothstep(800., 6000., dist)), 1.));
+#endif
   float l = dot(shadingNormal, sunDir);
 #if STYLE == 0
   l = mix(smoothstep(.12, .32, l) * .75 + smoothstep(.55, .75, l) * .25, max(l, 0.), .3);
@@ -174,14 +189,24 @@ void main() {
 #else
   l = max(l, 0.);
 #endif
-  color *= sunColor * l * (STYLE == 3 ? 1. : .85) + ambientColor * (.55 + .45 * shadingNormal.y);
-  outColor = vec4(applyFog(color, vWorld), 1);
+#if STYLE == 1
+  // 同じ向きの面が並んでも 1 枚ずつ見分けられるように、面ごとに明るさを少し変える
+  color *= .88 + .24 * hash2(ivec2(floor(vFace.xy * .5)) & ivec2(${PATTERN_PERIOD / 2 - 1}));
+#endif
+  float lit = 1. - cloudShadow(vWorld);
+  color *= sunColor * l * lit * (STYLE == 3 ? 1. : .85) + ambientColor * (.55 + .45 * shadingNormal.y);
+  vec3 hazy = applyFog(color, vWorld);
+#if STYLE == 1
+  // もやは面どうしの明るさの差も消すので、もやの後にも平らな地面との差を掛ける
+  hazy *= 1. + clamp(dot(shadingNormal, sunDir) - sunDir.y, -.6, .3) * .28 * lit * smoothstep(1500., 7000., dist);
+#endif
+  outColor = vec4(hazy, 1);
 }`;
 
 /** メッシュの格子の間隔 (テクセル数)。添字はレベル */
 const strides = (style: StyleId) =>
-  // ローポリは近くの面を大きくして、近くと遠くの面の大きさの差を縮める
-  Array.from({ length: MAX_LEVEL + 2 }, (_, level) => (style === 'lowPoly' && level < 2 ? 4 : 2));
+  // ローポリは、遠くの山でも面が見える大きさにする
+  Array.from({ length: MAX_LEVEL + 2 }, () => (style === 'lowPoly' ? 4 : 2));
 
 function createLand(source: TerrainSource, origin: World['origin'], uniforms: TerrainUniforms, style: StyleId) {
   const meshStride = strides(style);

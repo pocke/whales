@@ -4,24 +4,21 @@ import {
   CLOUD_FADE,
   createRebuildCheck,
   DISTANCE_RANGE,
-  distanceVolumeSteps,
   REBUILD_DISTANCE,
   SKIP,
-  skipMap,
   VOLUME,
 } from '../sim/cloudMaps';
-import { cloudSpaceOffset } from '../sim/clouds';
+import { CLOUD_SWELL, cloudSpaceOffset } from '../sim/clouds';
 import type { World } from '../sim/world';
+import { BAKE_WAIT, cloudBaker } from './cloudBaker';
 import type { CloudsView } from './clouds';
 import { COMMON } from './glsl';
 import { FULL_SCREEN_VERTEX, fullScreenTriangle, shader, type Lighting } from './material';
-import { noiseTexture } from './noiseTexture';
+import { noiseReady, noiseTexture } from './noiseTexture';
 
 /** 雲を計算する解像度の、画面に対する比 */
 const RESOLUTION = 0.5;
 const MAX_DISTANCE = 13_000;
-/** 雲の格子の作り直しに、1 フレームで使う時間の目安 (ms) */
-const BUILD_BUDGET = 3;
 /** ノイズの繰り返しの周期 (m)。大きい方は小さい方の整数倍にする */
 const NOISE_PERIOD = { shape: 1280, detail: 256 };
 
@@ -103,7 +100,7 @@ void main() {
     float step = max(26., t * .016);
     float sd = surface(p);
     // ノイズで膨らむ分より遠ければ、距離だけ一気に進める
-    if (sd > 130.) {
+    if (sd > ${CLOUD_SWELL}.) {
       // 3D の距離は近くしか持たないので、遠くは水平方向の距離の地図で進む。斜めの視線でも進み過ぎない
       vec2 uv = (p.xz - volumeCorner) / ${VOLUME.size}.;
       float sideways = textureLod(skipDistanceMap, uv, 0.).r * ${SKIP.max}. - ${(VOLUME.size / SKIP.texels).toFixed(1)} - 110.;
@@ -194,7 +191,7 @@ in vec2 vUv;
 out vec4 outColor;
 
 void main() {
-  vec3 scene = texelFetch(sceneColor, ivec2(gl_FragCoord.xy), 0).rgb;
+  vec4 scene = texelFetch(sceneColor, ivec2(gl_FragCoord.xy), 0);
   vec2 ndc = vUv * 2. - 1.;
   float stretch = length(vec3((ndc.x + lens.z) / lens.x, (ndc.y + lens.w) / lens.y, -1.));
   float here = min(sceneZ(ivec2(gl_FragCoord.xy)) * stretch / 1000., 60.);
@@ -216,7 +213,8 @@ void main() {
     }
   }
   vec4 cloud = sum / total;
-  outColor = vec4(scene * (1. - cloud.a) + cloud.rgb, 1.);
+  // alpha は裂け目の合成が使う被覆率。打ち抜いた所にも雲は重なるので、雲の分を足す
+  outColor = scene * (1. - cloud.a) + cloud;
 }`;
 
 const half = () =>
@@ -234,35 +232,34 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
   volume.unpackAlignment = 1;
   const skip = new THREE.DataTexture(new Uint8Array(SKIP.texels * SKIP.texels), SKIP.texels, SKIP.texels, THREE.RedFormat);
   skip.magFilter = skip.minFilter = THREE.LinearFilter;
-  const scratch = new Float32Array(VOLUME.columns * VOLUME.layers * VOLUME.columns);
   const outdated = createRebuildCheck(REBUILD_DISTANCE);
   const volumeCenter = { x: 0, z: 0 };
-  let building: {
-    steps: ReturnType<typeof distanceVolumeSteps>;
-    skip: Uint8Array<ArrayBuffer>;
-    x: number;
-    z: number;
-  } | null = null;
+  let baking = false;
   let built = false;
 
-  /** 最初の 1 回はその場で作り、以降は描画を止めないように何フレームかに分ける */
+  /** カメラの位置を、雲の配置の座標にする */
+  const cloudPosition = (view: THREE.Camera) => {
+    const offset = cloudSpaceOffset(world.origin, world.clock.weatherSeconds);
+    return { offset, x: view.position.x + offset.x, z: view.position.z + offset.z };
+  };
+
   function updateVolume(x: number, z: number) {
-    if (!building && outdated(x, z, world.clouds.revision, performance.now() / 1000)) {
-      building = { steps: distanceVolumeSteps(world.clouds, x, z, scratch), skip: skipMap(world.clouds, x, z), x, z };
-    }
-    if (!building) return;
-    const deadline = built ? performance.now() + BUILD_BUDGET : Infinity;
-    let result = building.steps.next();
-    while (!result.done && performance.now() < deadline) result = building.steps.next();
-    if (!result.done) return;
-    volume.image.data = result.value;
-    volume.needsUpdate = true;
-    skip.image.data = building.skip;
-    skip.needsUpdate = true;
-    volumeCenter.x = building.x;
-    volumeCenter.z = building.z;
-    building = null;
-    built = true;
+    if (baking || !outdated(x, z, world.clouds.revision, performance.now() / 1000)) return;
+    baking = true;
+    cloudBaker.bake(
+      { kind: 'volume', field: world.clouds, x, z },
+      ([distances, sideways]) => {
+        baking = false;
+        built = true;
+        volume.image.data = distances!;
+        volume.needsUpdate = true;
+        skip.image.data = sideways!;
+        skip.needsUpdate = true;
+        volumeCenter.x = x;
+        volumeCenter.z = z;
+      },
+      () => (baking = false),
+    );
   }
 
   const raw = half();
@@ -313,11 +310,39 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
   let world: World;
   let valid = false;
   let listening = false;
+  let compiled = false;
 
   return {
     object: new THREE.Group(),
     // 前の結果を 9 割残すので、32 回で最初の画の寄与が 4% を切る
     settleFrames: 32,
+    restart() {
+      valid = false;
+    },
+    async warmUp(renderer, view) {
+      // 前の合成で履歴を入れ替えたまま描くと、描き先と同じテクスチャを読む
+      resolve.historyColor.value = history.textures[0]!;
+      resolve.historyInfo.value = history.textures[1]!;
+      for (const [scene, target] of [[marchScene, raw], [resolveScene, next], [compositeScene, output]] as const) {
+        renderer.setRenderTarget(target);
+        const compiling = renderer.compileAsync(scene, screen);
+        renderer.setRenderTarget(null);
+        await compiling;
+        // ドライバによっては最初に描くときにも止まるので、1 パスずつ別のフレームで描いておく
+        renderer.setRenderTarget(target);
+        renderer.render(scene, screen);
+        renderer.setRenderTarget(null);
+        await new Promise(requestAnimationFrame);
+      }
+      compiled = true;
+      // 格子と雑音が Worker から届く前の合成は雲を描かないので、届くまで待つ。届かなくても切り替えは進める
+      const deadline = performance.now() + BAKE_WAIT;
+      do {
+        const { x, z } = cloudPosition(view);
+        updateVolume(x, z);
+        await new Promise(requestAnimationFrame);
+      } while ((baking || !noiseReady()) && performance.now() < deadline);
+    },
     update(state: World) {
       world = state;
     },
@@ -328,10 +353,14 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
       }
     },
     composite(renderer, view, source) {
-      const offset = cloudSpaceOffset(world.origin, world.clock.weatherSeconds);
-      const x = view.position.x + offset.x;
-      const z = view.position.z + offset.z;
+      const { offset, x, z } = cloudPosition(view);
       updateVolume(x, z);
+      if (!compiled) {
+        compiled = true;
+        // 地図が届いた後の最初の描画でコンパイルすると、そのフレームが止まるので、先に始めておく
+        for (const scene of [marchScene, resolveScene, compositeScene]) renderer.compile(scene, screen);
+      }
+      if (!built || !noiseReady()) return source.texture;
       march.volumeCorner.value.set(volumeCenter.x - VOLUME.size / 2 - offset.x, volumeCenter.z - VOLUME.size / 2 - offset.z);
       // 大きい方の周期で割った余りにすると、どちらのノイズもずれない
       const wrap = (v: number) => ((v % NOISE_PERIOD.shape) + NOISE_PERIOD.shape) % NOISE_PERIOD.shape;
@@ -374,6 +403,7 @@ export function createRealisticClouds(lighting: Lighting): CloudsView {
       composite.cloudInfo.value = history.textures[1]!;
       renderer.setRenderTarget(output);
       renderer.render(compositeScene, screen);
+      document.body.dataset.clouds = 'drawn';
       return output.texture;
     },
   };

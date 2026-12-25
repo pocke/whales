@@ -32,6 +32,24 @@ export interface Framing {
   zoom: number;
 }
 
+export type DrawScene = (
+  webgl: THREE.WebGLRenderer,
+  camera: THREE.PerspectiveCamera,
+  target: THREE.WebGLRenderTarget,
+) => void;
+
+/** 裂け目が開いている間の描き方。次の画風を buffer に、今の画風を画面の中間バッファに描く */
+export interface RiftPass {
+  next: View;
+  /** 画面の中間バッファと同じ形式。大きさは描くときに合わせる */
+  buffer: THREE.WebGLRenderTarget;
+  drawNext: DrawScene;
+  /** 次の画風を見せる画素の alpha を 0 にする */
+  drawCurrent: DrawScene;
+}
+
+type Viewpoint = Pick<CameraState, 'position' | 'target'> & { roll?: number };
+
 export function createRenderer(canvas: HTMLCanvasElement) {
   // 反転深度には EXT_clip_control が要る。無いブラウザは対数深度で遠景の分解能を確保する
   const reversed = supportsClipControl();
@@ -50,7 +68,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     depthTexture: new THREE.DepthTexture(1, 1, THREE.FloatType),
   });
 
-  const transferUniforms = { source: { value: target.texture }, tonemap: { value: false } };
+  const transferUniforms = {
+    source: { value: target.texture },
+    tonemap: { value: false },
+    rift: { value: false },
+    behind: { value: null as THREE.Texture | null },
+    behindTonemap: { value: false },
+  };
   const transfer = new THREE.Scene();
   transfer.add(
     fullScreenTriangle(
@@ -60,17 +84,28 @@ export function createRenderer(canvas: HTMLCanvasElement) {
         depthWrite: false,
         vertexShader: FULL_SCREEN_VERTEX,
         fragmentShader: /* glsl */ `
-          uniform sampler2D source;
-          uniform bool tonemap;
+          uniform sampler2D source, behind;
+          uniform bool tonemap, rift, behindTonemap;
           in vec2 vUv;
           out vec4 outColor;
           // TODO: トーンマッピングは画面全体の加工を作る段階で差し替える
           vec3 aces(vec3 x) { return (x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14); }
-          void main() {
-            vec3 c = texture(source, vUv).rgb;
-            if (tonemap) c = aces(c * .72);
+          vec3 display(vec3 c, bool film) {
+            if (film) c = aces(c * .72);
             c = pow(clamp(c, 0., 1.), vec3(1. / 2.2));
-            if (!tonemap) c = mix(vec3(dot(c, vec3(.3, .6, .1))), c, 1.12);
+            return film ? c : mix(vec3(dot(c, vec3(.3, .6, .1))), c, 1.12);
+          }
+          void main() {
+            vec4 near = texture(source, vUv);
+            vec3 c = near.rgb;
+            if (!rift) {
+              c = display(c, tonemap);
+            } else {
+              // 境目の画素は両方の色が被覆率ぶん薄まっているので、割り戻してから画風ごとに変換して混ぜる
+              vec4 far = texture(behind, vUv);
+              vec3 beyond = display(far.rgb / max(far.a, .001), behindTonemap);
+              c = mix(beyond, display(c / max(near.a, .001), tonemap), near.a);
+            }
             float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
             outColor = vec4(c + (dither - .5) / 255., 1);
           }`,
@@ -94,7 +129,30 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
   const gl = renderer.getContext() as WebGL2RenderingContext;
 
+  const aim = (view: Viewpoint) => {
+    camera.position.set(view.position.x, view.position.y, view.position.z);
+    camera.lookAt(view.target.x, view.target.y, view.target.z);
+    if (view.roll) camera.rotateZ(view.roll);
+    camera.updateMatrixWorld();
+    return camera;
+  };
+
   return {
+    /** 描く前に視界を調べるためのカメラ */
+    aim,
+    /**
+     * シェーダーを先に用意する。compileAsync だけでは最初の描画で数十〜百数十 ms 止まるドライバーがあるので、一度描く。
+     * コンパイル結果は出力先で変わるので、描くときと同じ出力先を指定する
+     */
+    async warmUp(object: THREE.Object3D) {
+      renderer.setRenderTarget(target);
+      const compiled = renderer.compileAsync(object, camera);
+      renderer.setRenderTarget(null);
+      await compiled;
+      renderer.setRenderTarget(target);
+      renderer.render(object, camera);
+      renderer.setRenderTarget(null);
+    },
     maxTextureLayers: gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS) as number,
     maxImageSize: renderer.capabilities.maxTextureSize,
     /** 前に呼んでから、確保の失敗やコンテキストの喪失が起きたか */
@@ -114,16 +172,27 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       framing = next;
       project();
     },
-    render(view: View, state: Pick<CameraState, 'position' | 'target'> & { roll?: number }) {
-      camera.position.set(state.position.x, state.position.y, state.position.z);
-      camera.lookAt(state.target.x, state.target.y, state.target.z);
-      if (state.roll) camera.rotateZ(state.roll);
-      camera.updateMatrixWorld();
+    webgl: renderer,
+    camera,
+    render(view: View, state: Viewpoint, rift?: RiftPass) {
+      aim(state);
       view.prepare?.(renderer, camera);
+      transferUniforms.rift.value = rift !== undefined;
+      if (rift) {
+        const { next, buffer } = rift;
+        next.prepare?.(renderer, camera);
+        buffer.setSize(target.width, target.height);
+        buffer.resolveDepthBuffer = next.composite !== undefined;
+        renderer.setRenderTarget(buffer);
+        rift.drawNext(renderer, camera, buffer);
+        transferUniforms.behind.value = next.composite?.(renderer, camera, buffer) ?? buffer.texture;
+        transferUniforms.behindTonemap.value = next.tonemap === true;
+      }
       // 深度の解決は、合成で深度を読む画風だけにする
       target.resolveDepthBuffer = view.composite !== undefined;
       renderer.setRenderTarget(target);
-      renderer.render(view.scene, camera);
+      if (rift) rift.drawCurrent(renderer, camera, target);
+      else renderer.render(view.scene, camera);
       transferUniforms.source.value = view.composite?.(renderer, camera, target) ?? target.texture;
       transferUniforms.tonemap.value = view.tonemap === true;
       renderer.setRenderTarget(null);

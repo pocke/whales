@@ -219,12 +219,13 @@ export function createPhotoMode(canvas: HTMLElement, actions: PhotoActions) {
     get zoom() {
       return view?.zoom ?? 1;
     },
-    enter(camera: CameraState, worldClock: Clock) {
+    enter(camera: CameraState, worldClock: Clock, whale: WhaleState, length: number) {
       clock = worldClock;
       const { hour: before, skip } = clock;
       restore = () => Object.assign(clock, { hour: before, skip });
       clock.skip = null;
-      view = photoViewFrom(camera);
+      view = photoViewFrom(camera, whale, length);
+      slider('distance').min = String(view.near);
       hour.value = String(clock.hour);
       hideWhale.checked = false;
       const coarse = matchMedia('(pointer: coarse)').matches;

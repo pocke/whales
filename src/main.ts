@@ -7,19 +7,24 @@ import { createPhotoMode } from './photo/photoMode';
 import { bindTimeSpeed } from './settings/timeSpeed';
 import { watchInputMode } from './input/mode';
 import { createTouchInput, mergeInputs } from './input/touch';
+import { cloudBaker } from './render/cloudBaker';
 import { createPictureBook } from './render/pictureBook';
 import { createRenderer } from './render/renderer';
+import { STYLES, type StyleId } from './render/style';
+import { createStyleStage } from './render/styleStage';
 import { createTerrainSource } from './render/terrainSource';
-import { createCamera, stepCamera } from './sim/camera';
+import { cameraScaleFor, createCamera, stepCamera } from './sim/camera';
 import { MAX_DT } from './sim/flight';
+import { createHerd, createSurroundings, observe, stepHerd } from './sim/herd';
 import { createSettings } from './settings/settings';
 import { applyPlayerInput, IDLE_INPUT, tuneInput } from './sim/input';
 import { wrapAngle } from './sim/math';
 import { createTerrain, SEA_LEVEL } from './sim/terrain';
 import { findStart, overrideStart, placeAt } from './sim/terrainStart';
 import { setHour } from './sim/time';
-import { createWorld, stepWorld } from './sim/world';
+import { cloudDensityAt, createWorld, stepWorld } from './sim/world';
 import { createAutoCruise } from './ui/autoCruise';
+import { loadStyle, saveStyle, styleOfKey } from './styleChoice';
 import { createDebugPanel } from './ui/debug';
 import { parseOptions } from './ui/debugOptions';
 import { INITIAL_SCREEN, isMuffled, nextScreen, type ScreenEvent } from './ui/screen';
@@ -27,6 +32,7 @@ import { createUi } from './ui/ui';
 import { createSelector, loadChoice, saveChoice, type Choice } from './whale/choice';
 import { individualOf, type Individual } from './whale/individual';
 import { createWhaleMeshes } from './whale/loadMesh';
+import { SPECIES } from './whale/species';
 
 const query = new URLSearchParams(location.search);
 const terrain = createTerrain(Number(query.get('world') ?? 1));
@@ -34,6 +40,18 @@ const canvas = document.getElementById('view') as HTMLCanvasElement;
 const storage = () => window.localStorage;
 const options = parseOptions(location.search);
 const world = createWorld();
+const style = loadStyle(storage, query.get('style'));
+let stage: ReturnType<typeof createStyleStage> | undefined;
+function requestStyle(next: StyleId) {
+  if (!stage) return;
+  stage.requestStyle(next);
+  saveStyle(storage, next);
+  ui.showStyle(next);
+}
+addEventListener('keydown', (event) => {
+  const next = styleOfKey(event.code);
+  if (next && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) requestStyle(next);
+});
 let choice = loadChoice(storage, query);
 let player = individualOf(choice.species, choice.seed);
 const floor = (x: number, z: number) => Math.max(SEA_LEVEL, terrain.height(x, z));
@@ -43,9 +61,13 @@ const cameraFloor = (x: number, z: number) => floor(x + world.origin.x, z + worl
 if (options.hour !== null) setHour(world.clock, options.hour);
 if (options.speed !== null) world.clock.speed = options.speed;
 if (options.pitch !== null) world.whale.pitch = world.whale.targetPitch = options.pitch;
-const camera = createCamera(world.whale);
-if (query.has('debug')) Object.assign(window, { whales: { world, camera } });
+const camera = createCamera(world.whale, cameraScaleFor(SPECIES[player.species].length));
+const herd = createHerd(Number(query.get('herd') ?? Date.now()));
+const surroundings = createSurroundings(player.length);
+if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, requestStyle, styles: STYLES } });
 const meshes = createWhaleMeshes();
+/** 初めて描くクジラで止まらないように済ませておく準備 */
+let warmed: Promise<unknown> = Promise.resolve();
 // メニューや設定の画面では世界が止まっているので、何かが変わったときだけ描き直す
 let needsRender = true;
 /** 選択画面でクジラの周りを回るカメラ。プレイ中のカメラは動かさずに残す */
@@ -96,10 +118,10 @@ const dispatch = (event: ScreenEvent) => {
   screen = nextScreen(screen, event);
   if (screen.name === 'menu' && previous === 'playing') menuOpened = performance.now();
   if (screen.name === 'select') {
-    preview = { camera: createCamera(world.whale), seconds: 0 };
+    preview = { camera: createCamera(world.whale, camera.scale), seconds: 0 };
     preview.camera.lookYaw = -2.3;
   }
-  if (screen.name === 'photo' && previous !== 'photo') photo.enter(camera, world.clock);
+  if (screen.name === 'photo' && previous !== 'photo') photo.enter(camera, world.clock, world.whale, player.length);
   if (previous === 'photo' && screen.name !== 'photo') photo.exit();
   needsRender = true;
   if (screen.name !== 'playing') {
@@ -147,15 +169,7 @@ canvas.addEventListener('pointerdown', (event) => {
 });
 
 const ui = createUi({
-  requestPlay() {
-    audio.unlock();
-    if (screen.pending) return;
-    playingUnlocked = false;
-    dispatch('request');
-    // タッチの端末でロックを要求すると、拒否されてメニューに戻ることがある
-    if (input.canLockPointer && mode.current !== 'touch') void input.requestLock();
-    else dispatch('granted');
-  },
+  requestPlay,
   playUnlocked() {
     audio.unlock();
     playingUnlocked = true;
@@ -179,6 +193,10 @@ const ui = createUi({
   toggleAuto: cruise.toggle,
   back: () => dispatch('back'),
   chooseWhale,
+  chooseStyle(next) {
+    requestStyle(next);
+    requestPlay();
+  },
   settings,
 });
 
@@ -200,6 +218,16 @@ const input = createDesktopInput(canvas, {
   lockFailed: () => dispatch('refused'),
 });
 
+function requestPlay() {
+  audio.unlock();
+  if (screen.pending) return;
+  playingUnlocked = false;
+  dispatch('request');
+  // タッチの端末でロックを要求すると、拒否されてメニューに戻ることがある
+  if (input.canLockPointer && mode.current !== 'touch') void input.requestLock();
+  else dispatch('granted');
+}
+
 function openMenu() {
   input.exitLock();
   dispatch('paused');
@@ -208,13 +236,13 @@ function openMenu() {
 ui.setLanguage(loadLanguage(storage, navigator.language));
 ui.setInputMode(mode.current);
 ui.showChoice(choice, player);
+ui.showStyle(style);
 ui.show(screen);
 
 function start() {
   const renderer = createRenderer(canvas);
   document.body.dataset.depth = renderer.depthMode;
   const terrainSource = createTerrainSource(terrain, renderer.maxTextureLayers);
-  const view = createPictureBook(() => (photo.hidesWhale ? null : player), meshes, terrainSource, options.style);
   let settling = 0;
   if (options.debug) debugPanel = createDebugPanel(world.clock, () => (needsRender = true));
   const resize = () => {
@@ -228,9 +256,27 @@ function start() {
   addEventListener('resize', resize);
   resize();
   terrainSource.onChange = () => (needsRender = true);
+  cloudBaker.onBaked(() => (needsRender = true));
   terrainSource.onError = () => ui.fail('terrainError');
 
   meshes.onLoad(() => (needsRender = true));
+  const rifts = (stage = createStyleStage({
+    renderer,
+    createView: (next) => createPictureBook(() => player, meshes, terrainSource, next, () => photo.hidesWhale),
+    load: (next) => meshes.load(player.species, player.variant, next === 'lowPoly' ? 'lowPoly' : 'near'),
+    initial: style,
+    floor,
+    onEvent(event) {
+      if (event === 'open') audio.playEffect('riftOpen');
+      if (event === 'enter') audio.playEffect('riftPass');
+      if (query.has('debug')) document.body.dataset.rift = `${rifts.rift.phase} ${rifts.rift.style}`;
+    },
+    onChange: () => (needsRender = true),
+  }));
+  if (query.has('debug')) Object.assign((window as unknown as { whales: object }).whales, { rift: rifts.rift });
+  rifts.view.preload();
+  // 予熱に失敗しても、最初に描くときにコンパイルされるので遊べる
+  warmed = renderer.warmUp(rifts.view.warmUpTargets()).catch((error: unknown) => console.error(error));
   const draw = () => {
     const { name } = screen;
     const { whale } = world;
@@ -238,8 +284,8 @@ function start() {
     const viewed = name === 'photo' ? photo.camera(whale, cameraFloor) : name === 'select' ? preview.camera : camera;
     const swimming = { ...whale, swimPhase: whale.swimPhase + preview.seconds * 1.2, roll: 0, yawRate: 0 };
     renderer.setFraming(name === 'photo' ? { offsetX: 0, offsetY: 0, zoom: photo.zoom } : ui.framing());
-    view.update(name === 'select' ? { ...world, whale: swimming } : world, viewed.position);
-    renderer.render(view, viewed);
+    const { view, pass } = rifts.update(name === 'select' ? { ...world, whale: swimming } : world, herd, renderer.aim(viewed));
+    renderer.render(view, viewed, pass);
   };
   capture = (scale) =>
     new Promise((resolve, reject) => {
@@ -249,7 +295,7 @@ function start() {
       try {
         renderer.failed();
         renderer.resize(innerWidth, innerHeight, ratio);
-        for (let i = 0; i < view.settleFrames; i++) draw();
+        for (let i = 0; i < rifts.settleFrames; i++) draw();
         // メモリが足りないと例外にならずに黒い画になる
         if (renderer.failed()) return reject(new Error('could not draw at this size'));
         const { width, height } = canvas;
@@ -272,18 +318,24 @@ function start() {
     const { name, from } = screen;
     if (name === 'playing' || name === 'title' || (name === 'settings' && from === 'title')) {
       const { mouseSensitivity, touchSensitivity, invertY } = settings.values;
-      const manual =
+      const read =
         name === 'playing'
           ? mergeInputs(
               tuneInput(input.read(), mouseSensitivity, invertY),
               tuneInput(touch.read(), touchSensitivity, invertY),
             )
           : IDLE_INPUT;
-      const played = cruise.drive(name, manual, dt);
+      // 切り替え中も読み捨てる。読まないとマウスの移動が溜まって、操作が戻った瞬間にまとめて効く
+      // 自動で泳いでいる途中の切り替えは、終わった後にそのまま続ける
+      const played = rifts.busy ? IDLE_INPUT : cruise.drive(name, read, dt);
       applyPlayerInput(world.whale, camera, played);
-      stepWorld(world, played, dt, floor);
-      const cameraInput = { freeLook: played.lookingAround || cruise.holdsCamera, title: name !== 'playing' };
+      stepWorld(world, rifts.drive(world, dt) ?? played, dt, floor);
+      const freeLook = !rifts.busy && (played.lookingAround || cruise.holdsCamera);
+      const cameraInput = { freeLook, title: name !== 'playing' && !rifts.busy };
       stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);
+      observe(surroundings, world, camera);
+      stepHerd(herd, surroundings, dt, floor);
+      rifts.step(world, herd, camera, player.length, dt);
       ui.tick(dt);
       needsRender = true;
     } else if (name === 'select') {
@@ -308,14 +360,13 @@ function start() {
     audio.update({
       speed: whale.speed,
       altitude: whale.position.y - SEA_LEVEL,
-      // TODO: 雲と時刻を作ったら、雲の中の濃さと世界の時刻を渡す
-      cloud: 0,
+      cloud: cloudDensityAt(world, whale.position),
       underwater: false,
-      hour: 12,
+      hour: world.clock.hour,
       listener: { position: { x: x + origin.x, y, z: z + origin.z }, yaw: camera.yaw + camera.lookYaw },
     });
     photo.step(dt);
-    if (needsRender) settling = view.settleFrames;
+    if (needsRender) settling = rifts.settleFrames;
     if (settling > 0) {
       draw();
       needsRender = false;
@@ -328,11 +379,13 @@ function start() {
 
 const selector = createSelector<Individual>({
   async load({ species, variant }) {
-    const { milliseconds } = await meshes.load(species, variant, 'near');
+    const [{ milliseconds }] = await Promise.all([meshes.load(species, variant, 'near'), warmed]);
     document.body.dataset.meshMilliseconds = String(Math.round(milliseconds));
   },
   shown(individual) {
     player = individual;
+    camera.scale = preview.camera.scale = cameraScaleFor(SPECIES[individual.species].length);
+    surroundings.player.length = individual.length;
     needsRender = true;
     document.body.dataset.whale = `${individual.species} ${individual.variant} ${individual.length.toFixed(1)}`;
     if (terrainReady) ui.ready();

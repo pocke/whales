@@ -21,38 +21,21 @@ export const decodeDistance = (byte: number) => (byte / 255) * span + DISTANCE_R
 
 /** 中心からこれより遠い雲は、描く範囲に入らないので焼かない */
 const VOLUME_RADIUS = 16_000;
-/** この数の球を焼くたびに中断できる */
-const PUFFS_PER_STEP = 40;
 
 /** (centerX, centerZ) の周りの、雲の表面までの距離。並びは x, 高さ, z の順に速く変わる */
 export function distanceVolume(field: CloudField, centerX: number, centerZ: number): Uint8Array<ArrayBuffer> {
-  const steps = distanceVolumeSteps(field, centerX, centerZ);
-  let result = steps.next();
-  while (!result.done) result = steps.next();
-  return result.value;
-}
-
-/** distanceVolume を、何フレームかに分けて作るためのもの */
-export function* distanceVolumeSteps(
-  field: CloudField,
-  centerX: number,
-  centerZ: number,
-  scratch = new Float32Array(VOLUME.columns * VOLUME.layers * VOLUME.columns),
-): Generator<void, Uint8Array<ArrayBuffer>> {
   const { columns, layers, size, bottom, top } = VOLUME;
   const texel = size / columns;
   const layer = (top - bottom) / layers;
   const left = centerX - size / 2;
   const back = centerZ - size / 2;
-  const distances = scratch.fill(DISTANCE_RANGE.max);
+  const distances = new Float32Array(columns * layers * columns).fill(DISTANCE_RANGE.max);
   const reach = DISTANCE_RANGE.max;
   const puffs = cloudsNear(field, centerX, centerZ, VOLUME_RADIUS).flatMap(({ cloud, strength }) =>
     cloud.puffs.map((puff) => ({ ...placedPuff(cloud, puff, strength), base: cloud.base })),
   );
 
-  let done = 0;
   for (const { x: px, y, z: pz, radius, base } of puffs) {
-    if (++done % PUFFS_PER_STEP === 0) yield;
     const x = px - left;
     const z = pz - back;
     const extent = radius + reach;
@@ -88,7 +71,6 @@ export function* distanceVolumeSteps(
   const data = new Uint8Array(distances.length);
   const factor = 255 / span;
   for (let i = 0; i < data.length; i++) {
-    if (i % (columns * layers * 32) === 0) yield;
     const value = (distances[i]! - DISTANCE_RANGE.min) * factor;
     data[i] = value <= 0 ? 0 : value >= 255 ? 255 : (value + 0.5) | 0;
   }

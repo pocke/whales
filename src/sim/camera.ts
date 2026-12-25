@@ -4,12 +4,16 @@ import { approach, clamp, wrapAngle } from './math';
 const DEFAULT_DISTANCE = 30;
 const MIN_DISTANCE = 16;
 const MAX_DISTANCE = 90;
-const ELEVATION = 0.24;
-const AIM_HEIGHT = 2;
+export const ELEVATION = 0.24;
+export const AIM_HEIGHT = 2;
 const FLOOR_MARGIN = 6;
 const TITLE_VIEW = { yaw: -2.3, pitch: 0.12, distance: 26 };
 
+/** 上の距離はザトウクジラ (14 m) に合わせた値なので、他の体長ではこの倍率を掛ける */
+export const cameraScaleFor = (length: number) => (length / 14) ** 0.7;
+
 export interface CameraState {
+  scale: number;
   yaw: number;
   pitch: number;
   lookYaw: number;
@@ -29,15 +33,18 @@ function place(camera: CameraState, whale: WhaleState, floor: FloorHeight) {
   const viewPitch = clamp(camera.pitch * 0.6 - ELEVATION + camera.lookPitch, -1.3, 1.2);
   const f = forwardVector(camera.yaw + camera.lookYaw, viewPitch);
   const { x, y, z } = whale.position;
-  camera.target = { x, y: y + AIM_HEIGHT, z };
-  const px = x - f.x * camera.distance;
-  const pz = z - f.z * camera.distance;
-  const py = y + AIM_HEIGHT - f.y * camera.distance;
+  const distance = camera.distance * camera.scale;
+  const aim = y + AIM_HEIGHT * camera.scale;
+  camera.target = { x, y: aim, z };
+  const px = x - f.x * distance;
+  const pz = z - f.z * distance;
+  const py = aim - f.y * distance;
   camera.position = { x: px, y: Math.max(py, floor(px, pz) + FLOOR_MARGIN), z: pz };
 }
 
-export function createCamera(whale: WhaleState): CameraState {
+export function createCamera(whale: WhaleState, scale = 1): CameraState {
   const camera: CameraState = {
+    scale,
     yaw: whale.yaw,
     pitch: whale.pitch,
     lookYaw: 0,
