@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CALF_AGE } from '../whale/individual';
-import { createHerd, createSurroundings, MAX_WHALES, minimumGap, stepHerd, type Herd, type Npc } from './herd';
+import { createHerd, createSurroundings, MAX_CALVES, MAX_WHALES, minimumGap, stepHerd, type Herd, type Npc } from './herd';
 
 const DT = 1 / 20;
 const distance = (a: Npc, b: Npc) =>
@@ -26,8 +26,10 @@ describe('calves', () => {
   it('come with a mother in pods of every species, within the limit of whales', { timeout: 60_000 }, () => {
     const species = new Set<string>();
     let most = 0;
+    let mostCalves = 0;
     watch([1, 2, 3, 4, 5, 6, 7, 8], 200, (herd) => {
-      most = Math.max(most, herd.pods.reduce((sum, pod) => sum + pod.whales.length, 0));
+      most = Math.max(most, herd.pods.reduce((sum, pod) => sum + pod.whales.filter((w) => w.behavior.kind === 'swim').length, 0));
+      mostCalves = Math.max(mostCalves, [...calves(herd)].length);
       for (const { pod, calf } of calves(herd)) {
         if (calf.behavior.kind !== 'calf') continue;
         const { mother } = calf.behavior;
@@ -40,6 +42,7 @@ describe('calves', () => {
     });
     expect(species.size).toBe(5);
     expect(most).toBeLessThanOrEqual(MAX_WHALES);
+    expect(mostCalves).toBeLessThanOrEqual(MAX_CALVES);
   });
 
   it('stay by their mothers, sometimes going off to play and coming back', { timeout: 60_000 }, () => {
@@ -49,7 +52,7 @@ describe('calves', () => {
     const returned = new Set<number>();
     let longestAway = 0;
     let closest = Infinity;
-    watch([1, 2, 3], 300, (herd, time) => {
+    watch([1, 2, 3, 4, 5, 6], 300, (herd, time) => {
       for (const { calf } of calves(herd)) {
         if (calf.behavior.kind !== 'calf') continue;
         const { mother } = calf.behavior;

@@ -7,6 +7,8 @@ import { approach, clamp, createRandom, wrapAngle } from './math';
 import { createSpoutPool, spoutInterval, stepSpouts, type Spout } from './spouts';
 
 export const MAX_WHALES = 28;
+/** 子は大人の上限とは別に数える。大人の枠を使うと群れが減って、出会いが遠のく */
+export const MAX_CALVES = 4;
 /** 視界の中に出すときの、カメラからの最短距離 (m) */
 export const SPAWN_VISIBLE_DISTANCE = 2200;
 /** 視界とみなす円錐の、軸との角度の余弦。画面の対角より広く取る */
@@ -223,7 +225,8 @@ function chooseSize(random: () => number, [min, max]: [number, number], room: nu
   return Math.min(size, room);
 }
 
-const countOf = (herd: Herd) => herd.pods.reduce((sum, pod) => sum + pod.whales.length, 0);
+const countOf = (herd: Herd, kind: Behavior['kind'] = 'swim') =>
+  herd.pods.reduce((sum, pod) => sum + pod.whales.filter((w) => w.behavior.kind === kind).length, 0);
 
 interface Place {
   x: number;
@@ -316,7 +319,7 @@ function spawn(herd: Herd, around: Surroundings, floor: FloorHeight, kind: Arriv
     ),
   );
   const mother = whales.find((w) => w.individual.variant !== 'male');
-  if (mother && count < room && random() < CALF_CHANCE) {
+  if (mother && countOf(herd, 'calf') < MAX_CALVES && random() < CALF_CHANCE) {
     const individual = calfOf(species, Math.floor(random() * 2 ** 31), mother.individual.length);
     const side = random() < 0.5 ? -1 : 1;
     const behavior: Behavior = { kind: 'calf', mother, side, playing: false, until: herd.time + 10 + random() * 30 };

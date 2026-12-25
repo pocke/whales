@@ -98,7 +98,7 @@ describe('herd', () => {
     run(herd, 1200, {
       turn: 0.01,
       each: () => {
-        const count = whalesOf(herd).length;
+        const count = whalesOf(herd).filter((w) => w.behavior.kind === 'swim').length;
         fewest = Math.min(fewest, count);
         most = Math.max(most, count);
         for (const pod of herd.pods) {
