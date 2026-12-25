@@ -153,10 +153,94 @@ test.describe('on a small screen', () => {
     });
   }
 
+  test('does not zoom the page by pinching the title', async ({ page, touch }) => {
+    await page.goto('./');
+    const title = await center(page.locator('h1'));
+    await touch('Start', [1, title.x - 20, title.y]);
+    await touch('Start', [1, title.x - 20, title.y], [2, title.x + 20, title.y]);
+    for (const spread of [40, 80, 140]) {
+      await touch('Move', [1, title.x - spread, title.y], [2, title.x + spread, title.y]);
+    }
+    await touch('End');
+    // 拡大は描画に遅れて反映される
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => visualViewport!.scale)).toBe(1);
+  });
+
+  test('passes touches between the corner buttons to the screen', async ({ page, touch: _ }) => {
+    await start(page);
+    const rise = await center(page.locator('#rise'));
+    const sink = await center(page.locator('#sink'));
+    const between = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.id, [rise.x, (rise.y + sink.y) / 2]);
+    expect(between).toBe('view');
+  });
+
+  test('taps the menu even when another finger lands before the lift', async ({ page, touch }) => {
+    await start(page);
+    const menu = await center(page.locator('#open-menu'));
+    await touch('Start', [1, menu.x, menu.y]);
+    await touch('Start', [1, menu.x, menu.y], [2, 180, 300]);
+    await touch('End', [1, menu.x, menu.y]);
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await touch('End');
+  });
+
+  test('starts by touch without asking for the pointer lock', async ({ page, touch: _ }) => {
+    await page.addInitScript(() => {
+      Element.prototype.requestPointerLock = () => Promise.reject(new DOMException('refused', 'NotSupportedError'));
+    });
+    await start(page);
+  });
+
+  test.describe('with a mouse as well', () => {
+    test.use({ isMobile: false });
+
+    test('can drag with a finger after starting with the mouse', async ({ page, touch }) => {
+      await page.goto('./?debug');
+      await page.locator('#start').click();
+      await expect.poll(() => page.evaluate(() => document.pointerLockElement !== null)).toBe(true);
+      // 最初のタッチはロックの解除に使う
+      await touch('Start', [1, 200, 200]);
+      await touch('End');
+      await expect.poll(() => page.evaluate(() => document.pointerLockElement)).toBeNull();
+      await expect(page.locator('body')).toHaveAttribute('data-screen', 'playing');
+      await touch('Start', [1, 200, 200]);
+      await touch('Move', [1, 320, 200]);
+      await touch('End');
+      await expect.poll(async () => (await state(page)).targetYaw).toBeGreaterThan(0.3);
+    });
+  });
+
   test('goes full screen from the button', async ({ page, touch: _ }) => {
     await start(page);
+    await page.evaluate(() => {
+      const root = document.documentElement;
+      const request = root.requestFullscreen.bind(root);
+      root.requestFullscreen = () => {
+        root.dataset.requests = String(Number(root.dataset.requests ?? 0) + 1);
+        return request();
+      };
+    });
     await page.getByRole('button', { name: '全画面' }).tap();
     await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true);
+    // タップに続く click が来るとしたら、この間に届く
+    await page.waitForTimeout(500);
+    await expect(page.locator('html')).toHaveAttribute('data-requests', '1');
+  });
+
+  test('presses a button with a pen which also sends touch events', async ({ page, touch: _ }) => {
+    await start(page);
+    // iPad の Apple Pencil は pointerType が pen で、TouchEvent も出す。CDP では送れないので合成する
+    await page.locator('#open-menu').evaluate((button) => {
+      const box = button.getBoundingClientRect();
+      const at = { clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
+      const touch = new Touch({ identifier: 1, target: button, ...at });
+      button.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'pen', pointerId: 9, ...at }));
+      button.dispatchEvent(new TouchEvent('touchstart', { cancelable: true, changedTouches: [touch] }));
+      button.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'pen', pointerId: 9, ...at }));
+      button.dispatchEvent(new TouchEvent('touchend', { cancelable: true, changedTouches: [touch] }));
+    });
+    await expect(page.getByRole('dialog')).toBeVisible();
   });
 
   test('has no full screen button where the browser cannot do it', async ({ page, touch: _ }) => {

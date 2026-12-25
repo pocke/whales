@@ -51,10 +51,13 @@ function createButton(spec: ButtonSpec, bindHold: BindHold) {
     return button;
   }
   button.addEventListener('click', () => spec.press());
-  // ブラウザは 2 本目以降の指には click を出さないので、ドラッグ中や長押し中のタップはここで拾う
-  button.addEventListener('pointerup', (event) => {
-    if (event.pointerType === 'mouse' || event.isPrimary) return;
-    const under = document.elementFromPoint(event.clientX, event.clientY);
+  // 2 本以上の指が触れると click が出ないことがあるので、タッチは touchend で受ける。
+  // preventDefault で click を止めて 2 回押されないようにする。
+  // pointerType では分けない。Apple Pencil は pen でも TouchEvent を出す
+  button.addEventListener('touchend', (event) => {
+    event.preventDefault();
+    const { clientX, clientY } = event.changedTouches[0];
+    const under = document.elementFromPoint(clientX, clientY);
     if (under && button.contains(under)) spec.press();
   });
   return button;

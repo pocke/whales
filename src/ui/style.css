@@ -145,7 +145,8 @@ body {
 
 body {
   height: 100dvh;
-  touch-action: manipulation;
+  /* manipulation はピンチ拡大を許す。拡大すると touch-action: none の画面上では戻せない */
+  touch-action: pan-x pan-y;
 }
 
 body[data-input='touch'] {
@@ -219,6 +220,7 @@ body[data-input='touch'] #toolbar button {
   grid-auto-flow: column;
   grid-template-rows: repeat(2, auto);
   gap: 0.6rem;
+  pointer-events: none;
 }
 
 #pad-left {
@@ -233,6 +235,13 @@ body[data-input='touch'] #toolbar button {
 .pad button {
   width: 4.25rem;
   height: 4.25rem;
+  pointer-events: auto;
+}
+
+/* ブラウザの文字サイズを小さくしても、指で押せる大きさを保つ */
+#play-buttons button {
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .pad span {
@@ -253,6 +262,15 @@ body[data-input='touch'] #hud {
   max-width: calc(100vw - 2rem);
   box-sizing: border-box;
   background: rgb(253 249 238 / 0.8);
+}
+
+/* 横長の画面では、左右のボタンの間に置く */
+@media (orientation: landscape) {
+  body[data-input='touch'] #hud {
+    bottom: max(0.6rem, env(safe-area-inset-bottom));
+    max-width: calc(100vw - 2 * (6rem + max(env(safe-area-inset-left), env(safe-area-inset-right))));
+    font-size: 0.85rem;
+  }
 }
 
 /* 縦長の画面は空が広いので、クジラに重ならない上側に置く。上の 2 段はボタンの列のために空ける */
@@ -292,12 +310,6 @@ body[data-input='touch'] #hud {
 
   h1 {
     font-size: 2rem;
-  }
-
-  /* 横向きの端末では、左右のボタンの間に置く */
-  body[data-input='touch'] #hud {
-    bottom: max(0.6rem, env(safe-area-inset-bottom));
-    font-size: 0.85rem;
   }
 
   #title p {
