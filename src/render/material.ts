@@ -6,6 +6,8 @@ import { causticTexture, waterPalette } from './waterAssets';
 
 export type Lighting = ReturnType<typeof createLighting>;
 
+export const SEA_GLOW_SPOTS = 24;
+
 /** 値の更新と skyTex の用意は createSky がする */
 export function createLighting(style: StyleId = 'pictureBook') {
   const realistic = style === 'realistic';
@@ -19,6 +21,20 @@ export function createLighting(style: StyleId = 'pictureBook') {
     fogParams: { value: new THREE.Vector2(1 / (realistic ? 30_000 : 12_000), 0) },
     cameraCloud: { value: 0 },
     cloudFogColor: { value: new THREE.Color() },
+    mist: { value: new THREE.Vector2(0, 0.01) },
+    /** 雲に覆われて、太陽の円盤と照り返しが隠れる度合い */
+    sunVeil: { value: 0 },
+    /** 海面の波紋を作る雨の強さ */
+    rainRipple: { value: 0 },
+    /** xy: オーロラの方角, z: 明るさ */
+    auroraShine: { value: new THREE.Vector3(0, -1, 0) },
+    /** 夜光虫が光る暗さ */
+    seaDarkness: { value: 0 },
+    /** 海に触れた跡。xy: 原点からの相対座標, z: 半径, w: 明るさ */
+    seaGlow: { value: Array.from({ length: SEA_GLOW_SPOTS }, () => new THREE.Vector4()) },
+    seaGlowCount: { value: 0 },
+    /** seaGlow を全部含む円。xy: 中心, z: 半径 */
+    seaGlowBounds: { value: new THREE.Vector3() },
     waterLevel: { value: 0 },
     waterTime: { value: 0 },
     causticMap: { value: causticTexture() },

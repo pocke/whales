@@ -35,12 +35,12 @@ export function createPictureBook(
   const rings = createRings(lighting, style);
   const terrain = createTerrainView(lighting, style, terrainSource);
   const sky = createSky(lighting, style);
-  const clouds = createClouds(lighting, style);
+  const clouds = createClouds(lighting, style, sky.overlay);
   const underwater = createUnderwater(lighting, style, water.items);
   const splash = createSplash(lighting, style, water.fx);
   /** 裂け目の面で切って描く物。裂け目の奥にある分は、窓の外からも見える */
   const clipped = new THREE.Group().add(whales.object, spouts.object, splash.object, rings.object);
-  scene.add(sky.mesh, terrain.object, underwater.object, clouds.object, clipped);
+  scene.add(sky.object, terrain.object, underwater.object, clouds.object, clipped);
 
   const own = createInstance(player());
   const instances = new WeakMap<Npc, WhaleInstance>();
@@ -58,7 +58,7 @@ export function createPictureBook(
     composite: clouds.composite,
     restart: clouds.restart,
     warmUp: clouds.warmUp,
-    warmUpTargets: () => whales.warmUpTargets().add(spouts.warmUpTarget(), rings.warmUpTarget(), splash.warmUpTarget(), ...underwater.warmUpTargets()),
+    warmUpTargets: () => whales.warmUpTargets().add(spouts.warmUpTarget(), rings.warmUpTarget(), splash.warmUpTarget(), ...underwater.warmUpTargets(), ...sky.warmUpTargets()),
     preload: () => whales.preload(),
     update(state: World, herd: Herd, camera: THREE.Camera) {
       own.individual = player();
@@ -78,7 +78,7 @@ export function createPictureBook(
       underwater.update(state, camera);
       rings.draw(chorus.rings, herd.time, state.origin, camera.position);
       terrain.update(state);
-      sky.update(state);
+      sky.update(state, herd);
       clouds.update(state);
     },
   };

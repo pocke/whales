@@ -13,7 +13,12 @@ vec3 direction() {
 
 const UNIFORMS = /* glsl */ `
 uniform vec3 trueSun, moonDir;
-uniform float dusk, night, morning;`;
+uniform float dusk, night, morning, overcast;
+
+vec3 cloudOver(vec3 color) {
+  float luma = dot(color, vec3(.3, .6, .1));
+  return mix(color, vec3(.8, .89, 1.) * luma * .52, overcast * .92);
+}`;
 
 const PAINTED = /* glsl */ `
 ${UNIFORMS}
@@ -57,7 +62,7 @@ void main() {
   float m = max(0., dot(d, trueSun));
   vec3 glow = lin(mix(vec3(1., .97, .8), vec3(1., .66, .36), dusk)) * (pow(m, 12.) * (.12 + .2 * dusk) + pow(m, 90.) * .25);
   float moonGlow = pow(max(0., dot(d, moonDir)), 40.) * .08 * night * smoothstep(-.05, .1, moonDir.y);
-  outColor = vec4(lin(g) + glow * smoothstep(-.16, .02, trueSun.y) + vec3(.35, .5, .9) * moonGlow, 1);
+  outColor = vec4(cloudOver(lin(g) + glow * smoothstep(-.16, .02, trueSun.y) * (1. - overcast) + vec3(.35, .5, .9) * moonGlow), 1);
 }`;
 
 // Rayleigh 散乱と Mie 散乱の一回散乱
@@ -116,7 +121,7 @@ void main() {
   // 一回散乱では薄明の空が実際より暗いので、青みを足す
   color += mix(vec3(.05, .065, .13), vec3(.018, .03, .085), up) * smoothstep(.2, -.02, elevation) * (1. - night);
   color += vec3(.10, .15, .30) * pow(max(0., dot(d, moonDir)), 40.) * .35 * night * smoothstep(-.05, .1, moonDir.y);
-  outColor = vec4(color, 1);
+  outColor = vec4(cloudOver(color), 1);
 }`;
 
 export function skyBakeSource(style: StyleId) {

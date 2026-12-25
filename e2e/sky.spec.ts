@@ -39,6 +39,33 @@ for (const [number, style] of STYLES.entries()) {
   });
 }
 
+for (const [number, style] of STYLES.entries()) {
+  test(`compiles the shaders for rain, mist, the aurora and shooting stars in the ${style} style`, async ({ page }) => {
+    await play(page, `?style=${number}&weather=rain`);
+    await play(page, `?style=${number}&weather=fog`);
+    await play(page, `?style=${number}&debug&weather=rainbow&time=17`);
+    await play(page, `?style=${number}&debug&weather=clear&time=0&aurora`);
+    await page.locator('#open-menu').click();
+    await page.locator('#debug-meteor').click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('body')).toHaveAttribute('data-screen', 'playing');
+    // 流れ星はメニューを閉じてから 1 秒ほどで消える
+    await page.waitForTimeout(300);
+    if (style === 'realistic') await cloudsDrawn(page);
+  });
+}
+
+test('keeps the weather chosen in the settings', async ({ page }) => {
+  await play(page, '?debug');
+  await page.locator('#open-menu').click();
+  await page.locator('#menu-settings').click();
+  await page.getByRole('button', { name: /^(雨|Rain)$/ }).click();
+  await page.reload();
+  await page.locator('#start').click();
+  await expect(page.locator('body')).toHaveAttribute('data-screen', 'playing');
+  await expect.poll(() => page.evaluate('window.whales.world.weather.rain')).toBe(1);
+});
+
 test('draws the realistic clouds with a logarithmic depth buffer', async ({ page }) => {
   await page.addInitScript(() => {
     const prototype = WebGL2RenderingContext.prototype;
@@ -49,7 +76,7 @@ test('draws the realistic clouds with a logarithmic depth buffer', async ({ page
       },
     });
   });
-  await play(page, '?style=3');
+  await play(page, '?style=3&weather=rain');
   await cloudsDrawn(page);
   await expect(page.locator('body')).toHaveAttribute('data-depth', 'logarithmic');
 });

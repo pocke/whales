@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { PATTERN_PERIOD, WAVES, wavePhase } from '../sim/terrainWaves';
 import { SAMPLES, TEXELS } from '../sim/terrainChunk';
 import { COMMON } from './glsl';
-import { shader } from './material';
+import { SEA_GLOW_SPOTS, shader } from './material';
 import { styleDefines, type StyleId } from './style';
 import { CHUNK_VERTEX, chunkGrid, createBatch, type TerrainUniforms } from './terrainBatch';
 import type { TerrainSource } from './terrainSource';
@@ -46,6 +46,10 @@ uniform sampler2DArray heightMap;
 uniform sampler2D detailMap;
 uniform vec2 patternOffset;
 uniform float time;
+uniform float rainRipple, seaDarkness, sunVeil;
+uniform vec3 auroraShine, seaGlowBounds;
+uniform vec4 seaGlow[${SEA_GLOW_SPOTS}];
+uniform int seaGlowCount;
 in vec3 vWorld;
 in vec2 vTexel;
 flat in int vLayer;
@@ -56,8 +60,67 @@ vec2 ripple(vec2 p, float period, vec2 speed) {
   return texture(detailMap, (p + speed * time) / period).ba - .5;
 }
 
+/**
+ * 升目ごとに 1 つ、広がって消える輪を置く。cell は PATTERN_PERIOD を割り切る長さにする。
+ * footprint は 1 画素が覆う長さ。分岐の中では微分が定まらないので、呼ぶ側で求める
+ */
+float ripples(vec2 p, float cell, float speed, float footprint) {
+  float blur = footprint / cell;
+  vec2 q = p / cell;
+  ivec2 id = ivec2(floor(q)) & ivec2(int(${PATTERN_PERIOD}. / cell) - 1);
+  float h = hash2(id);
+  float phase = fract(time * speed + h);
+  vec2 c = fract(q) - .5 - (vec2(hash2(id + 31), hash2(id.yx + 57)) - .5) * .2;
+#if STYLE == 1
+  float r = max(abs(c.x), abs(c.y)) * .5 + (abs(c.x) + abs(c.y)) * .5;
+#else
+  float r = length(c);
+#endif
+  float width = max(STYLE == 2 ? .07 : .035, blur);
+  float size = hash2(id + 89);
+  if (size < .3) return 0.;
+  return (1. - smoothstep(0., width, abs(r - phase * (.12 + .26 * size)))) * (1. - phase) * min(1., .05 / blur);
+}
+
+/** 夜光虫の青い光。surf は波打ち際の泡の濃さ */
+vec3 seaLight(vec2 p, float surf, float dist) {
+  float glow = surf * .55;
+  if (distance(vWorld.xz, seaGlowBounds.xy) < seaGlowBounds.z) {
+    for (int i = 0; i < seaGlowCount; i++) {
+      vec4 spot = seaGlow[i];
+      vec2 d = (vWorld.xz - spot.xy) / spot.z;
+      // 遠くの跡は地平線に強い筋になるので薄める
+      glow += spot.w * exp(-dot(d, d) * 2.2) * (1. - smoothstep(400., 1600., dist));
+    }
+  }
+  // 群れの跡が重なると模様のないべた塗りになるので、頭打ちにする
+  glow = min(glow, 1.);
+  if (glow < .004) return vec3(0.);
+  // 粒の光は升目の中で明滅させる。遠くは粒が 1 画素より細かくなるので、ならす
+  float cell = STYLE == 3 ? .5 : STYLE == 1 ? 2. : 1.;
+  vec2 q = p / cell;
+  ivec2 id = ivec2(floor(q)) & ivec2(int(${PATTERN_PERIOD}. / cell) - 1);
+  float spark = step(STYLE == 3 ? .9 : .93, hash2(id)) * (.5 + .5 * sin(time * 3. + 40. * hash2(id.yx)));
+  vec2 inCell = fract(q) - .5;
+#if STYLE == 1
+  spark *= step(abs(inCell.x) + abs(inCell.y), .42);
+#else
+  spark *= 1. - smoothstep(STYLE == 2 ? .1 : .25, .45, length(inCell));
+#endif
+  spark *= 1. - smoothstep(40., 260., dist);
+  float swirl = texture(detailMap, (p + time * vec2(1.5, .8)) / 64.).g;
+  float body = glow * (.45 + 1.1 * swirl);
+#if STYLE == 0
+  body = mix(body, floor(min(body, 1.) * 3. + .5) / 3., .5);
+#elif STYLE == 1
+  body = floor(min(body, 1.) * 4. + .5) / 4.;
+#endif
+  vec3 color = vec3(.02, .42, .72) * body + vec3(.35, .95, 1.) * spark * min(glow * 2., 1.);
+  return color * seaDarkness * (STYLE == 3 ? .9 : .8);
+}
+
 /** 水中から見上げた海面。真上の円の中にだけ空が見え、その外は水の底を映す (スネルの窓) */
-vec3 fromBelow(vec3 view, vec2 p, float dist) {
+vec3 fromBelow(vec3 view, vec2 p, float dist, float footprint) {
   vec2 slope = ripple(p, 16., vec2(1.3, .9)) * .3 * exp(-dist / 120.) + ripple(p.yx, 64., vec2(-1.6, 1.2)) * .22 * exp(-dist / 600.);
 #if STYLE == 1
   // 三角形の升目ごとに平らにする
@@ -69,17 +132,25 @@ vec3 fromBelow(vec3 view, vec2 p, float dist) {
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
   vec3 out_ = refract(view, -n, 1.333);
   vec3 mirrored = waterColor(reflect(view, -n)) * .85;
-  if (dot(out_, out_) < .5) return mirrored;
-  float edge = smoothstep(.0, STYLE == 1 ? .6 : .35, out_.y);
-  vec3 sky = skyColor(out_);
-  float toward = max(dot(out_, sunDir), 0.);
-  sky += sunColor * (pow(toward, 900.) * 9. + pow(toward, 60.) * .5) * (1. - cloudCover(vWorld));
-  sky *= 1. - .35 * cloudCover(vWorld);
+  vec3 color = mirrored;
+  // 全反射する向きには空が映らない
+  if (dot(out_, out_) >= .5) {
+    float edge = smoothstep(.0, STYLE == 1 ? .6 : .35, out_.y);
+    vec3 sky = skyColor(out_);
+    float toward = max(dot(out_, sunDir), 0.);
+    sky += sunColor * (pow(toward, 900.) * 9. + pow(toward, 60.) * .5) * (1. - cloudCover(vWorld));
+    sky *= 1. - .35 * cloudCover(vWorld);
 #if STYLE == 0 || STYLE == 2
-  // 窓の縁に、明るい輪を描く
-  sky += waterBright * waterLight() * (1. - smoothstep(.02, .12, abs(out_.y - .12))) * (STYLE == 0 ? .5 : .3);
+    // 窓の縁に、明るい輪を描く
+    sky += waterBright * waterLight() * (1. - smoothstep(.02, .12, abs(out_.y - .12))) * (STYLE == 0 ? .5 : .3);
 #endif
-  return mix(mirrored, sky, edge);
+    color = mix(mirrored, sky, edge);
+  }
+  if (rainRipple > 0. && dist < 220.) {
+    float rings = ripples(p, 4., 1.3, footprint) + ripples(p + 3.7, 2., 1.7, footprint);
+    color += waterBright * waterLight() * min(rings, 1.) * rainRipple * (1. - smoothstep(100., 220., dist));
+  }
+  return color;
 }
 
 void main() {
@@ -88,6 +159,7 @@ void main() {
   float dist = length(toEye);
   vec3 V = toEye / dist;
   vec2 p = vWorld.xz + patternOffset;
+  float footprint = max(fwidth(p.x), fwidth(p.y));
   vec3 bed = texture(heightMap, vec3((vTexel + .5) / ${SAMPLES}., float(vLayer))).rgb;
   float h = bed.r;
 
@@ -112,7 +184,7 @@ void main() {
 #endif
 
   if (underwaterPixel(vWorld)) {
-    outColor = vec4(applyWater(fromBelow(-V, p, dist), vWorld), 1);
+    outColor = vec4(applyWater(fromBelow(-V, p, dist, footprint) + (seaDarkness > 0. ? seaLight(p, 0., dist) * .7 : vec3(0)), vWorld), 1);
     return;
   }
   // 水面より少し下のカメラでも、水面より上の画素には海面の表を描く
@@ -137,7 +209,7 @@ void main() {
   float cover = cloudCover(vWorld);
   float lit = 1. - cover * cloudShadowFrame.w;
   // 映り込みは雲に隠れると消える。太陽が低いと影の位置が実際の雲からずれるので、影の濃さと一緒に弱める
-  float unclouded = 1. - cover * min(cloudShadowFrame.w * 2., 1.);
+  float unclouded = (1. - cover * min(cloudShadowFrame.w * 2., 1.)) * (1. - sunVeil);
   vec3 color = mix(shallow, deep, depth) * (sunColor * max(sunDir.y, .15) * .7 * lit + ambientColor * .8);
 
   vec3 R = reflect(-V, n);
@@ -159,6 +231,19 @@ void main() {
 #endif
 #endif
 
+  if (auroraShine.z > 0.) {
+    vec2 heading = normalize(R.xz + 1e-5);
+    float facing = smoothstep(.1, .95, dot(heading, auroraShine.xy));
+    float side = dot(heading, vec2(-auroraShine.y, auroraShine.x));
+    float streak = .6 + .4 * sin(side * 23. + sin(side * 7. + time * .35) * 2.);
+    color += vec3(.02, .19, .13) * facing * streak * auroraShine.z * (.12 + fresnel * .6);
+  }
+  if (rainRipple > 0. && dist < 420.) {
+    float rings = ripples(p, STYLE == 3 ? 4. : 8., 1.3, footprint) + ripples(p + 3.7, STYLE == 3 ? 2. : 8., 1.7, footprint);
+    vec3 splash = (sunColor * .5 + ambientColor) * (STYLE == 3 ? .5 : .9);
+    color = mix(color, splash, min(rings, 1.) * rainRipple * .65 * (1. - smoothstep(220., 420., dist)));
+  }
+
   // 波打ち際の泡。遠浅でも幅が広がらないように、深さを海底の傾きで割って岸までの距離にする
   float incline = length(bed.gb) / sqrt(max(1. - dot(bed.gb, bed.gb), .1));
   float offshore = -h / max(incline, .04);
@@ -170,6 +255,8 @@ void main() {
 #else
   color = mix(color, vec3(.95) * (sunColor * .9 * lit + ambientColor), surf * (STYLE == 1 ? .6 : .85));
 #endif
+
+  if (seaDarkness > 0.) color += seaLight(p, surf, dist);
 
   outColor = vec4(applyFog(color, vWorld), 1);
 }`;

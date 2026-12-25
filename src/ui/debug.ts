@@ -1,7 +1,12 @@
-// ?debug で出す時刻のパネル。メニューの中に置く
-import { formatHour, MAX_SPEED, parseHour, setHour, setSpeed, type Clock } from '../sim/time';
+// ?debug で出す時刻と天気のパネル。メニューの中に置く
+import { forwardVector } from '../sim/flight';
+import { summonAurora, summonShootingStar } from '../sim/nightSky';
+import { formatHour, MAX_SPEED, parseHour, setHour, setSpeed } from '../sim/time';
+import { WEATHER_KINDS, type WeatherMode } from '../sim/weather';
+import { refreshWeather, type World } from '../sim/world';
 
-export function createDebugPanel(clock: Clock, changed: () => void) {
+export function createDebugPanel(world: World, changed: () => void) {
+  const { clock } = world;
   const panel = document.createElement('div');
   panel.id = 'debug';
   panel.innerHTML = `
@@ -11,6 +16,11 @@ export function createDebugPanel(clock: Clock, changed: () => void) {
       <input id="debug-time" type="time" aria-label="time of day" />
       <label>speed <input id="debug-speed" type="number" min="0" max="${MAX_SPEED}" step="1" style="width: 5em" /></label>
       <button id="debug-stop" type="button">stop</button>
+    </p>
+    <p>
+      <label>weather <select id="debug-weather">${['', 'auto', ...WEATHER_KINDS].map((kind) => `<option value="${kind}">${kind || 'setting'}</option>`).join('')}</select></label>
+      <button id="debug-aurora" type="button">aurora</button>
+      <button id="debug-meteor" type="button">meteor</button>
     </p>`;
   document.querySelector('#menu .panel')!.append(panel);
   const input = (id: string) => panel.querySelector<HTMLInputElement>(`#${id}`)!;
@@ -21,8 +31,23 @@ export function createDebugPanel(clock: Clock, changed: () => void) {
   slider.style.width = '100%';
 
   let resumeSpeed = 1;
+  const weather = panel.querySelector<HTMLSelectElement>('#debug-weather')!;
+  weather.addEventListener('change', () => {
+    world.weather.override = (weather.value || null) as WeatherMode | null;
+    refreshWeather(world);
+    changed();
+  });
+  // 呼んだものは、泳ぎに戻ると現れる
+  panel.querySelector('#debug-aurora')!.addEventListener('click', () => {
+    summonAurora(world.sky, forwardVector(world.whale.yaw, 0), 1);
+  });
+  panel.querySelector('#debug-meteor')!.addEventListener('click', () => {
+    const ahead = forwardVector(world.whale.yaw, 0.5);
+    summonShootingStar(world.sky, ahead);
+  });
 
   function sync() {
+    weather.value = world.weather.override ?? '';
     if (document.activeElement !== slider) slider.value = String(clock.hour);
     if (document.activeElement !== time) time.value = formatHour(clock.hour);
     if (document.activeElement !== speed) speed.value = String(clock.speed);

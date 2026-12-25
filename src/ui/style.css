@@ -362,6 +362,11 @@ body[data-input='touch'] #hud {
   border: 0;
 }
 
+.setting.choice {
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
 .setting.range span {
   flex: 0 0 7.5rem;
 }

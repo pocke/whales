@@ -1,6 +1,7 @@
 import { STYLES, type StyleId } from '../render/style';
 import { clamp } from '../sim/math';
 import { MAX_SPEED, parseHour } from '../sim/time';
+import { WEATHER_KINDS } from '../sim/weather';
 
 /** これより遠いと雲のます目の番号を数えられなくなる */
 const MAX_COORDINATE = 1e7;
@@ -14,8 +15,11 @@ export function parseOptions(search: string) {
   };
   const at = debug ? params.get('at')?.split(',').map(Number) : undefined;
   const speed = number('speed');
+  const weather = params.get('weather');
   return {
     debug,
+    weather: ([...WEATHER_KINDS, 'auto', 'rainbow'] as const).find((kind) => kind === weather) ?? null,
+    aurora: debug && params.has('aurora'),
     style: STYLES[Number(params.get('style') ?? 0)] ?? ('pictureBook' as StyleId),
     hour: debug ? parseHour(params.get('time') ?? '') : null,
     speed: speed !== null && speed >= 0 ? Math.min(speed, MAX_SPEED) : null,

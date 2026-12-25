@@ -27,3 +27,19 @@ describe('ambienceLevels', () => {
     expect(levels({ hour: 0 }).windFrequency).toBeGreaterThan(levels({}).windFrequency * 0.7);
   });
 });
+
+describe('rain', () => {
+  const rainy = (change: Partial<typeof state> & { rain?: number }) => ambienceLevels({ ...state, rain: 1, ...change });
+
+  it('grows with the rain and is silent when dry', () => {
+    expect(levels({}).rainGain).toBe(0);
+    expect(rainy({ rain: 0.5 }).rainGain).toBeGreaterThan(0);
+    expect(rainy({ rain: 0.5 }).rainGain).toBeLessThan(rainy({}).rainGain);
+    expect(rainy({}).patterGain).toBeGreaterThan(0);
+  });
+
+  it('is faint underwater and inside clouds', () => {
+    expect(rainy({ underwater: true }).rainGain).toBeLessThan(rainy({}).rainGain * 0.3);
+    expect(rainy({ cloud: 1 }).rainGain).toBeLessThan(rainy({}).rainGain * 0.5);
+  });
+});

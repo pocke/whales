@@ -27,7 +27,8 @@ import { setHour } from './sim/time';
 import { cameraFloorAt } from './sim/water';
 import { createWaterStage, stepWaterStage } from './sim/waterStage';
 import { waveHeight } from './sim/terrainWaves';
-import { cloudDensityAt, createWorld, stepWorld } from './sim/world';
+import { chooseWeather, rainAt } from './sim/weather';
+import { applyWeatherOptions, cloudDensityAt, createWorld, stepWorld, wakeHerd } from './sim/world';
 import { createAutoCruise } from './ui/autoCruise';
 import { loadStyle, saveStyle, styleOfKey } from './styleChoice';
 import { createDebugPanel } from './ui/debug';
@@ -44,7 +45,8 @@ const terrain = createTerrain(Number(query.get('world') ?? 1));
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const storage = () => window.localStorage;
 const options = parseOptions(location.search);
-const world = createWorld();
+// デバッグ中は、天気と夜の並びを毎回同じにする
+const world = createWorld(Number(query.get('sky') ?? (options.debug ? 0 : Date.now())));
 const style = loadStyle(storage, query.get('style'));
 let stage: ReturnType<typeof createStyleStage> | undefined;
 function requestStyle(next: StyleId) {
@@ -69,6 +71,7 @@ const water = createWaterStage(seabed);
 if (options.hour !== null) setHour(world.clock, options.hour);
 if (options.speed !== null) world.clock.speed = options.speed;
 if (options.pitch !== null) world.whale.pitch = world.whale.targetPitch = options.pitch;
+applyWeatherOptions(world, options);
 const camera = createCamera(world.whale, cameraScaleFor(SPECIES[player.species].length));
 const herd = createHerd(Number(query.get('herd') ?? Date.now()));
 const surroundings = createSurroundings(player.length, player.species);
@@ -152,6 +155,7 @@ const dispatch = (event: ScreenEvent) => {
 
 const settings = createSettings(storage);
 settings.subscribe((values) => {
+  chooseWeather(world.weather, values.weather);
   audio.setVolumes(values);
   audio.setMuted(values.muted);
 });
@@ -264,7 +268,7 @@ function start() {
   document.body.dataset.depth = renderer.depthMode;
   const terrainSource = createTerrainSource(terrain, renderer.maxTextureLayers);
   let settling = 0;
-  if (options.debug) debugPanel = createDebugPanel(world.clock, () => (needsRender = true));
+  if (options.debug) debugPanel = createDebugPanel(world, () => (needsRender = true));
   const resize = () => {
     renderer.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 1.5));
     needsRender = true;
@@ -356,6 +360,7 @@ function start() {
       stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);
+      wakeHerd(world, herd, floor);
       stepChorus(chorus, herd, surroundings, dt);
       relayVoices(chorus.sounds, dt);
       world.whale.position.x += herd.nudge.x;
@@ -390,6 +395,7 @@ function start() {
       cloud: cloudDensityAt(world, whale.position),
       underwater: y < waveHeight(x + origin.x, z + origin.z, world.time),
       hour: world.clock.hour,
+      rain: rainAt(world.weather.rain, whale.position.y - SEA_LEVEL),
       listener: { position: { x: x + origin.x, y, z: z + origin.z }, yaw: camera.yaw + camera.lookYaw },
     });
     photo.step(dt);
