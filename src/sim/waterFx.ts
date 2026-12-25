@@ -12,6 +12,8 @@ export interface Body {
   yaw: number;
   pitch: number;
   speed: number;
+  /** 体の濃さ。現れる途中と消える途中は 1 より小さい */
+  opacity?: number;
 }
 
 /** 体が水面を横切っている場所。水の盛り上がりを描く */
@@ -62,6 +64,7 @@ const DRIP_SECONDS = 4;
 const DRIP_INTERVAL = 0.25;
 /** 体の太さの半径。体長との比 */
 const GIRTH = 0.1;
+const LEVEL_SLOPE = 0.1;
 
 export function surfaceCrossing(body: Body): Crossing | null {
   const radius = body.length * GIRTH;
@@ -69,7 +72,8 @@ export function surfaceCrossing(body: Body): Crossing | null {
   const slope = Math.sin(body.pitch);
   const reach = Math.abs(slope) * half + radius;
   if (Math.abs(body.y) >= reach) return null;
-  const along = Math.abs(slope) > 0.05 ? clamp(-body.y / slope, -half, half) : 0;
+  // -y / slope は水平の前後で符号ごと跳ぶので、水平に近づくと 0 へ寄せる
+  const along = clamp((-body.y * slope) / (slope ** 2 + LEVEL_SLOPE ** 2), -half, half);
   const forward = along * Math.cos(body.pitch);
   return {
     id: body.id,
@@ -79,7 +83,7 @@ export function surfaceCrossing(body: Body): Crossing | null {
     long: clamp(radius / Math.max(Math.abs(slope), 0.01), radius, body.length * 0.35),
     wide: radius,
     churn: clamp(body.speed / 20, 0.15, 1),
-    opacity: 1 - (body.y / reach) ** 2,
+    opacity: (1 - (body.y / reach) ** 2) * (body.opacity ?? 1),
   };
 }
 

@@ -64,8 +64,21 @@ describe('surfaceCrossing', () => {
 
   it('is where the axis of a tilted body meets the surface', () => {
     const crossing = surfaceCrossing(pitched(-3, Math.PI / 4))!;
-    expect(crossing.x).toBeCloseTo(13);
+    expect(crossing.x).toBeCloseTo(13, 0);
     expect(crossing.z).toBeCloseTo(-5);
+  });
+
+  it('moves smoothly while the body levels out', () => {
+    let previous = surfaceCrossing(pitched(0.65, -0.2))!.x;
+    for (let pitch = -0.2; pitch <= 0.2; pitch += 0.002) {
+      const { x } = surfaceCrossing(pitched(0.65, pitch))!;
+      expect(Math.abs(x - previous)).toBeLessThan(0.2);
+      previous = x;
+    }
+  });
+
+  it('is as faint as the whale is', () => {
+    expect(surfaceCrossing({ ...body(0), opacity: 0.25 })!.opacity).toBeCloseTo(0.25);
   });
 
   it('is longer for a body lying flat than for one standing upright', () => {
@@ -104,6 +117,15 @@ describe('stepWaterStage', () => {
   it('plays the sound of diving on the way in and of breaching on the way out', () => {
     expect(run([1, -1], -14)).toEqual(['dive']);
     expect(run([-1, 1], 12)).toEqual(['breach']);
+  });
+
+  it('cuts the surface where the body is drawn, which tips with the way it really moves', () => {
+    const stage = createWaterStage();
+    const world = createWorld();
+    Object.assign(world.whale, { yaw: 0, pitch: 0, speed: 8, verticalSpeed: 8 });
+    world.whale.position.y = -2;
+    stepWaterStage(stage, world, createHerd(1), 14, 1 / 60);
+    expect(stage.fx.collars[0].x).toBeGreaterThan(world.whale.position.x + world.origin.x + 2);
   });
 
   it('tells the whale how long it is, so that longer bodies jump higher', () => {

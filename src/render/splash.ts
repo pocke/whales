@@ -53,10 +53,11 @@ out float vAlpha, vShape, vSeed, vAge;
 void main() {
   int i = int(particle), seed = int(iForm.w);
   float h1 = hash2(ivec2(i, seed)), h2 = hash2(ivec2(i + 101, seed)), h3 = hash2(ivec2(i + 211, seed)), h4 = hash2(ivec2(i + 307, seed));
+  // 角度と同じ乱数で大きさを決めると、大きい粒が一方向に固まる
+  float h5 = hash2(ivec2(i + 409, seed));
   float size = iForm.x, power = iForm.y, kind = iForm.z;
   float t = iPlace.w;
   float root = sqrt(size);
-  // しぶきは、王冠の指の先にまとまる
   float angle = (floor(h1 * 11.) + .5 + (h4 - .5) * 1.7) / 11. * 6.2832 + iForm.w;
   vec2 around = vec2(cos(angle), sin(angle));
   vec3 center = iPlace.xyz, velocity = vec3(0.);
@@ -65,7 +66,6 @@ void main() {
   vAge = t;
   bool flat_ = false;
   if (kind > 1.5) {
-    // 体から落ちる滴。強さは時間とともに下がるので、数が減っていく
     if (float(i) < 22. * power) {
       velocity = vec3(0., -12. * t - h3 * 2., 0.);
       center += vec3(around.x, 0., around.y) * size * .22 * sqrt(h2) - vec3(0., size * .08 * h4 + 6. * t * t + h3 * 2. * t, 0.);
@@ -83,18 +83,17 @@ void main() {
     float travel = (1. - exp(-drag * l)) / drag;
     center.xz += around * (size * (column ? .03 * h3 : .1 + .1 * h3) + out_ * travel);
     center.y += up * l - 4.9 * l * l;
-    velocity = vec3(around.x * out_ * exp(-drag * l), up - 9.8 * l, around.y * out_ * exp(-drag * l)).xyz;
-    float big = h1 * h1 * h1;
-    radius = (.035 + .34 * big * big + .08 * h1) * (.55 + size * .045) * (.7 + .5 * power) * (1. - .5 * smoothstep(.4, 1.8, l));
+    velocity = vec3(around.x * out_ * exp(-drag * l), up - 9.8 * l, around.y * out_ * exp(-drag * l));
+    float big = h5 * h5 * h5;
+    radius = (.035 + .34 * big * big + .08 * h5) * (.55 + size * .045) * (.7 + .5 * power) * (1. - .5 * smoothstep(.4, 1.8, l));
     alpha = step(0., life) * (1. - smoothstep(.7 + .9 * h3, 1.4 + 1.1 * h3, l));
   } else if (i < ${DROPS + MIST}) {
-    // 霧のような細かいしぶき。ゆっくり漂って薄れる
     float life = t - .1 - .3 * h4;
     float l = max(life, 0.);
     float travel = 1. - exp(-l * 1.4);
     center.xz += around * size * (.08 + .28 * h3 * travel * (.5 + power));
     center.y += root * (.4 + 1.7 * power) * (.2 + h2) * travel * 1.6 - .5 * l * l;
-    radius = size * (.025 + .035 * power) * (.5 + h1) * (1. + 1.3 * travel);
+    radius = size * (.025 + .035 * power) * (.5 + h5) * (1. + 1.3 * travel);
     alpha = step(0., life) * (.25 + .25 * power) * (1. - smoothstep(.4, 2.4, l));
     vShape = 1.;
   } else if (i < ${DROPS + MIST + PATCHES}) {
@@ -104,7 +103,8 @@ void main() {
     bool below = cameraPosition.y < waterLevel;
     // 波の山より上。下から見るときは、波の谷より下
     center.y = below ? waterLevel - .65 : .66 + .04 * n;
-    radius = n < .5 ? size * (.3 + .25 * power) + 2.2 * sqrt(max(life, 0.)) : size * .25 + (2.6 + 3. * power) * max(life, 0.);
+    radius = n < .5 ? size * (.3 + .25 * power) + .6 * sqrt(size * max(life, 0.)) : size * .25 + (.7 + .8 * power) * root * max(life, 0.);
+    radius *= 1.25;
     alpha = step(0., life) * (1. - smoothstep(1.2, ${SPLASH_LIFE}. - n * .5 - .4, life)) * (.4 + .6 * power) * (below ? .55 : 1.);
     vShape = n < .5 ? 2. : 3.;
     vAge = max(life, 0.);
@@ -114,16 +114,15 @@ void main() {
     center.xz += around * size * (.04 + .22 * h4) * (1. + .15 * t);
     center.x += sin(t * 3. + h1 * 6.) * .2;
     center.y = min(-depth * smoothstep(0., .5, t) - .3 + rise, -.3);
-    float big = h1 * h1 * h1;
+    float big = h5 * h5 * h5;
     radius = .04 + .26 * big * min(size / 10., 1.5);
     alpha = (1. - smoothstep(2., 4.5, t)) * step(center.y, -.35);
     vShape = 4.;
   } else {
-    // 水の中の、細かい泡の雲
     float depth = size * (.06 + .4 * h2) * (.3 + power) * (kind < .5 ? 1. : .4);
     center.xz += around * size * (.02 + .14 * h4) * (1. + .5 * t);
     center.y = min(-depth * smoothstep(0., .45, t) + .5 * t, -.6);
-    radius = size * (.07 + .09 * h1) * (.4 + power) * (1. + .5 * t);
+    radius = size * (.07 + .09 * h5) * (.4 + power) * (1. + .5 * t);
     alpha = (1. - smoothstep(.8, 3.2, t)) * .7;
     vShape = 5.;
   }
@@ -138,14 +137,12 @@ void main() {
     radius = max(radius, distance_ * .0011);
     vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
     vec3 top = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
-    // 速い滴は、進む向きに伸ばす
     vec2 motion = vec2(dot(velocity, right), dot(velocity, top));
     float speed = length(motion);
     vec2 axis = speed > .5 ? motion / speed : vec2(0., 1.);
     float stretch = vShape < .5 ? min(speed * .028, radius * 7.) : 0.;
     vec2 offset = axis * corner.x * (radius + stretch) + vec2(-axis.y, axis.x) * corner.y * radius;
     world += right * offset.x + top * offset.y;
-    // 伸びた分だけ、薄くする
     if (vShape < .5) alpha *= mix(1., .7, stretch / (radius * 7.));
     vMeters = corner * radius;
   }
@@ -205,31 +202,32 @@ void main() {
     alpha *= smoothstep(0., 1.5, vWorld.y);
   } else if (vShape < 3.5) {
     float a = atan(vUv.y, vUv.x);
-    float edge = 1. + (ringNoise(a, 2.6, vSeed * 30.) - .5) * .7 + (ringNoise(a, 9., vSeed * 7.) - .5) * .25;
+    float edge = 1. + (ringNoise(a, 2.6, vSeed * 30.) - .5) * .45 + (ringNoise(a, 9., vSeed * 7.) - .5) * .2;
     float r = d * edge;
     vec2 p = foamPoint(vMeters);
     float fine = noise3(vec3(p * 1.7, vAge * .35 + vSeed * 9.));
     float finer = noise3(vec3(p * 5.3, vAge * .5));
-    // 中心から外へ伸びる筋
     float streak = noise3(vec3(cos(a) * 17., sin(a) * 17., r * 3.5 - vAge * .4 + vSeed * 20.));
-    float grain = streak * .42 + fine * .36 + finer * .22;
+    // 中心まで筋を通すと、集中線になる
+    float spoke = .42 * smoothstep(.15, .65, r);
+    float grain = streak * spoke + fine * (.36 + (.42 - spoke) * .6) + finer * (.22 + (.42 - spoke) * .4);
     float density;
     if (vShape < 2.5) {
-      density = (1. - smoothstep(.25, 1., r)) * (1. - .55 * smoothstep(.5, 4., vAge));
+      density = (1. - smoothstep(.2, .82, r)) * (1. - .55 * smoothstep(.5, 4., vAge));
     } else {
       // 外側は、途切れ途切れの弧
-      float band = (r - .8) / .13;
+      float band = (r - .65) / .1;
       density = exp(-band * band) * smoothstep(.38, .62, ringNoise(a, 4., vSeed * 11. + vAge * .2)) * .75;
     }
     float threshold = .72 - .46 * density;
 #if STYLE == 2
-    alpha = smoothstep(threshold - .09, threshold + .09, grain) * (.55 + .45 * smoothstep(.2, 0., grain - threshold));
+    alpha = smoothstep(threshold - .09, threshold + .09, grain) * (.55 + .45 * (1. - smoothstep(0., .2, grain - threshold)));
 #elif STYLE == 3
     alpha = smoothstep(threshold - .04, threshold + .1, grain) * (.6 + .4 * finer);
 #else
     alpha = smoothstep(threshold - .02, threshold + .025, grain);
 #endif
-    alpha *= smoothstep(0., .08, density) * .86;
+    alpha *= smoothstep(0., .08, density) * (1. - smoothstep(.86, 1., d)) * .86;
     color = mix(sprayTint(), white, smoothstep(threshold, threshold + .16, grain));
   } else if (vShape < 4.5) {
     // 泡は縁と、左上の光だけが見える
@@ -240,7 +238,11 @@ void main() {
     alpha *= smoothstep(0., .5, -vWorld.y);
   } else {
     float n = fbm3(vec3(vMeters * 1.3, vSeed * 40. + vAge), 3);
-    float grain = smoothstep(.62, .78, noise3(vec3(vMeters * 7., vAge * 2. + vSeed * 9.)));
+    float turn = vSeed * 6.2832;
+    vec2 q = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * vMeters * 5.;
+    ivec2 cell = ivec2(floor(q)) + int(vSeed * 4096.);
+    vec2 jitter = vec2(hash2(cell), hash2(cell.yx + 31)) - .5;
+    float grain = (1. - smoothstep(.1, .26, length(fract(q) - .5 - jitter * .5))) * step(.5, hash2(cell + 57));
     alpha = (1. - smoothstep(.15, 1., d + (n - .45) * .8)) * (smoothstep(.28, .7, n) * .7 + grain * .6);
     color = mix(sprayTint(), white, grain) * .85;
     alpha *= smoothstep(.2, 1.8, -vWorld.y);
@@ -316,7 +318,6 @@ void main() {
   float foot = 1. - smoothstep(0., .14, v);
   vec3 color = mix(sprayTint(), white, clamp(lace + v * .5 + foot, 0., 1.));
   float alpha = body_ * mix(.42, .9, max(lace, foot));
-  // 膜の中の縦の濃淡
   float fold = noise3(vec3(cos(a) * 7., sin(a) * 7., v * 1.6 - vAge * 2. + vSeed + 5.));
 #if STYLE == 0
   body_ = step(threshold, n);
@@ -338,8 +339,8 @@ void main() {
   color = mix(color * vec3(.62, .82, .92), color * 1.25, smoothstep(.3, .7, fold));
   alpha *= (.4 + .55 * grazing * grazing) * (.55 + .9 * fold);
 #endif
-  alpha *= vAlpha * (1. - smoothstep(.9, 1.9, vAge)) * smoothstep(1., .85, v) * smoothstep(1.5, 6., length(vWorld - cameraPosition));
-  if (alpha < .01 || cameraPosition.y < waterLevel || riftKept(vWorld) < 0.) discard;
+  alpha *= vAlpha * (1. - smoothstep(.9, 1.9, vAge)) * (1. - smoothstep(.85, 1., v)) * smoothstep(1.5, 6., length(vWorld - cameraPosition));
+  if (alpha < .01 || underwaterPixel(vWorld) || riftKept(vWorld) < 0.) discard;
   outColor = vec4(applyFog(color, vWorld), min(alpha, 1.));
 }`;
 
@@ -354,8 +355,10 @@ in vec3 grid;
 in vec4 iAt;
 /** x: 長い方の半径、y: 短い方の半径、z: 泡立ち、w: 濃さ */
 in vec4 iShape;
+/** x: クジラの番号 */
+in vec4 iSeed;
 out vec3 vWorld;
-out vec2 vGrid, vMeters;
+out vec2 vGrid, vMeters, vOutward;
 out float vAlpha, vChurn;
 
 void main() {
@@ -363,12 +366,13 @@ void main() {
   float v = grid.y;
   float churn = iShape.z;
   float front = max(cos(a), 0.), back = max(-cos(a), 0.);
-  float ragged = ringNoise(a, 3., waterTime * .9 + iAt.w) + .5 * ringNoise(a, 8., waterTime * 1.7);
+  float ragged = ringNoise(a, 3., waterTime * .9 + iSeed.x * 7.3) + .5 * ringNoise(a, 8., waterTime * 1.7 + iSeed.x);
   float spread = v * (.35 + 1.1 * ragged) * (.6 + churn);
   // 泳ぐ後ろへ、泡が尾を引く
   vec2 local = vec2(cos(a) * iShape.x * (1.02 + spread * (.7 + 2.2 * back * churn)), sin(a) * iShape.y * (1.08 + spread));
   vec2 forward = vec2(cos(iAt.w), sin(iAt.w));
   vec2 flat_ = forward * local.x + vec2(-forward.y, forward.x) * local.y;
+  vOutward = forward * cos(a) + vec2(-forward.y, forward.x) * sin(a);
   float bulge = (.15 + iShape.y * .4 * churn) * (1. + .9 * front * churn) * (.6 + .5 * ragged);
   float fall = 1. - v;
   vec3 world = vec3(iAt.x + flat_.x, iAt.y + .06 + bulge * fall * fall, iAt.z + flat_.y);
@@ -390,7 +394,7 @@ ${COMMON}
 ${RIFT_CLIP_PARS}
 ${WATER_PARS}
 in vec3 vWorld;
-in vec2 vGrid, vMeters;
+in vec2 vGrid, vMeters, vOutward;
 in float vAlpha, vChurn;
 out vec4 outColor;
 
@@ -415,11 +419,11 @@ void main() {
 #endif
   vec3 water = mix(sprayTint() * .8, skyColor(vec3(view.x, abs(view.y) + .15, view.z)), .45);
 #if STYLE == 3
-  water += sunColor * pow(max(dot(reflect(view, normalize(vec3(cos(a) * .5, 1., sin(a) * .5))), sunDir), 0.), 60.) * 2.;
+  water += sunColor * pow(max(dot(reflect(view, normalize(vec3(vOutward.x * .5, 1., vOutward.y * .5))), sunDir), 0.), 60.) * 2.;
 #endif
   vec3 color = mix(water, sprayWhite(), foam);
-  float alpha = max(foam * smoothstep(0., .1, density) * .92, swell * .42) * smoothstep(1., .8, v) * vAlpha;
-  if (alpha < .01 || cameraPosition.y < waterLevel || riftKept(vWorld) < 0.) discard;
+  float alpha = max(foam * smoothstep(0., .1, density) * .92, swell * .42) * (1. - smoothstep(.8, 1., v)) * vAlpha;
+  if (alpha < .01 || underwaterPixel(vWorld) || riftKept(vWorld) < 0.) discard;
   outColor = vec4(applyFog(color, vWorld), alpha);
 }`;
 
@@ -462,10 +466,11 @@ function particleGeometry() {
   return geometry;
 }
 
-/** vec4 の属性 2 つを詰めるインスタンスの入れ物 */
-function instances(geometry: THREE.InstancedBufferGeometry, names: [string, string], capacity: number) {
-  const array = new Float32Array(capacity * 8);
-  const buffer = new THREE.InstancedInterleavedBuffer(array, 8).setUsage(THREE.DynamicDrawUsage);
+/** vec4 の属性を詰めるインスタンスの入れ物 */
+function instances(geometry: THREE.InstancedBufferGeometry, names: string[], capacity: number) {
+  const stride = names.length * 4;
+  const array = new Float32Array(capacity * stride);
+  const buffer = new THREE.InstancedInterleavedBuffer(array, stride).setUsage(THREE.DynamicDrawUsage);
   names.forEach((name, i) => geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(buffer, 4, i * 4)));
   return { array, buffer };
 }
@@ -490,8 +495,9 @@ export function createSplash(lighting: Lighting, style: StyleId, fx: WaterFx) {
   const sheet = ringGrid(columns, style === 'lowPoly' ? 4 : 8, 2);
   const sheets = instances(sheet, ['iPlace', 'iForm'], fx.splashes.length);
   const collar = ringGrid(style === 'lowPoly' ? 18 : 48, style === 'lowPoly' ? 3 : 5, 1);
-  const collars = instances(collar, ['iAt', 'iShape'], COLLARS);
+  const collars = instances(collar, ['iAt', 'iShape', 'iSeed'], COLLARS);
 
+  // 水面の泡を含む粒を先に描く。後に描くと、泡が王冠を塗りつぶす
   // 水面の泡を含む粒を先に描く。後に描くと、泡が王冠を塗りつぶす
   const meshes = [
     new THREE.Mesh(spray, effectMaterial(lighting, style, particleVertex, particleFragment)),
@@ -501,7 +507,8 @@ export function createSplash(lighting: Lighting, style: StyleId, fx: WaterFx) {
   meshes.forEach((mesh, i) => {
     mesh.frustumCulled = false;
     mesh.visible = false;
-    mesh.renderOrder = i;
+    // 雲の層 (clouds.ts の 1 と 2) より後に描く
+    mesh.renderOrder = 3 + i;
   });
   const object = new THREE.Group().add(...meshes);
 
@@ -525,16 +532,14 @@ export function createSplash(lighting: Lighting, style: StyleId, fx: WaterFx) {
 
   return {
     object,
-    warmUpTarget() {
-      return new THREE.Group().add(
-        ...meshes.map((mesh) => {
-          const sample = mesh.geometry.clone() as THREE.InstancedBufferGeometry;
-          sample.instanceCount = 1;
-          const target = new THREE.Mesh(sample, mesh.material);
-          target.frustumCulled = false;
-          return target;
-        }),
-      );
+    warmUpTargets() {
+      return meshes.map((mesh) => {
+        const sample = mesh.geometry.clone() as THREE.InstancedBufferGeometry;
+        sample.instanceCount = 1;
+        const target = new THREE.Mesh(sample, mesh.material);
+        target.frustumCulled = false;
+        return target;
+      });
     },
     draw(origin: { x: number; z: number }, time: number) {
       let count = 0;
@@ -549,7 +554,7 @@ export function createSplash(lighting: Lighting, style: StyleId, fx: WaterFx) {
       const around = Math.min(fx.collars.length, COLLARS);
       for (let i = 0; i < around; i++) {
         const c = fx.collars[i];
-        collars.array.set([c.x - origin.x, waveHeight(c.x, c.z, time), c.z - origin.z, c.yaw, c.long, c.wide, c.churn, c.opacity], i * 8);
+        collars.array.set([c.x - origin.x, waveHeight(c.x, c.z, time), c.z - origin.z, c.yaw, c.long, c.wide, c.churn, c.opacity, c.id], i * 12);
       }
       show(meshes[1], collar, collars.buffer, around);
     },

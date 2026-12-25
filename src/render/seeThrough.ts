@@ -16,7 +16,7 @@ vec3 seeThroughSurface(vec3 p, inout vec3 color) {
     float seen = exp(min(p.y, 0.) * .11);
     vec3 water = mix(waterDeep, waterMid, .7) * waterLight();
     float grazing = 1. - clamp(-normalize(ray).y * 2.5, 0., 1.);
-    color = mix(color, mix(water, color * vec3(.6, .9, 1.), seen * (1. - .6 * grazing)), smoothstep(.15, -.35, p.y));
+    color = mix(color, mix(water, color * vec3(.6, .9, 1.), seen * (1. - .6 * grazing)), 1. - smoothstep(-.35, .15, p.y));
   }
 #ifndef USE_LOGARITHMIC_DEPTH_BUFFER
   // gl_FragCoord.z をそのまま書くと、反転深度の WSL の GPU で体が消えるので、位置から求め直す

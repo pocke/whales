@@ -57,7 +57,7 @@ export function createPictureBook(
     composite: clouds.composite,
     restart: clouds.restart,
     warmUp: clouds.warmUp,
-    warmUpTargets: () => whales.warmUpTargets().add(spouts.warmUpTarget(), rings.warmUpTarget(), splash.warmUpTarget(), ...underwater.warmUpTargets()),
+    warmUpTargets: () => whales.warmUpTargets().add(spouts.warmUpTarget(), rings.warmUpTarget(), ...splash.warmUpTargets(), ...underwater.warmUpTargets()),
     preload: () => whales.preload(),
     update(state: World, herd: Herd, camera: THREE.Camera) {
       own.individual = player();
