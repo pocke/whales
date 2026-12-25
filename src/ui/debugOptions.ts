@@ -1,5 +1,9 @@
 import { STYLES, type StyleId } from '../render/style';
-import { parseHour } from '../sim/time';
+import { clamp } from '../sim/math';
+import { MAX_SPEED, parseHour } from '../sim/time';
+
+/** これより遠いと雲のます目の番号を数えられなくなる */
+const MAX_COORDINATE = 1e7;
 
 export function parseOptions(search: string) {
   const params = new URLSearchParams(search);
@@ -14,9 +18,16 @@ export function parseOptions(search: string) {
     debug,
     style: STYLES[Number(params.get('style') ?? 0)] ?? ('pictureBook' as StyleId),
     hour: debug ? parseHour(params.get('time') ?? '') : null,
-    speed: speed !== null && speed >= 0 ? speed : null,
+    speed: speed !== null && speed >= 0 ? Math.min(speed, MAX_SPEED) : null,
     /** 開始位置 (x, 高さ, z) と向き */
-    at: at?.length === 3 && at.every(Number.isFinite) ? { x: at[0]!, y: at[1]!, z: at[2]! } : null,
+    at:
+      at?.length === 3 && at.every(Number.isFinite)
+        ? {
+            x: clamp(at[0]!, -MAX_COORDINATE, MAX_COORDINATE),
+            y: clamp(at[1]!, 0, MAX_COORDINATE),
+            z: clamp(at[2]!, -MAX_COORDINATE, MAX_COORDINATE),
+          }
+        : null,
     yaw: number('yaw'),
     pitch: number('pitch'),
   };

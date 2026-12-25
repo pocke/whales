@@ -1,5 +1,5 @@
 // ?debug で出す時刻のパネル。メニューの中に置く
-import { formatHour, parseHour, setHour, type Clock } from '../sim/time';
+import { formatHour, MAX_SPEED, parseHour, setHour, setSpeed, type Clock } from '../sim/time';
 
 export function createDebugPanel(clock: Clock, changed: () => void) {
   const panel = document.createElement('div');
@@ -9,7 +9,7 @@ export function createDebugPanel(clock: Clock, changed: () => void) {
     <p><input id="debug-slider" type="range" min="0" max="23.99" step="0.01" aria-label="hour" /></p>
     <p>
       <input id="debug-time" type="time" aria-label="time of day" />
-      <label>speed <input id="debug-speed" type="number" min="0" max="1000" step="1" style="width: 5em" /></label>
+      <label>speed <input id="debug-speed" type="number" min="0" max="${MAX_SPEED}" step="1" style="width: 5em" /></label>
       <button id="debug-stop" type="button">stop</button>
     </p>`;
   document.querySelector('#menu .panel')!.append(panel);
@@ -19,6 +19,8 @@ export function createDebugPanel(clock: Clock, changed: () => void) {
   const speed = input('debug-speed');
   const stop = panel.querySelector<HTMLButtonElement>('#debug-stop')!;
   slider.style.width = '100%';
+
+  let resumeSpeed = 1;
 
   function sync() {
     if (document.activeElement !== slider) slider.value = String(clock.hour);
@@ -37,12 +39,14 @@ export function createDebugPanel(clock: Clock, changed: () => void) {
   slider.addEventListener('input', () => jump(Number(slider.value)));
   time.addEventListener('input', () => jump(parseHour(time.value)));
   speed.addEventListener('input', () => {
-    const value = Number(speed.value);
-    if (speed.value !== '' && value >= 0) clock.speed = value;
+    if (speed.value !== '') setSpeed(clock, Number(speed.value));
     sync();
   });
+  // 入力中は書き換えず、欄を離れたときに実際の値に戻す
+  speed.addEventListener('change', () => (speed.value = String(clock.speed)));
   stop.addEventListener('click', () => {
-    clock.speed = clock.speed === 0 ? 1 : 0;
+    if (clock.speed !== 0) resumeSpeed = clock.speed;
+    clock.speed = clock.speed === 0 ? resumeSpeed : 0;
     sync();
   });
   sync();

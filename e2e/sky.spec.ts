@@ -61,6 +61,15 @@ test('sets the time of day from the URL and from the debug panel in the menu', a
   await expect(page.locator('#debug-slider')).toHaveValue('21.25');
   await page.locator('#debug-stop').click();
   await expect(page.locator('#debug-speed')).toHaveValue('1');
+
+  const speed = page.locator('#debug-speed');
+  await speed.fill('60');
+  await page.locator('#debug-stop').click();
+  await page.locator('#debug-stop').click();
+  await expect(speed).toHaveValue('60');
+  await speed.fill('5000');
+  await speed.blur();
+  await expect(speed).toHaveValue('1000');
 });
 
 test('has no debug panel without the debug flag', async ({ page }) => {

@@ -4,6 +4,7 @@ import { clamp, smoothstep } from './math';
 export const DAY_SECONDS = 1200;
 export const HOUR_SECONDS = DAY_SECONDS / 24;
 export const START_HOUR = 8;
+export const MAX_SPEED = 1000;
 
 export interface Skip {
   from: number;
@@ -36,9 +37,13 @@ export function setHour(clock: Clock, hour: number): void {
   clock.skip = null;
 }
 
+export function setSpeed(clock: Clock, speed: number): void {
+  if (!Number.isNaN(speed)) clock.speed = clamp(speed, 0, MAX_SPEED);
+}
+
 /** hours 時間ぶんを duration 秒かけて早送りする。時間が止まっていても進む */
 export function skipHours(clock: Clock, hours: number, duration = 4): void {
-  clock.skip = { from: clock.hour, hours, duration, elapsed: 0 };
+  clock.skip = { from: clock.hour, hours, duration: Math.max(duration, 1e-3), elapsed: 0 };
 }
 
 export function stepClock(clock: Clock, dt: number): void {
@@ -62,8 +67,10 @@ export function stepClock(clock: Clock, dt: number): void {
 
 /** "18.5" と "18:30" のどちらでも読む */
 export function parseHour(text: string): number | null {
-  const colon = /^(\d{1,2}):(\d{2})$/.exec(text.trim());
-  const hour = colon ? Number(colon[1]) + Number(colon[2]) / 60 : text.trim() === '' ? NaN : Number(text);
+  const match = /^(-?\d+(?:\.\d+)?)$|^(\d{1,2}):([0-5]\d)$/.exec(text.trim());
+  if (!match) return null;
+  const hour = match[1] !== undefined ? Number(match[1]) : Number(match[2]) + Number(match[3]) / 60;
+  // 桁の多い数は Infinity になる
   return Number.isFinite(hour) ? wrapHour(hour) : null;
 }
 

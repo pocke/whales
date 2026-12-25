@@ -3,6 +3,8 @@ import {
   createClock,
   DAY_SECONDS,
   formatHour,
+  MAX_SPEED,
+  setSpeed,
   parseHour,
   setHour,
   skipHours,
@@ -74,5 +76,33 @@ describe('clock', () => {
     expect(parseHour('noon')).toBeNull();
     expect(formatHour(6.5)).toBe('06:30');
     expect(formatHour(23.9999)).toBe('00:00');
+  });
+});
+
+describe('clock edge cases', () => {
+  it('jumps at once when a fast forward takes no time', () => {
+    const clock = createClock(10);
+    skipHours(clock, 2, 0);
+    stepClock(clock, 0.016);
+    expect(clock.hour).toBeCloseTo(12, 6);
+    expect(clock.weatherSeconds).toBeCloseTo(100, 6);
+    expect(clock.skip).toBeNull();
+  });
+
+  it('rejects text which is not a time of day', () => {
+    expect(parseHour('12:99')).toBeNull();
+    expect(parseHour('0x10')).toBeNull();
+    expect(parseHour('1e3')).toBeNull();
+    expect(parseHour('9'.repeat(400))).toBeNull();
+  });
+
+  it('limits the speed', () => {
+    const clock = createClock();
+    setSpeed(clock, 5000);
+    expect(clock.speed).toBe(MAX_SPEED);
+    setSpeed(clock, -5);
+    expect(clock.speed).toBe(0);
+    setSpeed(clock, Number.NaN);
+    expect(clock.speed).toBe(0);
   });
 });
