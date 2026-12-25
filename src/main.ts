@@ -34,7 +34,7 @@ import { applyWeatherOptions, cloudDensityAt, createWorld, stepWorld, wakeHerd }
 import { createAutoCruise } from './ui/autoCruise';
 import { loadStyle, saveStyle, styleOfKey } from './styleChoice';
 import { createDebugPanel } from './ui/debug';
-import { parseOptions } from './ui/debugOptions';
+import { loadDrawInterval, parseOptions } from './ui/debugOptions';
 import { INITIAL_SCREEN, isMuffled, nextScreen, type ScreenEvent } from './ui/screen';
 import { createUi } from './ui/ui';
 import { createSelector, loadChoice, saveChoice, type Choice } from './whale/choice';
@@ -47,6 +47,7 @@ const terrain = createTerrain(Number(query.get('world') ?? 1));
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const storage = () => window.localStorage;
 const options = parseOptions(location.search);
+const drawInterval = loadDrawInterval(storage);
 // デバッグ中は、天気と夜の並びを毎回同じにする
 const world = createWorld(Number(query.get('sky') ?? (options.debug ? 0 : Date.now())));
 const style = loadStyle(storage, query.get('style'));
@@ -358,6 +359,7 @@ function start() {
 
   const started = performance.now();
   let last = performance.now();
+  let drawn = -Infinity;
   const frame = (now: number) => {
     const dt = Math.min(Math.max(0, now - last) / 1000, MAX_DT);
     last = now;
@@ -422,7 +424,8 @@ function start() {
     });
     photo.step(dt);
     if (needsRender) settling = rifts.settleFrames;
-    if (settling > 0) {
+    if (settling > 0 && now - drawn >= drawInterval) {
+      drawn = now;
       draw();
       needsRender = false;
       settling--;

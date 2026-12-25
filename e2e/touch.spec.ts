@@ -71,7 +71,7 @@ for (const [name, viewport] of [
 
     test('turns, rises, looks around and pauses by touch', async ({ page, touch }) => {
       await start(page);
-      await expect(page.locator('#hud')).toContainText('2本指でドラッグ');
+      await expect(page.locator('#hud')).toContainText('左下のボタン');
       for (const id of ['#open-menu', '#faster', '#slower', '#rise', '#sink']) {
         await expect(page.locator(id)).toBeInViewport({ ratio: 1 });
       }
@@ -110,7 +110,8 @@ for (const [name, viewport] of [
       await expect(page.locator('#menu .controls')).toContainText('ピンチ');
       for (const button of await page.getByRole('dialog').getByRole('button').all()) {
         await button.scrollIntoViewIfNeeded();
-        await expect(button).toBeInViewport({ ratio: 1 });
+        // スクロールした後は、端数の丸めで 1 に届かないことがある
+        await expect(button).toBeInViewport({ ratio: 0.98 });
       }
       await page.locator('#resume').tap();
       await expect(page.locator('body')).toHaveAttribute('data-screen', 'playing');
@@ -299,7 +300,7 @@ test.describe('on a small screen', () => {
     await page.mouse.move(120, 110);
     await expect(page.locator('body')).toHaveAttribute('data-input', 'desktop');
     await expect(page.locator('#rise')).toBeHidden();
-    await expect(page.locator('#hud')).toContainText('右ドラッグ');
+    await expect(page.locator('#hud')).toContainText('W / S');
     await touch('Start', [1, 200, 200]);
     await touch('End');
     await expect(page.locator('#rise')).toBeVisible();

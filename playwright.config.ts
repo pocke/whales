@@ -14,6 +14,11 @@ export default defineConfig({
   expect: { timeout: 30_000 },
   use: {
     baseURL: url,
+    // 裂け目の演出のように時間で進むものを、描画の遅さに引きずられずに実時間で進める
+    storageState: {
+      cookies: [],
+      origins: [{ origin: new URL(url).origin, localStorage: [{ name: 'whales.debug.drawInterval', value: process.env.DRAW_INTERVAL ?? '2000' }] }],
+    },
     viewport: { width: 640, height: 360 },
     launchOptions: {
       args: [
