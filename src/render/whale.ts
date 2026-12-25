@@ -32,7 +32,7 @@ export interface WhaleInstance {
   opacity: number;
   /** 指定しないと距離で粗さを選ぶ */
   lod?: Exclude<Lod, 'lowPoly'>;
-  /** [口の開き, 牙の光, 未使用, 未使用] */
+  /** [口の開き, 牙の光, 目を閉じる, 未使用] */
   extra?: [number, number, number, number];
 }
 
@@ -100,7 +100,7 @@ uniform vec4 parts; // 背びれの付け根の高さと長さ、胸びれの付
 uniform vec3 tuskRoot, tuskAxis;
 in vec4 fin;
 in vec4 iPlace, iQuat, iSwim, iTraits, iShape;
-/** x: 口の開き, y: 牙の光 */
+// [口の開き, 牙の光, 目を閉じる, 未使用]
 in vec4 iExtra;
 flat out vec4 vExtra;
 out vec3 vObject, vObjectNormal, vNormal, vWorld;
@@ -244,7 +244,8 @@ void main() {
 
   vec2 at = vec2(.5 - q.x, q.y) - EYE;
   float onSide = step(.02, abs(q.z)) * (1. - step(.3, vFin.x));
-  float d = length(at * vec2(.85, 1.));
+  // 閉じた目は、細い線になる
+  float d = length(at * vec2(.85, 1. / (1. - .85 * vExtra.z)));
   float aa = max(px * .7, eyeRadius * .08);
   float eye = onSide * (1. - smoothstep(eyeRadius - aa, eyeRadius + aa, d));
 #if STYLE != 3
@@ -252,7 +253,7 @@ void main() {
   color = mix(color, mix(color, vec3(.72), .65), ring);
 #endif
   color = mix(color, vec3(.008), eye);
-  float glint = onSide * (1. - smoothstep(eyeRadius * .3 - aa, eyeRadius * .3 + aa, length(at + vec2(eyeRadius * .3, -eyeRadius * .35))));
+  float glint = (1. - vExtra.z) * onSide * (1. - smoothstep(eyeRadius * .3 - aa, eyeRadius * .3 + aa, length(at + vec2(eyeRadius * .3, -eyeRadius * .35))));
   if (vFin.w > .5) color = scarColor * (.82 + .18 * noise3(q * vec3(40., 200., 200.)));
 
   float l = dot(N, sunDir);

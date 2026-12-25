@@ -1,6 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
 const port = process.env.PORT ?? '4317';
+const gpu = Boolean(process.env.GPU);
 const url = `http://127.0.0.1:${port}/whales/`;
 
 export default defineConfig({
@@ -14,11 +15,19 @@ export default defineConfig({
   expect: { timeout: 30_000 },
   use: {
     baseURL: url,
+    // 裂け目の演出のように時間で進むものを、描画の遅さに引きずられずに実時間で進める
+    storageState: {
+      cookies: [],
+      origins: [{ origin: new URL(url).origin, localStorage: [{ name: 'whales.debug.drawInterval', value: process.env.DRAW_INTERVAL ?? (gpu ? '0' : '2000') }] }],
+    },
     viewport: { width: 640, height: 360 },
+    // ヘッドレスの Chromium は、WSL2 では GPU を使えずに CPU で描く
+    headless: !gpu,
     launchOptions: {
       args: [
-        '--enable-unsafe-swiftshader',
-        '--use-angle=swiftshader',
+        ...(gpu
+          ? ['--ozone-platform=x11', '--use-gl=angle', '--use-angle=gl']
+          : ['--enable-unsafe-swiftshader', '--use-angle=swiftshader']),
         '--ignore-gpu-blocklist',
         // WSL2 の音声出力につなぐと、2 画面目から AudioContext が進まずにエラーになることがある
         '--disable-audio-output',

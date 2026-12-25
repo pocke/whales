@@ -66,8 +66,15 @@
           <button id="play-unlocked" type="button" data-i18n="playUnlocked" hidden></button>
           <button id="menu-select" type="button" data-i18n="chooseWhale"></button>
           <button id="menu-settings" type="button" data-i18n="settings"></button>
+          <button id="menu-sleep" type="button" data-i18n="sleep"></button>
           <button id="to-title" type="button" data-i18n="toTitle"></button>
         </div>
+        <div class="actions world">
+          <button id="menu-share" type="button" data-i18n="shareScene"></button>
+          <button id="menu-new-world" type="button" data-i18n="newWorld"></button>
+        </div>
+        <p id="share-status" role="status"></p>
+        <input id="share-url" type="text" readonly data-i18n-label="shareScene" hidden />
         <h3 id="style-heading" data-i18n="artStyle"></h3>
         <div class="actions styles" role="group" aria-labelledby="style-heading">
           <button type="button" data-style="pictureBook" data-i18n="pictureBook"></button>
@@ -113,6 +120,27 @@
         </div>
       </div>
     </section>
+
+    <section id="bed" role="dialog" aria-modal="true" aria-labelledby="bed-heading" hidden>
+      <div class="panel">
+        <h2 id="bed-heading" data-i18n="sleep"></h2>
+        <div class="sleep-length">
+          <label><select id="sleep-hours"></select> <span data-i18n="hoursUnit"></span></label>
+          <label><select id="sleep-minutes"></select> <span data-i18n="minutesUnit"></span></label>
+        </div>
+        <p class="sleep-wake"><span data-i18n="wakeAt"></span> <output id="sleep-wake"></output></p>
+        <div class="actions">
+          <button id="sleep-morning" type="button" data-i18n="untilMorning"></button>
+          <button id="sleep-evening" type="button" data-i18n="untilEvening"></button>
+        </div>
+        <div class="actions end">
+          <button id="sleep-cancel" type="button" data-i18n="back"></button>
+          <button id="sleep-start" type="button" class="primary" data-i18n="fallAsleep"></button>
+        </div>
+      </div>
+    </section>
+
+    <p id="sleep-notice" role="status" data-i18n="wakeHint"></p>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

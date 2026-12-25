@@ -1,3 +1,4 @@
+import type { GetStorage } from '../i18n/language';
 import { STYLES, type StyleId } from '../render/style';
 import { clamp } from '../sim/math';
 import { MAX_SPEED, parseHour } from '../sim/time';
@@ -35,4 +36,13 @@ export function parseOptions(search: string) {
     yaw: number('yaw'),
     pitch: number('pitch'),
   };
+}
+
+/** 描画の間隔 (ミリ秒)。CPU で描く画面テストで、1 コマに 0.5 秒かかる描画がゲームの進みを止めないように間引く */
+export function loadDrawInterval(storage: GetStorage): number {
+  try {
+    return Number(storage().getItem('whales.debug.drawInterval')) || 0;
+  } catch {
+    return 0;
+  }
 }

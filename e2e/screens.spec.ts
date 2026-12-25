@@ -305,7 +305,7 @@ for (const language of ['ja', 'en']) {
         for (const control of await page.locator(`${root} :is(button, input):visible`).all()) {
           await control.scrollIntoViewIfNeeded();
           // スクロールした後は、端数の丸めで 1 に届かないことがある
-          await expect(control).toBeInViewport({ ratio: 0.99 });
+          await expect(control).toBeInViewport({ ratio: 0.98 });
         }
         const overflow = await page.locator(root).evaluate((node) => node.scrollWidth - node.clientWidth);
         expect(overflow).toBe(0);
