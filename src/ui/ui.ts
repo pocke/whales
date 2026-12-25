@@ -18,13 +18,14 @@ import { fillSettings } from './settingsView';
 import type { createSettings } from '../settings/settings';
 import type { Choice } from '../whale/choice';
 
-type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | 'Esc';
+type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | 'F' | 'Esc';
 
 const CONTROLS: [MessageKey | KeyName, MessageKey][] = [
   ['W / S', 'speed'],
   ['A / D', 'turn'],
   ['mouseKey', 'look'],
   ['Space / Shift', 'lift'],
+  ['F', 'call'],
   ['wheelKey', 'zoom'],
   ['rightDragKey', 'freeLook'],
   ['Esc', 'pause'],
@@ -36,6 +37,7 @@ const TOUCH_CONTROLS: [MessageKey, MessageKey][] = [
   ['rightButtonsKey', 'lift'],
   ['twoFingerKey', 'freeLook'],
   ['pinchKey', 'zoom'],
+  ['callButtonKey', 'call'],
   ['menuButtonKey', 'pause'],
 ];
 
@@ -45,6 +47,7 @@ export interface UiActions {
   requestPlay(): void;
   playUnlocked(): void;
   openMenu(): void;
+  call(): void;
   isPointerLocked(): boolean;
   toTitle(): void;
   chooseLanguage(language: Language): void;
@@ -79,6 +82,7 @@ export function createUi(actions: UiActions) {
   const toolbar: (ButtonSpec | undefined)[] = [
     { id: 'open-menu', label: 'pause', icon: ICONS.menu, press: () => actions.openMenu() },
     fullscreenButton(),
+    { id: 'call', label: 'call', icon: ICONS.call, press: () => actions.call() },
   ];
   fillButtons(element('toolbar'), toolbar.filter((spec) => spec !== undefined), actions.bindHold);
   fillButtons(element('pad-left'), SPEED_BUTTONS, actions.bindHold);

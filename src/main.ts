@@ -5,6 +5,7 @@ import { createDesktopInput } from './input/desktop';
 import { watchInputMode } from './input/mode';
 import { createTouchInput, mergeInputs } from './input/touch';
 import { createPictureBook } from './render/pictureBook';
+import { callOut, createChorus, stepChorus } from './sim/chorus';
 import { createRenderer } from './render/renderer';
 import { createTerrainSource } from './render/terrainSource';
 import { cameraScaleFor, createCamera, stepCamera } from './sim/camera';
@@ -43,8 +44,9 @@ if (options.speed !== null) world.clock.speed = options.speed;
 if (options.pitch !== null) world.whale.pitch = world.whale.targetPitch = options.pitch;
 const camera = createCamera(world.whale, cameraScaleFor(SPECIES[player.species].length));
 const herd = createHerd(Number(query.get('herd') ?? Date.now()));
-const surroundings = createSurroundings(player.length);
-if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd } });
+const surroundings = createSurroundings(player.length, player.species);
+const chorus = createChorus(Number(query.get('herd') ?? Date.now()));
+if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, chorus } });
 const meshes = createWhaleMeshes();
 /** 初めて描くクジラで止まらないように済ませておく準備 */
 let warmed: Promise<unknown> = Promise.resolve();
@@ -58,6 +60,13 @@ let terrainReady = false;
 let playingUnlocked = false;
 let screen = INITIAL_SCREEN;
 const audio = createAudio();
+
+function call() {
+  if (screen.name === 'playing') callOut(chorus, herd, surroundings, choice.seed);
+}
+addEventListener('keydown', (event) => {
+  if (event.code === 'KeyF' && !event.repeat) call();
+});
 
 const mode = watchInputMode(matchMedia('(pointer: coarse)').matches, (next) => {
   ui.setInputMode(next);
@@ -136,6 +145,7 @@ const ui = createUi({
     dispatch('granted');
   },
   openMenu,
+  call,
   isPointerLocked: () => document.pointerLockElement === canvas,
   toTitle: () => dispatch('toTitle'),
   chooseLanguage(language) {
@@ -224,6 +234,9 @@ function start() {
       stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);
+      stepChorus(chorus, herd, surroundings, dt);
+      for (const { species, kind, position, seed } of chorus.sounds) audio.playCall(species, kind, { position, seed });
+      chorus.sounds.length = 0;
       world.whale.position.x += herd.nudge.x;
       world.whale.position.y += herd.nudge.y;
       world.whale.position.z += herd.nudge.z;
@@ -263,7 +276,7 @@ function start() {
       const viewed = name === 'select' ? preview.camera : camera;
       const swimming = { ...whale, swimPhase: whale.swimPhase + preview.seconds * 1.2, roll: 0, yawRate: 0 };
       renderer.setFraming(ui.framing());
-      view.update(name === 'select' ? { ...world, whale: swimming } : world, herd, renderer.aim(viewed));
+      view.update(name === 'select' ? { ...world, whale: swimming } : world, herd, chorus, renderer.aim(viewed));
       renderer.render(view, viewed);
       needsRender = false;
       settling--;
@@ -282,6 +295,7 @@ const selector = createSelector<Individual>({
     player = individual;
     camera.scale = preview.camera.scale = cameraScaleFor(SPECIES[individual.species].length);
     surroundings.player.length = individual.length;
+    surroundings.player.species = individual.species;
     needsRender = true;
     document.body.dataset.whale = `${individual.species} ${individual.variant} ${individual.length.toFixed(1)}`;
     if (terrainReady) ui.ready();
