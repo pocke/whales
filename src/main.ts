@@ -389,7 +389,7 @@ function start() {
       world.whale.position.y += herd.nudge.y;
       world.whale.position.z += herd.nudge.z;
       rifts.step(world, herd, camera, player.length, dt);
-      for (const sound of stepWaterStage(water, world, herd, player.length, dt)) audio.playEffect(sound.name, sound);
+      for (const sound of stepWaterStage(water, world, herd, player.length, dt, played, ability.abilities.gestures)) audio.playEffect(sound.name, sound);
       ui.tick(dt);
       needsRender = true;
     } else if (name === 'select') {

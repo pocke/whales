@@ -128,6 +128,20 @@ describe('stepWaterStage', () => {
     expect(stage.fx.collars[0].x).toBeGreaterThan(world.whale.position.x + world.origin.x + 2);
   });
 
+  it('drips from the flukes while they stand out of the water', () => {
+    const stage = createWaterStage();
+    const world = createWorld();
+    const herd = createHerd(1);
+    const controls = { turn: 0, climb: 0, throttle: 0 };
+    world.whale.position.y = -0.5;
+    for (let i = 0; i < 180; i++) {
+      controls.climb = i < 60 ? 0 : -1;
+      herd.time += 1 / 30;
+      stepWaterStage(stage, world, herd, 14, 1 / 30, controls);
+    }
+    expect(stage.fx.splashes.some((s) => s.start >= 0 && s.kind === 'drip' && s.y > 2)).toBe(true);
+  });
+
   it('tells the whale how long it is, so that longer bodies jump higher', () => {
     const world = createWorld();
     stepWaterStage(createWaterStage(), world, createHerd(1), 25, 1 / 60);
