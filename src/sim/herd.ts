@@ -378,7 +378,7 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
   const ey = pod.position.y + slot.y - position.y;
   const ez = pod.position.z + sin * slot.x + cos * slot.z - position.z;
   // 定位置への引き寄せを速さの半分までに抑えると、戻るために反転することがない
-  const pull = Math.min(0.1, (motion.speed * 0.5) / Math.max(1, Math.hypot(ex, ez)));
+  const pull = Math.min(0.1, (motion.speed * 0.5) / Math.max(1, Math.sqrt(ex * ex + ez * ez)));
   const vx = cos * motion.speed + ex * pull;
   const vz = sin * motion.speed + ez * pull;
 
@@ -387,7 +387,7 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
   npc.yaw = wrapAngle(npc.yaw + step);
   // 生の値は定位置の近くで急に変わり、体の曲がりが 1 フレームで跳ぶ
   npc.yawRate = approach(npc.yawRate, step / dt, dt, 0.5);
-  npc.speed = approach(npc.speed, clamp(Math.hypot(vx, vz), motion.speed * 0.6, motion.speed * 1.6), dt, 3);
+  npc.speed = approach(npc.speed, clamp(Math.sqrt(vx * vx + vz * vz), motion.speed * 0.6, motion.speed * 1.6), dt, 3);
 
   wish.x = wish.y = wish.z = 0;
   const { player } = around;
@@ -459,10 +459,11 @@ function push(npc: Npc, x: number, y: number, z: number, gap: number, share: num
   position.y = clamp(position.y, lowestAt(floor, position.x, position.z, npc.individual.length), CEILING - 1);
 }
 
-/** よけきれなかったときに体が重ならないようにする */
+/** よけきれなかったときに体が重ならないようにする。重なりが無くなった回で打ち切る */
 function separate(herd: Herd, around: Surroundings, floor: FloorHeight): void {
   const { player } = around;
   for (let pass = 0; pass < 3; pass++) {
+    let overlapped = false;
     for (let i = 0; i < herd.pods.length; i++) {
       for (let j = 0; j < herd.pods[i].whales.length; j++) {
         const a = herd.pods[i].whales[j];
@@ -471,14 +472,28 @@ function separate(herd: Herd, around: Surroundings, floor: FloorHeight): void {
           for (let l = k === i ? j + 1 : 0; l < others.length; l++) {
             const b = others[l];
             const gap = minimumGap(a.individual.length, b.individual.length);
+            // 離れた組では push を呼ばない。呼ぶと引数の小数のぶんだけ毎フレーム確保が増える
+            if (!closerThan(a.position, b.position, gap)) continue;
+            overlapped = true;
             push(a, b.position.x, b.position.y, b.position.z, gap, 0.5, floor);
             push(b, a.position.x, a.position.y, a.position.z, gap, 1, floor);
           }
         }
-        push(a, player.x, player.y, player.z, minimumGap(a.individual.length, player.length), 1, floor);
+        const gap = minimumGap(a.individual.length, player.length);
+        if (!closerThan(a.position, player, gap)) continue;
+        overlapped = true;
+        push(a, player.x, player.y, player.z, gap, 1, floor);
       }
     }
+    if (!overlapped) return;
   }
+}
+
+function closerThan(a: Vec3, b: Vec3, gap: number) {
+  const x = a.x - b.x;
+  const y = a.y - b.y;
+  const z = a.z - b.z;
+  return x * x + y * y + z * z < gap * gap;
 }
 
 function fadeAndRemove(herd: Herd, around: Surroundings, dt: number): void {
