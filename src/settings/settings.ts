@@ -22,6 +22,20 @@ export const SETTINGS = [
   { key: 'mouseSensitivity', label: 'mouseSensitivity', initial: 1, ...sensitivity },
   { key: 'touchSensitivity', label: 'touchSensitivity', initial: 1, ...sensitivity },
   { key: 'invertY', label: 'invertY', type: 'toggle', initial: false, group: 'controls' },
+  {
+    key: 'weather',
+    label: 'weather',
+    type: 'choice',
+    initial: 'auto',
+    group: 'worldGroup',
+    options: [
+      { value: 'auto', label: 'weatherAuto' },
+      { value: 'clear', label: 'weatherClear' },
+      { value: 'cloudy', label: 'weatherCloudy' },
+      { value: 'rain', label: 'weatherRain' },
+      { value: 'fog', label: 'weatherFog' },
+    ],
+  },
 ] as const satisfies readonly SettingDefinition[];
 
 type ValueOf<D> = D extends { type: 'range' }

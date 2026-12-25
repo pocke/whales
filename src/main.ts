@@ -17,7 +17,8 @@ import { wrapAngle } from './sim/math';
 import { createTerrain, SEA_LEVEL } from './sim/terrain';
 import { findStart, overrideStart, placeAt } from './sim/terrainStart';
 import { setHour } from './sim/time';
-import { cloudDensityAt, createWorld, stepWorld } from './sim/world';
+import { rainAt } from './sim/weather';
+import { applyWeatherOptions, cloudDensityAt, createWorld, stepWorld } from './sim/world';
 import { createDebugPanel } from './ui/debug';
 import { parseOptions } from './ui/debugOptions';
 import { INITIAL_SCREEN, isMuffled, nextScreen, type ScreenEvent } from './ui/screen';
@@ -42,6 +43,7 @@ const cameraFloor = (x: number, z: number) => floor(x + world.origin.x, z + worl
 if (options.hour !== null) setHour(world.clock, options.hour);
 if (options.speed !== null) world.clock.speed = options.speed;
 if (options.pitch !== null) world.whale.pitch = world.whale.targetPitch = options.pitch;
+applyWeatherOptions(world, options);
 const camera = createCamera(world.whale, cameraScaleFor(SPECIES[player.species].length));
 const herd = createHerd(Number(query.get('herd') ?? Date.now()));
 const surroundings = createSurroundings(player.length);
@@ -88,6 +90,8 @@ const dispatch = (event: ScreenEvent) => {
 
 const settings = createSettings(storage);
 settings.subscribe((values) => {
+  world.weather.setting = values.weather;
+  needsRender = true;
   audio.setVolumes(values);
   audio.setMuted(values.muted);
 });
@@ -184,7 +188,7 @@ function start() {
   const terrainSource = createTerrainSource(terrain, renderer.maxTextureLayers);
   const view = createPictureBook(() => player, meshes, terrainSource, options.style);
   let settling = 0;
-  if (options.debug) debugPanel = createDebugPanel(world.clock, () => (needsRender = true));
+  if (options.debug) debugPanel = createDebugPanel(world, () => (needsRender = true));
   const resize = () => {
     renderer.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 1.5));
     needsRender = true;
@@ -253,6 +257,7 @@ function start() {
       cloud: cloudDensityAt(world, whale.position),
       underwater: false,
       hour: world.clock.hour,
+      rain: rainAt(world.weather.rain, whale.position.y - SEA_LEVEL),
       listener: { position: { x: x + origin.x, y, z: z + origin.z }, yaw: camera.yaw + camera.lookYaw },
     });
     if (needsRender) settling = view.settleFrames;
