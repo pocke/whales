@@ -13,6 +13,8 @@ const MAX_ANSWERS = 3;
 const DRAWN_SECONDS = 75;
 const RING_POOL = 24;
 export const RING_LIFE = 4;
+/** プレイヤーが次の歌を歌えるまでの秒数 */
+const PLAYER_SONG_INTERVAL = 30;
 /** ザトウが長い歌を歌い始めてから次の歌を始めるまで、少なくとも空ける秒数 */
 export const SONG_REST = 150;
 const SONG_CHANCE = 0.5;
@@ -76,6 +78,7 @@ export interface Chorus {
   pending: Pending[];
   nextCall: number;
   nextSong: number;
+  nextPlayerSong: number;
   songs: number;
   /** プレイヤーを迎えたことを知らせ済みの群れ */
   greeted: WeakSet<Pod>;
@@ -95,6 +98,7 @@ export const createChorus = (seed: number): Chorus => ({
   pending: [],
   nextCall: 0,
   nextSong: 0,
+  nextPlayerSong: 0,
   songs: 0,
   greeted: new WeakSet(),
   turns: new WeakMap(),
@@ -168,9 +172,29 @@ function greet(chorus: Chorus, herd: Herd, around: Surroundings): void {
   }
 }
 
+/** プレイヤーのザトウが長い歌を歌う。聞こえるザトウの群れは歌で応える */
+export function singOut(chorus: Chorus, herd: Herd, around: Surroundings, seed: number): boolean {
+  if (herd.time < chorus.nextPlayerSong) return false;
+  chorus.nextPlayerSong = herd.time + PLAYER_SONG_INTERVAL;
+  const { player } = around;
+  chorus.sounds.push({ species: 'humpback', kind: 'song', position: copy(player), seed, follow: player, variation: chorus.songs++ });
+  addRing(chorus, 'call', herd.time, player, player.length, player);
+  const heard = herd.pods.filter(
+    (pod) => pod.species === 'humpback' && !pod.leaving && distanceTo(pod.position, player) < VOICES.humpback.range,
+  );
+  for (const pod of heard.slice(0, MAX_ANSWERS)) {
+    const npc = pod.whales[Math.floor(chorus.random() * pod.whales.length)];
+    const at = herd.time + between(chorus, [6, 12]) + distanceTo(npc.position, player) / SOUND_SPEED;
+    chorus.pending.push({ at, npc, pod, toPlayer: true, kind: 'song' });
+  }
+  return true;
+}
+
 function utter(chorus: Chorus, herd: Herd, around: Surroundings, { npc, pod, toPlayer, kind, greeting }: Pending): void {
   const { player } = around;
-  chorus.sounds.push({ species: pod.species, kind, position: copy(npc.position), seed: voiceSeed(npc) });
+  const sound: Sound = { species: pod.species, kind, position: copy(npc.position), seed: voiceSeed(npc) };
+  if (kind === 'song') Object.assign(sound, { follow: npc.position, variation: chorus.songs++ });
+  chorus.sounds.push(sound);
   addRing(chorus, toPlayer ? 'reply' : 'distant', herd.time, npc.position, npc.individual.length, npc.position);
   if (!toPlayer) return;
   const bearing = Math.atan2(npc.position.z - player.z, npc.position.x - player.x);

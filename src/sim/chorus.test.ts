@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SpeciesId } from '../whale/species';
-import { callOut, createChorus, PLAYER_CALL_INTERVAL, SONG_REST, stepChorus, VOICES, type Chorus, type Sound } from './chorus';
+import { callOut, createChorus, PLAYER_CALL_INTERVAL, singOut, SONG_REST, stepChorus, VOICES, type Chorus, type Sound } from './chorus';
 import { createHerd, createSurroundings, stepHerd, type Herd, type Surroundings } from './herd';
 
 const DT = 1 / 20;
@@ -172,6 +172,26 @@ describe('calling', () => {
     expect(heard.map((s) => s.kind)).toEqual(['reply']);
     expect(chorus.rings.some((r) => r.kind === 'reply')).toBe(true);
     expect(pod.drawnUntil).toBeLessThanOrEqual(herd.time);
+  });
+
+  it('answers a long song of the player with songs from humpbacks within hearing', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'humpback', 900);
+    chorus.turns.set(pod, Infinity);
+    expect(singOut(chorus, herd, around, 7)).toBe(true);
+    expect(chorus.sounds).toEqual([expect.objectContaining({ kind: 'song', species: 'humpback', follow: around.player })]);
+    chorus.sounds.length = 0;
+    expect(singOut(chorus, herd, around, 7)).toBe(false);
+    const heard = listen(chorus, herd, around, 30);
+    expect(heard.map((s) => s.kind)).toEqual(['song']);
+    expect(pod.drawnUntil).toBeGreaterThan(herd.time);
+  });
+
+  it('gets no song back from humpbacks out of hearing', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'humpback', VOICES.humpback.range + 300);
+    chorus.turns.set(pod, Infinity);
+    singOut(chorus, herd, around, 7);
+    chorus.sounds.length = 0;
+    expect(listen(chorus, herd, around, 30)).toEqual([]);
   });
 });
 
