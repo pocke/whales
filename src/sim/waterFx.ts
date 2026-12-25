@@ -9,6 +9,25 @@ export interface Body {
   /** 上下の速さ */
   vy: number;
   length: number;
+  yaw: number;
+  pitch: number;
+  speed: number;
+  /** 体の濃さ。現れる途中と消える途中は 1 より小さい */
+  opacity?: number;
+}
+
+/** 体が水面を横切っている場所。水の盛り上がりを描く */
+export interface Crossing {
+  id: number;
+  x: number;
+  z: number;
+  yaw: number;
+  /** 水面の切り口の、体の向きと横の半径 */
+  long: number;
+  wide: number;
+  /** 0〜1。速く動くほど泡立つ */
+  churn: number;
+  opacity: number;
 }
 
 export type SplashKind = 'enter' | 'exit' | 'drip';
@@ -43,6 +62,30 @@ const POOL = 48;
 const REPEAT = 0.8;
 const DRIP_SECONDS = 4;
 const DRIP_INTERVAL = 0.25;
+/** 体の太さの半径。体長との比 */
+const GIRTH = 0.1;
+const LEVEL_SLOPE = 0.1;
+
+export function surfaceCrossing(body: Body): Crossing | null {
+  const radius = body.length * GIRTH;
+  const half = body.length / 2;
+  const slope = Math.sin(body.pitch);
+  const reach = Math.abs(slope) * half + radius;
+  if (Math.abs(body.y) >= reach) return null;
+  // -y / slope は水平の前後で符号ごと跳ぶので、水平に近づくと 0 へ寄せる
+  const along = clamp((-body.y * slope) / (slope ** 2 + LEVEL_SLOPE ** 2), -half, half);
+  const forward = along * Math.cos(body.pitch);
+  return {
+    id: body.id,
+    x: body.x + Math.cos(body.yaw) * forward,
+    z: body.z + Math.sin(body.yaw) * forward,
+    yaw: body.yaw,
+    long: clamp(radius / Math.max(Math.abs(slope), 0.01), radius, body.length * 0.35),
+    wide: radius,
+    churn: clamp(body.speed / 20, 0.15, 1),
+    opacity: (1 - (body.y / reach) ** 2) * (body.opacity ?? 1),
+  };
+}
 
 interface Track {
   y: number;
@@ -55,6 +98,8 @@ interface Track {
 export interface WaterFx {
   /** 使い回す枠 */
   splashes: Splash[];
+  /** 毎ステップ作り直す */
+  collars: Crossing[];
   time: number;
   tracks: Map<number, Track>;
   next: number;
@@ -71,6 +116,7 @@ export const createWaterFx = (): WaterFx => ({
     start: -1,
     seed: 0,
   })),
+  collars: [],
   time: 0,
   tracks: new Map(),
   next: 0,
@@ -85,7 +131,10 @@ function emit(fx: WaterFx, kind: SplashKind, body: Body, y: number, strength: nu
 export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): SplashEvent[] {
   fx.time += dt;
   const events: SplashEvent[] = [];
+  fx.collars.length = 0;
   for (const body of bodies) {
+    const crossing = surfaceCrossing(body);
+    if (crossing) fx.collars.push(crossing);
     let track = fx.tracks.get(body.id);
     if (!track) {
       fx.tracks.set(body.id, (track = { y: body.y, lastSplash: -Infinity, dripUntil: 0, nextDrip: 0, seen: 0 }));

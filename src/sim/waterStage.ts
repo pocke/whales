@@ -1,5 +1,5 @@
 import type { SpeciesId } from '../whale/species';
-import type { FloorHeight, Vec3 } from './flight';
+import { bodyPitch, type FloorHeight, type Vec3 } from './flight';
 import type { Herd, Npc } from './herd';
 import { createSeabed } from './seabed';
 import { createWaterFx, stepWaterFx, type Body } from './waterFx';
@@ -41,6 +41,9 @@ export function stepWaterStage(stage: WaterStage, world: World, herd: Herd, play
       z: whale.position.z + origin.z,
       vy: whale.verticalSpeed,
       length: playerLength,
+      yaw: whale.yaw,
+      pitch: bodyPitch(whale),
+      speed: whale.speed,
     },
   ];
   const species = new Map<number, SpeciesId>();
@@ -48,7 +51,8 @@ export function stepWaterStage(stage: WaterStage, world: World, herd: Herd, play
     for (const npc of pod.whales) {
       species.set(npc.id, npc.individual.species);
       const { x, y, z } = npc.position;
-      bodies.push({ id: npc.id, x, y, z, vy: npcVertical(npc), length: npc.individual.length });
+      const { yaw, pitch, speed, opacity } = npc;
+      bodies.push({ id: npc.id, x, y, z, vy: npcVertical(npc), length: npc.individual.length, yaw, pitch, speed, opacity });
     }
   }
   return stepWaterFx(stage.fx, bodies, dt).map(({ id, kind, x, z }) => ({
