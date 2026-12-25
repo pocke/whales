@@ -1,4 +1,5 @@
 import './ui/style.css';
+import { createAbilityControls } from './abilityControls';
 import { createAudio } from './audio/audio';
 import { createRelay } from './audio/relay';
 import { loadLanguage, saveLanguage } from './i18n/language';
@@ -21,13 +22,16 @@ import { createHerd, createSurroundings, observe, stepHerd } from './sim/herd';
 import { createSettings } from './settings/settings';
 import { applyPlayerInput, IDLE_INPUT, tuneInput } from './sim/input';
 import { wrapAngle } from './sim/math';
+import { summonAurora, summonShootingStar } from './sim/nightSky';
 import { createTerrain, SEA_LEVEL } from './sim/terrain';
 import { findStart, overrideStart, placeAt } from './sim/terrainStart';
 import { setHour } from './sim/time';
+import { gatherSleepers } from './sim/sleepCompany';
 import { cameraFloorAt } from './sim/water';
 import { createWaterStage, stepWaterStage } from './sim/waterStage';
 import { waveHeight } from './sim/terrainWaves';
-import { cloudDensityAt, createWorld, stepWorld } from './sim/world';
+import { chooseWeather, rainAt } from './sim/weather';
+import { applyWeatherOptions, cloudDensityAt, createWorld, stepWorld, wakeHerd } from './sim/world';
 import { createAutoCruise } from './ui/autoCruise';
 import { createBedtime } from './ui/bedtime';
 import { loadStyle, saveStyle, styleOfKey } from './styleChoice';
@@ -45,7 +49,8 @@ const terrain = createTerrain(Number(query.get('world') ?? 1));
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const storage = () => window.localStorage;
 const options = parseOptions(location.search);
-const world = createWorld();
+// デバッグ中は、天気と夜の並びを毎回同じにする
+const world = createWorld(Number(query.get('sky') ?? (options.debug ? 0 : Date.now())));
 const style = loadStyle(storage, query.get('style'));
 let stage: ReturnType<typeof createStyleStage> | undefined;
 function requestStyle(next: StyleId) {
@@ -71,11 +76,29 @@ const water = createWaterStage(seabed);
 if (options.hour !== null) setHour(world.clock, options.hour);
 if (options.speed !== null) world.clock.speed = options.speed;
 if (options.pitch !== null) world.whale.pitch = world.whale.targetPitch = options.pitch;
+applyWeatherOptions(world, options);
 const camera = createCamera(world.whale, cameraScaleFor(SPECIES[player.species].length));
 const herd = createHerd(Number(query.get('herd') ?? Date.now()));
 const surroundings = createSurroundings(player.length, player.species);
 const chorus = createChorus(Number(query.get('herd') ?? Date.now()));
-if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, chorus, requestStyle, styles: STYLES } });
+const ability = createAbilityControls({
+  context: {
+    world,
+    herd,
+    around: surroundings,
+    sky: {
+      summonAurora: (toward, strength) => summonAurora(world.sky, toward, strength),
+      summonShootingStar: () => summonShootingStar(world.sky),
+    },
+    get tusk() {
+      return player.tusk;
+    },
+  },
+  chorus,
+  isPlaying: () => screen.name === 'playing',
+  voice: () => choice.seed,
+});
+if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, chorus, abilities: ability.abilities, requestStyle, styles: STYLES } });
 const meshes = createWhaleMeshes();
 /** 初めて描くクジラで止まらないように済ませておく準備 */
 let warmed: Promise<unknown> = Promise.resolve();
@@ -152,6 +175,7 @@ const dispatch = (event: ScreenEvent) => {
   if (screen.name !== 'playing') {
     input.releaseAll();
     touch.releaseAll();
+    ability.button.cancel();
   }
   audio.setMuffled(isMuffled(screen));
   ui.show(screen);
@@ -160,6 +184,7 @@ const dispatch = (event: ScreenEvent) => {
 
 const settings = createSettings(storage);
 settings.subscribe((values) => {
+  chooseWeather(world.weather, values.weather);
   audio.setVolumes(values);
   audio.setMuted(values.muted);
 });
@@ -204,6 +229,7 @@ const ui = createUi({
   },
   openMenu,
   call,
+  ability: ability.button,
   isPointerLocked: () => document.pointerLockElement === canvas,
   toTitle: () => dispatch('toTitle'),
   chooseLanguage(language) {
@@ -274,7 +300,7 @@ function start() {
   document.body.dataset.depth = renderer.depthMode;
   const terrainSource = createTerrainSource(terrain, renderer.maxTextureLayers);
   let settling = 0;
-  if (options.debug) debugPanel = createDebugPanel(world.clock, () => (needsRender = true));
+  if (options.debug) debugPanel = createDebugPanel(world, () => (needsRender = true));
   const resize = () => {
     renderer.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 1.5));
     needsRender = true;
@@ -293,7 +319,7 @@ function start() {
   const rifts = (stage = createStyleStage({
     renderer,
     createView: (next) =>
-      createPictureBook(() => player, meshes, terrainSource, next, water, chorus, () => photo.hidesWhale, bedtime.sleep),
+      createPictureBook(() => player, meshes, terrainSource, next, water, chorus, ability.abilities, () => photo.hidesWhale, bedtime.sleep),
     load: (next) => meshes.load(player.species, player.variant, next === 'lowPoly' ? 'lowPoly' : 'near'),
     initial: style,
     floor: seabed,
@@ -352,6 +378,8 @@ function start() {
     if (resting) {
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);
+      gatherSleepers(bedtime.sleep, herd, world, player, seabed, dt);
+      wakeHerd(world, herd, floor);
       stepChorus(chorus, herd, surroundings, dt);
       relayVoices(chorus.sounds, dt);
       for (const sound of stepWaterStage(water, world, herd, player.length, dt)) audio.playEffect(sound.name, sound);
@@ -375,6 +403,8 @@ function start() {
       stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);
+      wakeHerd(world, herd, floor);
+      ability.step(dt);
       stepChorus(chorus, herd, surroundings, dt);
       relayVoices(chorus.sounds, dt);
       world.whale.position.x += herd.nudge.x;
@@ -409,6 +439,7 @@ function start() {
       cloud: cloudDensityAt(world, whale.position),
       underwater: y < waveHeight(x + origin.x, z + origin.z, world.time),
       hour: world.clock.hour,
+      rain: rainAt(world.weather.rain, whale.position.y - SEA_LEVEL),
       listener: { position: { x: x + origin.x, y, z: z + origin.z }, yaw: camera.yaw + camera.lookYaw },
     });
     photo.step(dt);

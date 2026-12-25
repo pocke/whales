@@ -114,6 +114,23 @@ const BODIES: Record<SpeciesId, string> = {
   k.mid = young * (1. - .35 * (1. - up));`,
 };
 
+/** 口の線。頂点の変形と模様の両方が使う */
+export function mouthGlsl(species: SpeciesId): string {
+  const features = SPECIES[species].features;
+  return `
+const vec2 MOUTH[5] = vec2[5](${features.mouth.map(vec2).join(', ')});
+vec2 mouthAt(float s, float y) {
+  float d = 1., at = MOUTH[0].y;
+  for (int i = 0; i < 4; i++) {
+    vec2 a = MOUTH[i], b = MOUTH[i + 1], p = vec2(s, y) - a, e = b - a;
+    d = min(d, length(p - e * clamp(dot(p, e) / dot(e, e), 0., 1.)));
+    if (s > a.x) at = mix(a.y, b.y, clamp((s - a.x) / e.x, 0., 1.));
+  }
+  return vec2(d, at);
+}
+`;
+}
+
 /** 種ごとの模様。skin() が返す量に、画風の側が色と陰影を付ける */
 export function skinGlsl(species: SpeciesId): string {
   const { features } = SPECIES[species];
@@ -121,7 +138,7 @@ export function skinGlsl(species: SpeciesId): string {
 struct Skin { float light; float mid; float scar; float line; float bump; };
 
 const vec2 EYE = ${vec2(features.eye)};
-const vec2 MOUTH[5] = vec2[5](${features.mouth.map(vec2).join(', ')});
+${mouthGlsl(species)}
 
 /** 細かい模様は 1 周期が数ピクセルを切る前に消す */
 float faded(float px, float frequency) { return smoothstep(.35, 1.1, px * frequency); }
@@ -139,15 +156,6 @@ float grooves(vec3 q, float s, float end, float top, float count, float px) {
   return area * .34 * smoothstep(.62, 1., abs(cos(a))) * (1. - faded(px, count * 3.));
 }
 
-vec2 mouthAt(float s, float y) {
-  float d = 1., at = MOUTH[0].y;
-  for (int i = 0; i < 4; i++) {
-    vec2 a = MOUTH[i], b = MOUTH[i + 1], p = vec2(s, y) - a, e = b - a;
-    d = min(d, length(p - e * clamp(dot(p, e) / dot(e, e), 0., 1.)));
-    if (s > a.x) at = mix(a.y, b.y, clamp((s - a.x) / e.x, 0., 1.));
-  }
-  return vec2(d, at);
-}
 
 Skin skin(vec3 q, vec3 objectNormal, vec4 fin, float finEdge, vec4 tr, float px, float soft) {
   Skin k = Skin(0., 0., 0., 0., 0.);

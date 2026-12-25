@@ -26,6 +26,12 @@ describe('URL options', () => {
     expect(parseOptions('?debug&speed=-2&at=1,2')).toMatchObject({ speed: null, at: null });
   });
 
+  it('reads the weather without the debug flag and the aurora only with it', () => {
+    expect(parseOptions('?weather=rain')).toMatchObject({ weather: 'rain', aurora: false });
+    expect(parseOptions('?weather=snow&aurora')).toMatchObject({ weather: null, aurora: false });
+    expect(parseOptions('?debug&weather=rainbow&aurora')).toMatchObject({ weather: 'rainbow', aurora: true });
+  });
+
   it('keeps extreme values in a range where the cloud cells can still be counted', () => {
     expect(parseOptions('?debug&speed=1e22').speed).toBe(1000);
     expect(parseOptions('?debug&at=1e20,900,-1e20').at).toEqual({ x: 1e7, y: 900, z: -1e7 });

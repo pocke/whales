@@ -1,9 +1,10 @@
+import type { Individual } from '../whale/individual';
 import type { SpeciesId } from '../whale/species';
 import { CLOUD_TOP } from './clouds';
 import { MIN_SPEED, type FloorHeight } from './flight';
 import { approach, clamp, smoothstep } from './math';
 import { skipHours, stepClock, type Clock } from './time';
-import { rebase, type World } from './world';
+import { rebase, stepSkies, type World } from './world';
 
 /** 眠る長さによらず、この秒数で時刻を早送りする */
 export const SLEEP_SECONDS = 14;
@@ -19,13 +20,16 @@ export interface Sleep {
   settled: number;
   /** 眠りに入ってからの秒数 */
   time: number;
+  /** 一緒に眠る仲間と、その定位置の番号。眠り始めの最初のフレームで決める */
+  company: Map<Individual, number> | null;
 }
 
-export const createSleep = (): Sleep => ({ phase: 'awake', settled: 0, time: 0 });
+export const createSleep = (): Sleep => ({ phase: 'awake', settled: 0, time: 0, company: null });
 
 export function startSleep(sleep: Sleep, clock: Clock, hours: number): void {
   sleep.phase = 'sleeping';
   sleep.settled = sleep.time = 0;
+  sleep.company = null;
   skipHours(clock, clamp(hours, 1 / 60, MAX_HOURS), SLEEP_SECONDS);
 }
 
@@ -108,6 +112,7 @@ export function restWorld(
   whale.swimPhase += 2 * restingPose(species, 0, 0).swimStrength * dt;
   world.time += dt;
   stepClock(world.clock, dt);
+  stepSkies(world, dt, floor);
   rebase(world);
 }
 

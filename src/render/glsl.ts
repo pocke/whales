@@ -12,10 +12,28 @@ uniform vec2 fogParams;
 /** カメラが雲の中にある濃さ */
 uniform float cameraCloud;
 uniform vec3 cloudFogColor;
+/** 低い所に溜まる霧。x: 海面での濃さ (1/m), y: 薄れる高さの逆数 */
+uniform vec2 mist;
 /** カメラの真上の水面の高さと、水中の揺らぎを進める秒 */
 uniform float waterLevel, waterTime;
 uniform vec3 waterDeep, waterMid, waterBright;
 uniform sampler2D causticMap;
+
+/** xyz: 音の波の出た位置, w: 先端までの距離 */
+uniform vec4 echoWave;
+/** xyz: 波の向き, w: 強さ */
+uniform vec4 echoAim;
+
+/** 音の波が通ったところの明るさ (0〜1) */
+float echoBand(vec3 p) {
+  if (echoAim.w <= 0.) return 0.;
+  vec3 d = p - echoWave.xyz;
+  float r = length(d);
+  float behind = echoWave.w - r;
+  if (behind < 0.) return 0.;
+  return echoAim.w * smoothstep(.2, .6, dot(d, echoAim.xyz) / max(r, 1.)) * exp(-behind / 300.);
+}
+const vec3 ECHO_COLOR = vec3(.3, .85, 1.);
 
 float hash2(ivec2 p) {
   uint n = uint(p.x) * 1597334677u ^ uint(p.y) * 3812015801u;
@@ -46,6 +64,20 @@ vec3 lin(vec3 c) { return pow(c, vec3(2.2)); }
 vec3 skyColor(vec3 d) {
   float v = asin(clamp(d.y, -1., 1.)) * ${2 / Math.PI};
   return textureLod(skyTex, vec2(atan(d.z, d.x) * ${1 / (2 * Math.PI)} + .5, .5 + .5 * sign(v) * sqrt(abs(v))), 0.).rgb;
+}
+
+/** from から向き dir へ range だけ進む間に霧が覆う割合 */
+float mistAmount(vec3 from, vec3 dir, float range) {
+  if (mist.x <= 0.) return 0.;
+  float y0 = max(from.y, 0.), y1 = max(from.y + dir.y * range, 0.);
+  float low = exp(-y0 * mist.y);
+  float mean = abs(y1 - y0) < 1. ? low : (low - exp(-y1 * mist.y)) / ((y1 - y0) * mist.y);
+  return 1. - exp(-mist.x * mean * range);
+}
+
+/** 霧の色。向いた方の地平線の空を混ぜて、白一色にしない */
+vec3 mistColor(vec3 d) {
+  return mix(cloudFogColor * .85, skyColor(normalize(vec3(d.x, .06, d.z))), .45);
 }
 
 /**
@@ -112,6 +144,7 @@ vec3 applyFog(vec3 color, vec3 worldPosition) {
   d /= l;
   float f = 1. - exp(-pow(l * fogParams.x, 1.35) * 1.5);
   color = mix(color, skyColor(normalize(vec3(d.x, max(d.y, fogParams.y), d.z))), f);
+  if (mist.x > 0.) color = mix(color, mistColor(d), mistAmount(cameraPosition, d, l));
   // 遠くでの白さを空と同じ cameraCloud にして、水平線に段を作らない
   return mix(color, cloudFogColor, cameraCloud * (1. - exp(-l * .012)));
 }

@@ -306,6 +306,14 @@ body[data-input='touch'] #hud {
   }
 }
 
+/* 狭い画面では、操作の一覧が下のボタンに重ならないように字を小さくする */
+@media (orientation: portrait) and (max-width: 360px) {
+  body[data-input='touch'] .controls {
+    gap: 0.15rem 0.8rem;
+    font-size: 0.78rem;
+  }
+}
+
 #menu,
 #settings,
 #bed {
@@ -363,6 +371,11 @@ body[data-input='touch'] #hud {
   margin: 0;
   padding: 0;
   border: 0;
+}
+
+.setting.choice {
+  flex-wrap: wrap;
+  gap: 0.4rem;
 }
 
 .setting.range span {

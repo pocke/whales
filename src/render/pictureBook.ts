@@ -1,10 +1,13 @@
 import * as THREE from 'three';
+import type { Abilities } from '../sim/ability';
 import type { WaterStage } from '../sim/waterStage';
 import type { Chorus } from '../sim/chorus';
+import { PLAYER_BODY } from '../sim/gesture';
 import type { Herd, Npc } from '../sim/herd';
 import type { World } from '../sim/world';
 import type { Individual } from '../whale/individual';
 import type { WhaleMeshes } from '../whale/loadMesh';
+import { createAbilityFx } from './abilityFx';
 import { createClouds } from './clouds';
 import { createRestingWhales } from './restingWhales';
 import { createSleep, type Sleep } from '../sim/sleep';
@@ -27,6 +30,7 @@ export function createPictureBook(
   style: StyleId,
   water: WaterStage,
   chorus: Chorus,
+  abilities: Abilities,
   hidesPlayer: () => boolean = () => false,
   sleep: Sleep = createSleep(),
 ) {
@@ -36,14 +40,15 @@ export function createPictureBook(
   const whales = createWhaleView(lighting, style, meshes);
   const spouts = createSpouts(lighting, style);
   const rings = createRings(lighting, style);
+  const fx = createAbilityFx(lighting, style, abilities);
   const terrain = createTerrainView(lighting, style, terrainSource);
   const sky = createSky(lighting, style);
-  const clouds = createClouds(lighting, style);
+  const clouds = createClouds(lighting, style, sky.overlay);
   const underwater = createUnderwater(lighting, style, water.items);
   const splash = createSplash(lighting, style, water.fx);
   /** 裂け目の面で切って描く物。裂け目の奥にある分は、窓の外からも見える */
-  const clipped = new THREE.Group().add(whales.object, spouts.object, splash.object, rings.object);
-  scene.add(sky.mesh, terrain.object, underwater.object, clouds.object, clipped);
+  const clipped = new THREE.Group().add(whales.object, spouts.object, splash.object, rings.object, fx.object);
+  scene.add(sky.object, terrain.object, underwater.object, clouds.object, clipped);
 
   const own = createInstance(player());
   const rest = createRestingWhales(sleep);
@@ -62,17 +67,32 @@ export function createPictureBook(
     composite: clouds.composite,
     restart: clouds.restart,
     warmUp: clouds.warmUp,
-    warmUpTargets: () => whales.warmUpTargets().add(spouts.warmUpTarget(), rings.warmUpTarget(), splash.warmUpTarget(), ...underwater.warmUpTargets()),
+    warmUpTargets: () =>
+      whales
+        .warmUpTargets()
+        .add(
+          spouts.warmUpTarget(),
+          rings.warmUpTarget(),
+          splash.warmUpTarget(),
+          fx.warmUpTarget(),
+          ...underwater.warmUpTargets(),
+          ...sky.warmUpTargets(),
+        ),
     preload: () => whales.preload(),
     update(state: World, herd: Herd, camera: THREE.Camera) {
       own.individual = player();
       let count = 0;
-      if (!hidesPlayer()) list[count++] = writePlayer(own, state.whale);
+      if (!hidesPlayer()) {
+        list[count++] = writePlayer(own, state.whale);
+        fx.pose(PLAYER_BODY, own, herd.time);
+      }
+      fx.update(own, herd.time, state);
       for (const pod of herd.pods) {
         for (const npc of pod.whales) {
           let instance = instances.get(npc);
           if (!instance) instances.set(npc, (instance = createInstance(npc.individual)));
           list[count++] = writeNpc(instance, npc, state.origin);
+          fx.pose(npc, instance, herd.time);
         }
       }
       list.length = count;
@@ -83,7 +103,7 @@ export function createPictureBook(
       underwater.update(state, camera);
       rings.draw(chorus.rings, herd.time, state.origin, camera.position);
       terrain.update(state);
-      sky.update(state);
+      sky.update(state, herd);
       clouds.update(state);
     },
   };
