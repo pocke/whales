@@ -32,7 +32,7 @@ for (const depth of ['reversed', 'logarithmic']) {
     await page.route('**/blank', (route) => route.fulfill({ contentType: 'text/html', body: '<body></body>' }));
     await page.goto('./blank');
     await page.addScriptTag({ content: chunks[0].code });
-    await expect(page.locator('body')).toHaveAttribute('data-compiled', '68');
+    await expect(page.locator('body')).toHaveAttribute('data-compiled', '76');
     expect(errors).toEqual([]);
   });
 }

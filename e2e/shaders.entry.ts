@@ -40,7 +40,7 @@ const [ring] = createChorus(1).rings;
 ring.start = 0;
 
 const fx = createWaterFx();
-for (const y of [1, -1]) stepWaterFx(fx, [{ id: 0, x: 0, y, z: 0, vy: -10, length: 14 }], 0.1);
+for (const y of [1, -1]) stepWaterFx(fx, [{ id: 0, x: 0, y, z: 0, vy: -10, length: 14, yaw: 0, pitch: 0, speed: 8 }], 0.1);
 // 水中の物は、カメラが水中にあるときに描く
 const diver = new THREE.PerspectiveCamera();
 diver.position.set(0, -5, 0);
@@ -53,7 +53,7 @@ for (const style of STYLES) {
   const spouts = createSpouts(lighting, style);
   spouts.draw(blows, 1, { x: 0, z: 0 });
   const splash = createSplash(lighting, style, fx);
-  splash.draw({ x: 0, z: 0 });
+  splash.draw({ x: 0, z: 0 }, 0);
   const underwater = createUnderwater(lighting, style, createSeabed(() => -30));
   underwater.update(createWorld(), diver);
   const rings = createRings(lighting, style);

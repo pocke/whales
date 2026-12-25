@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createHerd } from './herd';
-import { createWaterFx, stepWaterFx, type Body, type WaterFx } from './waterFx';
+import { createWaterFx, stepWaterFx, surfaceCrossing, type Body, type WaterFx } from './waterFx';
 import { createWaterStage, stepWaterStage } from './waterStage';
 import { createWorld } from './world';
 
-const body = (y: number, vy = 0, length = 14): Body => ({ id: 0, x: 10, y, z: -5, vy, length });
+const body = (y: number, vy = 0, length = 14): Body => ({ id: 0, x: 10, y, z: -5, vy, length, yaw: 0, pitch: 0, speed: 8 });
 
 /** 高さの列を順に渡して、起きた出来事を集める */
 function follow(fx: WaterFx, heights: number[], vy: number, dt = 1 / 60) {
@@ -51,6 +51,41 @@ describe('stepWaterFx', () => {
     const size = fx.splashes.length;
     for (let i = 0; i < 2000; i++) stepWaterFx(fx, [body(i % 100 < 50 ? 3 : -3, 9)], 1 / 30);
     expect(fx.splashes).toHaveLength(size);
+  });
+});
+
+describe('surfaceCrossing', () => {
+  const pitched = (y: number, pitch: number, speed = 8): Body => ({ ...body(y), pitch, speed });
+
+  it('is nothing while the whole body is under the water or in the air', () => {
+    expect(surfaceCrossing(body(-9))).toBeNull();
+    expect(surfaceCrossing(body(9))).toBeNull();
+  });
+
+  it('is where the axis of a tilted body meets the surface', () => {
+    const crossing = surfaceCrossing(pitched(-3, Math.PI / 4))!;
+    expect(crossing.x).toBeCloseTo(13);
+    expect(crossing.z).toBeCloseTo(-5);
+  });
+
+  it('is longer for a body lying flat than for one standing upright', () => {
+    expect(surfaceCrossing(pitched(0, 0))!.long).toBeGreaterThan(surfaceCrossing(pitched(0, Math.PI / 2))!.long);
+  });
+
+  it('churns more the faster the whale moves', () => {
+    expect(surfaceCrossing(pitched(0, 0.5, 20))!.churn).toBeGreaterThan(surfaceCrossing(pitched(0, 0.5, 2))!.churn);
+  });
+
+  it('fades as the body leaves the surface', () => {
+    expect(surfaceCrossing(body(1.2))!.opacity).toBeLessThan(surfaceCrossing(body(0))!.opacity);
+  });
+
+  it('is gathered for every whale at the surface on each step', () => {
+    const fx = createWaterFx();
+    stepWaterFx(fx, [body(0), { ...body(-20), id: 1 }], 1 / 60);
+    expect(fx.collars).toHaveLength(1);
+    stepWaterFx(fx, [body(20)], 1 / 60);
+    expect(fx.collars).toHaveLength(0);
   });
 });
 
