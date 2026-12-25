@@ -2,6 +2,9 @@ import './ui/style.css';
 import { createAudio } from './audio/audio';
 import { loadLanguage, saveLanguage } from './i18n/language';
 import { createDesktopInput } from './input/desktop';
+import { capturePixelRatio } from './photo/capture';
+import { createPhotoMode } from './photo/photoMode';
+import { bindTimeSpeed } from './settings/timeSpeed';
 import { watchInputMode } from './input/mode';
 import { createTouchInput, mergeInputs } from './input/touch';
 import { createPictureBook } from './render/pictureBook';
@@ -16,6 +19,7 @@ import { createTerrain, SEA_LEVEL } from './sim/terrain';
 import { findStart, overrideStart, placeAt } from './sim/terrainStart';
 import { setHour } from './sim/time';
 import { createWorld, stepWorld } from './sim/world';
+import { createAutoCruise } from './ui/autoCruise';
 import { createDebugPanel } from './ui/debug';
 import { parseOptions } from './ui/debugOptions';
 import { INITIAL_SCREEN, isMuffled, nextScreen, type ScreenEvent } from './ui/screen';
@@ -60,6 +64,32 @@ const mode = watchInputMode(matchMedia('(pointer: coarse)').matches, (next) => {
 });
 const touch = createTouchInput(canvas, { isPlaying: () => screen.name === 'playing' });
 let debugPanel: ReturnType<typeof createDebugPanel> | undefined;
+const cruise = createAutoCruise(world, camera, floor, options.at !== null || options.yaw !== null || options.pitch !== null, {
+  isPlaying: () => screen.name === 'playing',
+  discardInput: () => {
+    input.releaseAll();
+    touch.releaseAll();
+  },
+});
+/** 撮影は、描画の準備ができた start() の中で組み立てる */
+let capture: (scale: number) => Promise<{ blob: Blob; width: number; height: number }>;
+const photo = createPhotoMode(canvas, {
+  open: () => openPhoto(),
+  close: () => closePhoto(),
+  changed: () => (needsRender = true),
+  capture: (scale) => capture(scale),
+});
+
+function openPhoto() {
+  if (screen.name !== 'playing') return;
+  input.exitLock();
+  dispatch('openPhoto');
+}
+
+function closePhoto() {
+  dispatch('back');
+  if (mode.current !== 'touch' && !playingUnlocked && input.canLockPointer) void input.requestLock();
+}
 
 const dispatch = (event: ScreenEvent) => {
   const previous = screen.name;
@@ -69,6 +99,8 @@ const dispatch = (event: ScreenEvent) => {
     preview = { camera: createCamera(world.whale), seconds: 0 };
     preview.camera.lookYaw = -2.3;
   }
+  if (screen.name === 'photo' && previous !== 'photo') photo.enter(camera, world.clock);
+  if (previous === 'photo' && screen.name !== 'photo') photo.exit();
   needsRender = true;
   if (screen.name !== 'playing') {
     input.releaseAll();
@@ -84,6 +116,7 @@ settings.subscribe((values) => {
   audio.setVolumes(values);
   audio.setMuted(values.muted);
 });
+bindTimeSpeed(settings, world.clock, options.speed);
 
 const chooseWhale = (next: Choice) => {
   choice = next;
@@ -138,7 +171,12 @@ const ui = createUi({
   },
   bindHold: touch.hold,
   openSelect: () => dispatch('openSelect'),
-  openSettings: () => dispatch('openSettings'),
+  openSettings: () => {
+    ui.showSetting('timeSpeed', String(world.clock.speed));
+    dispatch('openSettings');
+  },
+  openPhoto,
+  toggleAuto: cruise.toggle,
   back: () => dispatch('back'),
   chooseWhale,
   settings,
@@ -147,9 +185,10 @@ const ui = createUi({
 const input = createDesktopInput(canvas, {
   isPlaying: () => screen.name === 'playing',
   openMenu,
-  lockChanged(locked) {
+  lockChanged(locked, released) {
     if (!locked) {
-      if (mode.current !== 'touch') dispatch('paused');
+      // 自分で解除した通知は、写真をすぐ閉じた後に届くとメニューを開いてしまう
+      if (!released && mode.current !== 'touch') dispatch('paused');
     }
     else {
       if (screen.pending) dispatch('granted');
@@ -175,7 +214,7 @@ function start() {
   const renderer = createRenderer(canvas);
   document.body.dataset.depth = renderer.depthMode;
   const terrainSource = createTerrainSource(terrain, renderer.maxTextureLayers);
-  const view = createPictureBook(() => player, meshes, terrainSource, options.style);
+  const view = createPictureBook(() => (photo.hidesWhale ? null : player), meshes, terrainSource, options.style);
   let settling = 0;
   if (options.debug) debugPanel = createDebugPanel(world.clock, () => (needsRender = true));
   const resize = () => {
@@ -192,6 +231,37 @@ function start() {
   terrainSource.onError = () => ui.fail('terrainError');
 
   meshes.onLoad(() => (needsRender = true));
+  const draw = () => {
+    const { name } = screen;
+    const { whale } = world;
+    // 選択画面では世界を止めたまま、泳ぐ動きだけを進める
+    const viewed = name === 'photo' ? photo.camera(whale, cameraFloor) : name === 'select' ? preview.camera : camera;
+    const swimming = { ...whale, swimPhase: whale.swimPhase + preview.seconds * 1.2, roll: 0, yawRate: 0 };
+    renderer.setFraming(name === 'photo' ? { offsetX: 0, offsetY: 0, zoom: photo.zoom } : ui.framing());
+    view.update(name === 'select' ? { ...world, whale: swimming } : world, viewed.position);
+    renderer.render(view, viewed);
+  };
+  capture = (scale) =>
+    new Promise((resolve, reject) => {
+      // 16M 画素はスマホの canvas で扱える大きさ、PC は 4K の 2 倍まで
+      const maxPixels = matchMedia('(pointer: coarse)').matches ? 16_777_216 : 33_177_600;
+      const ratio = capturePixelRatio(innerWidth, innerHeight, devicePixelRatio, scale, renderer.maxImageSize, maxPixels);
+      try {
+        renderer.failed();
+        renderer.resize(innerWidth, innerHeight, ratio);
+        for (let i = 0; i < view.settleFrames; i++) draw();
+        // メモリが足りないと例外にならずに黒い画になる
+        if (renderer.failed()) return reject(new Error('could not draw at this size'));
+        const { width, height } = canvas;
+        // toBlob は呼んだ時点の画を取るので、すぐに元の大きさへ戻せる
+        canvas.toBlob(
+          (blob) => (blob ? resolve({ blob, width, height }) : reject(new Error('toBlob failed'))),
+          'image/png',
+        );
+      } finally {
+        resize();
+      }
+    });
   selector.choose(player);
 
   const started = performance.now();
@@ -202,16 +272,17 @@ function start() {
     const { name, from } = screen;
     if (name === 'playing' || name === 'title' || (name === 'settings' && from === 'title')) {
       const { mouseSensitivity, touchSensitivity, invertY } = settings.values;
-      const played =
+      const manual =
         name === 'playing'
           ? mergeInputs(
               tuneInput(input.read(), mouseSensitivity, invertY),
               tuneInput(touch.read(), touchSensitivity, invertY),
             )
           : IDLE_INPUT;
+      const played = cruise.drive(name, manual, dt);
       applyPlayerInput(world.whale, camera, played);
       stepWorld(world, played, dt, floor);
-      const cameraInput = { freeLook: played.lookingAround, title: name !== 'playing' };
+      const cameraInput = { freeLook: played.lookingAround || cruise.holdsCamera, title: name !== 'playing' };
       stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);
       ui.tick(dt);
       needsRender = true;
@@ -243,14 +314,10 @@ function start() {
       hour: 12,
       listener: { position: { x: x + origin.x, y, z: z + origin.z }, yaw: camera.yaw + camera.lookYaw },
     });
+    photo.step(dt);
     if (needsRender) settling = view.settleFrames;
     if (settling > 0) {
-      // 選択画面では世界を止めたまま、泳ぐ動きだけを進める
-      const viewed = name === 'select' ? preview.camera : camera;
-      const swimming = { ...whale, swimPhase: whale.swimPhase + preview.seconds * 1.2, roll: 0, yawRate: 0 };
-      renderer.setFraming(ui.framing());
-      view.update(name === 'select' ? { ...world, whale: swimming } : world, viewed.position);
-      renderer.render(view, viewed);
+      draw();
       needsRender = false;
       settling--;
     }

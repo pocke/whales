@@ -96,6 +96,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
   return {
     maxTextureLayers: gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS) as number,
+    maxImageSize: renderer.capabilities.maxTextureSize,
+    /** 前に呼んでから、確保の失敗やコンテキストの喪失が起きたか */
+    failed: () => gl.isContextLost() || gl.getError() !== gl.NO_ERROR,
     depthMode: reversedDepthBuffer ? 'reversed' : logarithmicDepthBuffer ? 'logarithmic' : 'standard',
     resize(width: number, height: number, pixelRatio: number) {
       renderer.setPixelRatio(pixelRatio);
@@ -111,9 +114,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       framing = next;
       project();
     },
-    render(view: View, state: CameraState) {
+    render(view: View, state: Pick<CameraState, 'position' | 'target'> & { roll?: number }) {
       camera.position.set(state.position.x, state.position.y, state.position.z);
       camera.lookAt(state.target.x, state.target.y, state.target.z);
+      if (state.roll) camera.rotateZ(state.roll);
       camera.updateMatrixWorld();
       view.prepare?.(renderer, camera);
       // 深度の解決は、合成で深度を読む画風だけにする

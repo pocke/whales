@@ -12,7 +12,7 @@ import type { TerrainSource } from './terrainSource';
 import { createWhaleView, playerInstance } from './whale';
 
 export function createPictureBook(
-  player: () => Individual,
+  player: () => Individual | null,
   meshes: WhaleMeshes,
   terrainSource: TerrainSource,
   style: StyleId,
@@ -34,7 +34,8 @@ export function createPictureBook(
     },
     composite: clouds.composite,
     update(state: World, viewpoint: Vec3) {
-      whales.draw([playerInstance(state.whale, player())], viewpoint);
+      const shown = player();
+      whales.draw(shown ? [playerInstance(state.whale, shown)] : [], viewpoint);
       terrain.update(state);
       sky.update(state);
       clouds.update(state);
