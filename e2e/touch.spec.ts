@@ -243,6 +243,44 @@ test.describe('on a small screen', () => {
     await expect(page.getByRole('dialog')).toBeVisible();
   });
 
+  test('presses a button when another finger lifts in the same event', async ({ page, touch: _ }) => {
+    await start(page);
+    await page.locator('#open-menu').evaluate((button) => {
+      const canvas = document.getElementById('view')!;
+      const box = button.getBoundingClientRect();
+      const other = new Touch({ identifier: 1, target: canvas, clientX: 180, clientY: 300 });
+      const own = new Touch({ identifier: 2, target: button, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 });
+      button.dispatchEvent(new TouchEvent('touchend', { cancelable: true, changedTouches: [other, own] }));
+    });
+    await expect(page.getByRole('dialog')).toBeVisible();
+  });
+
+  test('releases a lock which is granted after a finger has already touched', async ({ page, touch }) => {
+    await page.addInitScript(() => {
+      const request = Element.prototype.requestPointerLock;
+      Element.prototype.requestPointerLock = function (...args) {
+        return new Promise((done) => setTimeout(done, 500)).then(() => request.apply(this, args));
+      };
+    });
+    await page.goto('./?debug');
+    await page.mouse.move(10, 10);
+    await expect(page.locator('body')).toHaveAttribute('data-input', 'desktop');
+    await page.locator('#start').click();
+    await touch('Start', [1, 200, 200]);
+    await touch('End');
+    await expect(page.locator('body')).toHaveAttribute('data-screen', 'playing');
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => document.pointerLockElement)).toBeNull();
+    await expect(page.locator('body')).toHaveAttribute('data-screen', 'playing');
+  });
+
+  test('has no full screen button on an iPad', async ({ page, touch: _ }) => {
+    await page.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPad)' }));
+    await start(page);
+    await expect(page.locator('#open-menu')).toBeVisible();
+    await expect(page.locator('#fullscreen')).toHaveCount(0);
+  });
+
   test('has no full screen button where the browser cannot do it', async ({ page, touch: _ }) => {
     await page.addInitScript(() => Object.defineProperty(document, 'fullscreenEnabled', { get: () => false }));
     await start(page);

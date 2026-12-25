@@ -93,8 +93,12 @@ const input = createDesktopInput(canvas, {
     if (!locked) {
       if (mode.current !== 'touch') dispatch('paused');
     }
-    else if (screen.pending) dispatch('granted');
-    else input.exitLock();
+    else {
+      const requested = screen.pending;
+      if (requested) dispatch('granted');
+      // 成立を待つ間に指で触れると、mode が変わった時点ではまだ解除するロックが無い
+      if (!requested || mode.current === 'touch') input.exitLock();
+    }
   },
   lockFailed: () => dispatch('refused'),
 });

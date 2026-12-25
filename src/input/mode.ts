@@ -26,6 +26,9 @@ export function watchInputMode(coarse: boolean, changed: (mode: InputMode) => vo
   addEventListener('pointerup', lift, true);
   addEventListener('pointercancel', lift, true);
   addEventListener('blur', () => fingers.clear());
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) fingers.clear();
+  });
   addEventListener('keydown', (event) => {
     if (!(event as KeyboardEvent).repeat) use('desktop');
   }, true);

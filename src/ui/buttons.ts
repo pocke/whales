@@ -1,5 +1,6 @@
 import type { MessageKey } from '../i18n/dictionary';
 import type { Controls } from '../sim/flight';
+import { isAppleTouchDevice } from './platform';
 
 export type ButtonSpec = {
   id: string;
@@ -56,9 +57,12 @@ function createButton(spec: ButtonSpec, bindHold: BindHold) {
   // pointerType では分けない。Apple Pencil は pen でも TouchEvent を出す
   button.addEventListener('touchend', (event) => {
     event.preventDefault();
-    const { clientX, clientY } = event.changedTouches[0];
-    const under = document.elementFromPoint(clientX, clientY);
-    if (under && button.contains(under)) spec.press();
+    // changedTouches には、同時に離れた他の要素の指も入る
+    const lifted = [...event.changedTouches].some(
+      ({ target, clientX, clientY }) =>
+        button.contains(target as Node) && button.contains(document.elementFromPoint(clientX, clientY)),
+    );
+    if (lifted) spec.press();
   });
   return button;
 }
@@ -67,9 +71,9 @@ export function fillButtons(container: HTMLElement, specs: ButtonSpec[], bindHol
   container.append(...specs.map((spec) => createButton(spec, bindHold)));
 }
 
-/** iPhone の Safari のように要素の全画面表示が無いブラウザでは undefined */
+/** 全画面にできないか、iPadOS のように下へのスワイプで全画面を抜けてしまう端末では undefined */
 export function fullscreenButton(): ButtonSpec | undefined {
-  if (!document.fullscreenEnabled) return undefined;
+  if (!document.fullscreenEnabled || isAppleTouchDevice(navigator)) return undefined;
   return {
     id: 'fullscreen',
     label: 'fullscreen',

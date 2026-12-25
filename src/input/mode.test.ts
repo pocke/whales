@@ -4,11 +4,13 @@ import { watchInputMode, type InputMode } from './mode';
 function setup(coarse: boolean) {
   const page = new EventTarget();
   vi.stubGlobal('addEventListener', page.addEventListener.bind(page));
+  const doc = Object.assign(new EventTarget(), { hidden: false });
+  vi.stubGlobal('document', doc);
   const changes: InputMode[] = [];
   const mode = watchInputMode(coarse, (next) => changes.push(next));
   const send = (type: string, pointerType?: string, properties: object = {}) =>
     page.dispatchEvent(Object.assign(new Event(type), { pointerType, pointerId: 1, ...properties }));
-  return { mode, send, changes };
+  return { mode, send, changes, doc };
 }
 
 describe('watchInputMode', () => {
@@ -38,6 +40,15 @@ describe('watchInputMode', () => {
     send('pointermove', 'mouse', { pointerId: 2 });
     expect(mode.current).toBe('touch');
     send('pointercancel', 'touch');
+    send('pointermove', 'mouse', { pointerId: 2 });
+    expect(mode.current).toBe('desktop');
+  });
+
+  it('forgets the fingers when the tab is hidden', () => {
+    const { mode, send, doc } = setup(true);
+    send('pointerdown', 'touch');
+    doc.hidden = true;
+    doc.dispatchEvent(new Event('visibilitychange'));
     send('pointermove', 'mouse', { pointerId: 2 });
     expect(mode.current).toBe('desktop');
   });
