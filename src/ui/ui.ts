@@ -19,7 +19,7 @@ import { fillSettings } from './settingsView';
 import type { createSettings } from '../settings/settings';
 import type { Choice } from '../whale/choice';
 
-type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | 'F' | 'E' | '1 – 4' | 'Esc';
+type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | 'F' | 'E' | 'P' | 'O' | '1 – 4' | 'Esc';
 
 const CONTROLS: [MessageKey | KeyName, MessageKey][] = [
   ['W / S', 'speed'],
@@ -30,6 +30,8 @@ const CONTROLS: [MessageKey | KeyName, MessageKey][] = [
   ['E', 'abilityHelp'],
   ['wheelKey', 'zoom'],
   ['rightDragKey', 'freeLook'],
+  ['P', 'photoMode'],
+  ['O', 'autoCruise'],
   ['1 – 4', 'styleKeys'],
   ['Esc', 'pause'],
 ];
@@ -43,6 +45,7 @@ const TOUCH_CONTROLS: [MessageKey, MessageKey][] = [
   ['callButtonKey', 'call'],
   ['abilityButtonKey', 'abilityHelp'],
   ['menuButtonKey', 'pause'],
+  ['topButtonsKey', 'photoAndCruise'],
 ];
 
 const HELP_SECONDS = 7;
@@ -59,6 +62,8 @@ export interface UiActions {
   bindHold: BindHold;
   openSelect(): void;
   openSettings(): void;
+  openPhoto(): void;
+  toggleAuto(): void;
   back(): void;
   chooseWhale(choice: Choice): void;
   chooseStyle(style: StyleId): void;
@@ -83,18 +88,30 @@ export function createUi(actions: UiActions) {
   const menuSelect = element<HTMLButtonElement>('menu-select');
   const menuSettings = element('menu-settings');
   const selectView = createSelectView(actions.chooseWhale);
-  fillSettings(element('settings-list'), actions.settings);
+  const settingsView = fillSettings(element('settings-list'), actions.settings);
   // 上の列は右端から左へ並ぶので、先頭のメニューがいつも右上の角に来る。画風などの項目はここへ足す
   const toolbar: (ButtonSpec | undefined)[] = [
     { id: 'open-menu', label: 'pause', icon: ICONS.menu, press: () => actions.openMenu() },
     fullscreenButton(),
+    { id: 'open-photo', label: 'photoMode', icon: ICONS.photo, press: () => actions.openPhoto() },
+    {
+      id: 'auto',
+      label: 'autoCruise',
+      icon: ICONS.auto,
+      press: () => {
+        actions.toggleAuto();
+        // フォーカスが残ると、手動に戻った後の Enter で始まり直す
+        (document.activeElement as HTMLElement | null)?.blur();
+      },
+    },
     { id: 'call', label: 'call', icon: ICONS.call, press: () => actions.call() },
     { id: 'ability', label: 'ability', icon: ICONS.ability, ...actions.ability },
   ];
   fillButtons(element('toolbar'), toolbar.filter((spec) => spec !== undefined), actions.bindHold);
   fillButtons(element('pad-left'), SPEED_BUTTONS, actions.bindHold);
   fillButtons(element('pad-right'), LIFT_BUTTONS, actions.bindHold);
-  const menuButton = element('open-menu');
+  const playOnlyButtons = ['open-menu', 'open-photo', 'auto'].map((id) => element(id));
+  element('auto').setAttribute('aria-pressed', 'false');
   const unlockedButton = element('play-unlocked');
   let mode: InputMode = 'desktop';
   const languageButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-language]')];
@@ -106,7 +123,8 @@ export function createUi(actions: UiActions) {
 
   // タッチではロックできていても Esc キーが無いので、ボタンを出す
   const showMenuButton = () => {
-    menuButton.hidden = !(screenName === 'playing' && (mode === 'touch' || !actions.isPointerLocked()));
+    const hidden = !(screenName === 'playing' && (mode === 'touch' || !actions.isPointerLocked()));
+    for (const button of playOnlyButtons) button.hidden = hidden;
   };
 
   start.addEventListener('click', actions.requestPlay);
@@ -187,6 +205,8 @@ export function createUi(actions: UiActions) {
         selectView.focus();
       } else if (screen.name === 'settings') {
         settings.querySelector('input')?.focus();
+      } else if (screen.name === 'photo') {
+        // フォーカスは撮影のパネルが受け持つ
       } else if (screen.name === 'menu') {
         opener(menuSelect, menuSettings, resume).focus();
       } else {
@@ -194,6 +214,7 @@ export function createUi(actions: UiActions) {
       }
     },
     showChoice: selectView.show,
+    showSetting: settingsView.show,
     showStyle(style: StyleId) {
       for (const button of styleButtons) button.setAttribute('aria-pressed', String(button.dataset.style === style));
     },

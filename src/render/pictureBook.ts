@@ -29,6 +29,7 @@ export function createPictureBook(
   water: WaterStage,
   chorus: Chorus,
   abilities: Abilities,
+  hidesPlayer: () => boolean = () => false,
 ) {
   const scene = new THREE.Scene();
   const clip = createRiftClip();
@@ -67,8 +68,10 @@ export function createPictureBook(
     update(state: World, herd: Herd, camera: THREE.Camera) {
       own.individual = player();
       let count = 0;
-      list[count++] = writePlayer(own, state.whale);
-      fx.pose(PLAYER_BODY, own, herd.time);
+      if (!hidesPlayer()) {
+        list[count++] = writePlayer(own, state.whale);
+        fx.pose(PLAYER_BODY, own, herd.time);
+      }
       fx.update(own, herd.time, state);
       for (const pod of herd.pods) {
         for (const npc of pod.whales) {

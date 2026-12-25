@@ -20,6 +20,8 @@ export type BindHold = (button: HTMLElement, control: keyof Controls, direction:
 export const ICONS = {
   menu: 'M5 7h14M5 12h14M5 17h14',
   fullscreen: 'M9 4H4v5M15 4h5v5M20 15v5h-5M9 20H4v-5',
+  photo: 'M4 8h4l2-3h4l2 3h4v11H4zM12 10.5a3 3 0 1 0 .01 0z',
+  auto: 'M3 13q3-6 9-6t9 6M3 18q3-2 4.5 0t4.5 0t4.5 0t4.5 0',
   call: 'M6 12h.01M10 8a6 6 0 0 1 0 8M14 5a10 10 0 0 1 0 14',
   ability: 'M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z',
 };

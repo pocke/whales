@@ -24,6 +24,33 @@
       <dl class="controls"></dl>
     </aside>
 
+    <p id="auto-notice" role="status" data-i18n="autoNotice"></p>
+
+    <section id="photo" class="panel" aria-labelledby="photo-heading" tabindex="-1" hidden>
+      <h2 id="photo-heading" data-i18n="photoMode"></h2>
+      <p id="photo-status" role="status"></p>
+      <div class="actions">
+        <button id="photo-save" type="button" class="primary" data-i18n="savePhoto"></button>
+        <button id="photo-share" type="button" data-i18n="sharePhoto" hidden></button>
+        <button id="photo-toggle" type="button" data-i18n="photoControls" aria-expanded="true" aria-controls="photo-controls"></button>
+        <button id="photo-exit" type="button" data-i18n="back"></button>
+      </div>
+      <div id="photo-controls">
+        <label class="setting range"><span data-i18n="photoHeight"></span><input id="photo-height" type="range" /></label>
+        <label class="setting range"><span data-i18n="photoDistance"></span><input id="photo-distance" type="range" /></label>
+        <label class="setting range"><span data-i18n="photoZoom"></span><input id="photo-zoom" type="range" /></label>
+        <label class="setting range"><span data-i18n="photoRoll"></span><input id="photo-roll" type="range" /></label>
+        <label class="setting range">
+          <span data-i18n="photoTime"></span><input id="photo-hour" type="range" min="0" max="23.99" step="0.01" />
+          <output id="photo-hour-value"></output>
+        </label>
+        <label class="setting toggle"><input id="photo-hide-whale" type="checkbox" /><span data-i18n="hideWhale"></span></label>
+        <label class="setting toggle"><input id="photo-double" type="checkbox" /><span data-i18n="doubleResolution"></span></label>
+        <p class="note for-desktop" data-i18n="photoHelpDesktop"></p>
+        <p class="note for-touch" data-i18n="photoHelpTouch"></p>
+      </div>
+    </section>
+
     <div id="play-buttons" hidden>
       <div id="toolbar"></div>
       <div id="pad-left" class="pad"></div>
