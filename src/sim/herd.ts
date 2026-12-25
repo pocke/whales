@@ -2,6 +2,7 @@ import { individualOf, type Individual } from '../whale/individual';
 import { SPECIES, SPECIES_IDS, type SpeciesId } from '../whale/species';
 import { CEILING, type FloorHeight, type Vec3 } from './flight';
 import { approach, clamp, createRandom, wrapAngle } from './math';
+import { createSpoutPool, spoutInterval, stepSpouts, type Spout } from './spouts';
 
 export const MAX_WHALES = 28;
 /** 視界の中に出すときの、カメラからの最短距離 (m) */
@@ -13,6 +14,7 @@ const SPAWN_MAX_DISTANCE = 3000;
 const DESPAWN_DISTANCE = 3800;
 const FADE_SECONDS = 6;
 const CEILING_MARGIN = 120;
+const MIN_ROOM = 5;
 const ENCOUNTER_DISTANCE = 300;
 /** この秒数クジラが近くに来なければ、前方の群れを会いに向かわせる */
 const LONELY_SECONDS = 70;
@@ -64,6 +66,11 @@ export interface Npc {
   swimPhase: number;
   swimStrength: number;
   opacity: number;
+  /** 次に潮を吹く時刻と、最後に吹いた時刻 */
+  nextSpout: number;
+  lastSpout: number;
+  /** 次の潮が、仲間に続くものか */
+  answering: boolean;
 }
 
 export interface Pod {
@@ -85,6 +92,8 @@ export interface Pod {
 
 export interface Herd {
   pods: Pod[];
+  /** 使い回す枠。start から SPOUT_LIFE 秒を過ぎた枠は空き */
+  spouts: Spout[];
   time: number;
   nextId: number;
   nextSpawn: number;
@@ -107,6 +116,7 @@ export const createSurroundings = (length: number): Surroundings => ({
 
 export const createHerd = (seed: number): Herd => ({
   pods: [],
+  spouts: createSpoutPool(),
   time: 0,
   nextId: 1,
   nextSpawn: 0,
@@ -173,7 +183,8 @@ function spawn(herd: Herd, around: Surroundings, floor: FloorHeight, initial: bo
   const room = MAX_WHALES - countOf(herd);
   const species = SPECIES_IDS[Math.floor(random() * SPECIES_IDS.length)];
   const motion = MOTION[species];
-  if (room < motion.pod[0]) return;
+  // 空きができるたびに埋めると小さい群ればかりになるので、まとまって空くのを待つ
+  if (room < Math.max(motion.pod[0], MIN_ROOM)) return;
   const count = chooseSize(random, motion.pod, room);
   const { length } = SPECIES[species];
   const slots = formation(random, count, length);
@@ -213,6 +224,9 @@ function spawn(herd: Herd, around: Surroundings, floor: FloorHeight, initial: bo
       swimPhase: random() * 2 * Math.PI,
       swimStrength: 1,
       opacity: initial ? 1 : 0,
+      nextSpout: herd.time + spoutInterval(random) * random(),
+      lastSpout: 0,
+      answering: false,
     };
   });
   herd.pods.push({
@@ -486,5 +500,6 @@ export function stepHerd(herd: Herd, around: Surroundings, dt: number, floor: Fl
     for (const npc of pod.whales) STEER[npc.behavior.kind](herd, pod, npc, around, dt, floor);
   }
   separate(herd, around, floor);
+  for (const pod of herd.pods) stepSpouts(herd.spouts, pod.whales, herd.time, herd.random);
   fadeAndRemove(herd, around, dt);
 }
