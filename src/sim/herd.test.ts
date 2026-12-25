@@ -50,6 +50,17 @@ function run(
   return around;
 }
 
+/** プレイヤーを一番近いクジラへ向ける */
+function chase({ player }: Surroundings, herd: Herd) {
+  const target = whalesOf(herd).reduce<Npc | undefined>(
+    (best, w) => (!best || distance(w.position, player) < distance(best.position, player) ? w : best),
+    undefined,
+  );
+  if (!target) return;
+  player.yaw = Math.atan2(target.position.z - player.z, target.position.x - player.x);
+  player.y += Math.max(-6, Math.min(6, target.position.y - player.y)) * DT;
+}
+
 const inView = (around: Surroundings, p: { x: number; y: number; z: number }) => {
   const { view } = around;
   const d = distance(p, view);
@@ -123,17 +134,8 @@ describe('herd', () => {
       around.player.speed = 28;
       let closest = Infinity;
       for (let i = 0; i < 600 / DT; i++) {
-        // 一番近いクジラへ向かって泳ぎ続ける
         const { player } = around;
-        const whales = whalesOf(herd);
-        const target = whales.reduce<Npc | undefined>(
-          (best, w) => (!best || distance(w.position, player) < distance(best.position, player) ? w : best),
-          undefined,
-        );
-        if (target) {
-          player.yaw = Math.atan2(target.position.z - player.z, target.position.x - player.x);
-          player.y += Math.max(-6, Math.min(6, target.position.y - player.y)) * DT;
-        }
+        chase(around, herd);
         swim(around, 0, DT);
         stepHerd(herd, around, DT, sea);
         for (const [n, a] of whalesOf(herd).entries()) {
@@ -240,5 +242,45 @@ describe('herd', () => {
     }
     expect(world.origin.x).toBeGreaterThan(0);
     expect(Math.max(...travelled.slice(1).map((x, i) => Math.abs(x - travelled[i])))).toBeLessThan(2);
+  });
+
+  it('turns towards where it yields instead of sliding sideways', () => {
+    let sideways = 0;
+    for (const seed of [1, 2, 3]) {
+      const herd = createHerd(seed);
+      const around = createSurroundings(14);
+      for (let i = 0; i < 600 / DT; i++) {
+        // 一番近いクジラへ向かって泳ぎ続けて、よけさせる
+        chase(around, herd);
+        swim(around, 0, DT);
+        stepHerd(herd, around, DT, sea);
+          for (const w of whalesOf(herd)) {
+            const across = Math.abs(w.drift.z * Math.cos(w.yaw) - w.drift.x * Math.sin(w.yaw));
+            sideways = Math.max(sideways, across / w.speed);
+          }
+      }
+    }
+    expect(sideways).toBeLessThan(0.55);
+  });
+
+  it('starts to yield to a player diving from above before they get close', () => {
+    const herd = createHerd(1);
+    const around = createSurroundings(14);
+    stepHerd(herd, around, DT, sea);
+    const [pod] = herd.pods;
+    herd.pods.length = 1;
+    herd.nextSpawn = Infinity;
+    herd.lastEncounter = Infinity;
+    pod.whales.length = 1;
+    const [whale] = pod.whales;
+    const { player } = around;
+    // 8 秒後に、真上から降りてきたプレイヤーと同じ場所になる
+    player.speed = 2;
+    player.climb = -20;
+    player.x = whale.position.x + Math.cos(whale.yaw) * whale.speed * 8 - 16;
+    player.z = whale.position.z + Math.sin(whale.yaw) * whale.speed * 8;
+    player.y = whale.position.y + 160;
+    for (let i = 0; i < 2 / DT; i++) stepHerd(herd, around, DT, sea);
+    expect(Math.hypot(whale.drift.x, whale.drift.y, whale.drift.z)).toBeGreaterThan(0.3);
   });
 });

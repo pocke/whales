@@ -336,6 +336,7 @@ function avoid(
   y: number,
   z: number,
   vx: number,
+  vy: number,
   vz: number,
   safe: number,
 ): void {
@@ -343,12 +344,14 @@ function avoid(
   const oy = npc.position.y - y;
   const oz = npc.position.z - z;
   const rvx = Math.cos(npc.yaw) * npc.speed - vx;
+  const rvy = -vy;
   const rvz = Math.sin(npc.yaw) * npc.speed - vz;
-  const speed2 = rvx * rvx + rvz * rvz;
-  const time = speed2 > 0.01 ? clamp(-(ox * rvx + oz * rvz) / speed2, 0, 14) : 0;
+  const speed2 = rvx * rvx + rvy * rvy + rvz * rvz;
+  const time = speed2 > 0.01 ? clamp(-(ox * rvx + oy * rvy + oz * rvz) / speed2, 0, 14) : 0;
   let px = ox + rvx * time;
+  const py = oy + rvy * time;
   let pz = oz + rvz * time;
-  let miss = Math.hypot(px, oy, pz);
+  let miss = Math.sqrt(px * px + py * py + pz * pz);
   if (miss >= safe) return;
   if (miss < 1) {
     // 真正面から来る相手には右へよける
@@ -357,9 +360,9 @@ function avoid(
     miss = 1;
   }
   const strength = ((safe - miss) / Math.max(time, 3)) * 1.5;
-  const norm = Math.hypot(px, oy, pz);
+  const norm = Math.sqrt(px * px + py * py + pz * pz);
   wish.x += (px / norm) * strength;
-  wish.y += (oy / norm) * strength;
+  wish.y += (py / norm) * strength;
   wish.z += (pz / norm) * strength;
 }
 
@@ -383,9 +386,10 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
   const vz = sin * motion.speed + ez * pull;
 
   const turn = turnRate(length) * dt;
-  const step = clamp(wrapAngle(Math.atan2(vz, vx) - npc.yaw), -turn, turn);
+  const step = clamp(wrapAngle(Math.atan2(vz + drift.z, vx + drift.x) - npc.yaw), -turn, turn);
   npc.yaw = wrapAngle(npc.yaw + step);
-  npc.yawRate = step / dt;
+  // 生の値は定位置の近くで急に変わり、体の曲がりが 1 フレームで跳ぶ
+  npc.yawRate = approach(npc.yawRate, step / dt, dt, 0.5);
   npc.speed = approach(npc.speed, clamp(Math.hypot(vx, vz), motion.speed * 0.6, motion.speed * 1.6), dt, 3);
 
   wish.x = wish.y = wish.z = 0;
@@ -397,6 +401,7 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
     player.y,
     player.z,
     Math.cos(player.yaw) * player.speed,
+    player.climb,
     Math.sin(player.yaw) * player.speed,
     minimumGap(length, player.length) + 25,
   );
@@ -406,11 +411,12 @@ const swim: Steer = (herd, pod, npc, around, dt, floor) => {
       const safe = minimumGap(length, whale.individual.length) * 1.25 + 2;
       const p = whale.position;
       if (Math.abs(p.x - position.x) > safe + 150 || Math.abs(p.z - position.z) > safe + 150) continue;
-      avoid(wish, npc, p.x, p.y, p.z, Math.cos(whale.yaw) * whale.speed, Math.sin(whale.yaw) * whale.speed, safe);
+      avoid(wish, npc, p.x, p.y, p.z, Math.cos(whale.yaw) * whale.speed, 0, Math.sin(whale.yaw) * whale.speed, safe);
     }
   }
-  const strongest = motion.speed * 1.2;
-  const size = Math.hypot(wish.x, wish.y, wish.z);
+  // 前進より横滑りが目立たない大きさに抑える。よけきれない分は separate が押し戻す
+  const strongest = npc.speed * 0.5;
+  const size = Math.sqrt(wish.x * wish.x + wish.y * wish.y + wish.z * wish.z);
   const scale = size > strongest ? strongest / size : 1;
   drift.x = approach(drift.x, wish.x * scale, dt, 1.5);
   drift.y = approach(drift.y, wish.y * scale, dt, 1.5);
