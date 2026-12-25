@@ -104,7 +104,8 @@ void main() {
   float banded = depth + .12 * (texture(detailMap, p / 1024.).g - .5);
   depth = clamp(mix(floor(banded * 4.) / 4., banded, STYLE == 0 ? .45 : .6), 0., 1.);
 #endif
-  vec3 color = mix(shallow, deep, depth) * (sunColor * max(sunDir.y, .15) * .7 + ambientColor * .8);
+  float lit = 1. - cloudShadow(vWorld);
+  vec3 color = mix(shallow, deep, depth) * (sunColor * max(sunDir.y, .15) * .7 * lit + ambientColor * .8);
 
   if (below) {
     outColor = vec4(mix(color, deep, .5), 1);
@@ -119,9 +120,15 @@ void main() {
 #if STYLE == 3
   // 遠くは法線のばらつきを指数の小ささに置き換えて、ちらつきを防ぐ
   float shininess = mix(700., 180., smoothstep(300., 5000., dist));
-  color += sunColor * pow(highlight, shininess) * 3. * shininess / 700.;
-#elif STYLE != 1
-  color += sunColor * smoothstep(.997, .999, highlight) * .35;
+  color += sunColor * pow(highlight, shininess) * 3. * shininess / 700. * lit;
+#else
+  // 月の光は弱いので、色はそのままに明るさをそろえて帯が見えるようにする
+  vec3 glint = sunColor / max(max(sunColor.r, max(sunColor.g, sunColor.b)), .35);
+#if STYLE == 1
+  color += glint * smoothstep(.985, .998, highlight) * .3 * lit;
+#else
+  color += glint * smoothstep(.997, .999, highlight) * .35 * lit;
+#endif
 #endif
 
   // 波打ち際の泡。遠浅でも幅が広がらないように、深さを海底の傾きで割って岸までの距離にする
@@ -131,9 +138,9 @@ void main() {
   float surf = 1. - smoothstep(4., 14., offshore + 7. * sin(time + foamNoise.r * 14.) * foamNoise.g);
   surf *= 1. - smoothstep(2000., 6000., dist);
 #if STYLE == 3
-  color = mix(color, vec3(.7) * (sunColor * .7 + ambientColor), surf * .6);
+  color = mix(color, vec3(.7) * (sunColor * .7 * lit + ambientColor), surf * .6);
 #else
-  color = mix(color, vec3(.95) * (sunColor * .9 + ambientColor), surf * (STYLE == 1 ? .6 : .85));
+  color = mix(color, vec3(.95) * (sunColor * .9 * lit + ambientColor), surf * (STYLE == 1 ? .6 : .85));
 #endif
 
   outColor = vec4(applyFog(color, vWorld), 1);

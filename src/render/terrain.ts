@@ -174,7 +174,8 @@ void main() {
 #else
   l = max(l, 0.);
 #endif
-  color *= sunColor * l * (STYLE == 3 ? 1. : .85) + ambientColor * (.55 + .45 * shadingNormal.y);
+  float lit = 1. - cloudShadow(vWorld);
+  color *= sunColor * l * lit * (STYLE == 3 ? 1. : .85) + ambientColor * (.55 + .45 * shadingNormal.y);
   outColor = vec4(applyFog(color, vWorld), 1);
 }`;
 
