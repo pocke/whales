@@ -367,7 +367,7 @@ function start() {
     // 選択画面では世界を止めたまま、泳ぐ動きだけを進める
     const viewed = name === 'photo' ? photo.camera(whale, cameraFloor) : name === 'select' ? preview.camera : camera;
     const swimming = { ...whale, swimPhase: whale.swimPhase + preview.seconds * 1.2, roll: 0, yawRate: 0 };
-    renderer.setFraming(name === 'photo' ? { offsetX: 0, offsetY: 0, zoom: photo.zoom } : ui.framing());
+    renderer.setFraming(name === 'photo' ? photo.framing() : ui.framing());
     const { view, pass } = rifts.update(name === 'select' ? { ...world, whale: swimming } : world, herd, renderer.aim(viewed));
     renderer.render(view, viewed, pass);
   };
