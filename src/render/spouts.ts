@@ -9,10 +9,10 @@ const PARTICLES = 56;
 
 /** 高さ (m)、横の広がり (高さ比)、V 字に分かれる度合い */
 const FORMS: Record<SpeciesId, [height: number, spread: number, split: number]> = {
-  // シロナガスは細く高く、ザトウは低くふさふさ、マッコウは 5 m まで斜めに上がる
+  // シロナガスは細く高く、ザトウは低くふさふさ。マッコウは一番大きい個体でも 5 m を超えない
   blue: [10.5, 0.07, 0],
   humpback: [3.2, 0.3, 0.22],
-  sperm: [4.8, 0.22, 0],
+  sperm: [4.4, 0.22, 0],
   // 高さの資料が無いので、体格から決めた値
   orca: [2.4, 0.22, 0],
   narwhal: [1.5, 0.22, 0],
@@ -43,13 +43,14 @@ void main() {
   vec3 across = normalize(cross(axis, vec3(0., 0., 1.) + axis.yzx * .01));
   vec3 other = cross(axis, across);
 
-  float along = H * (.12 + .88 * sqrt(h2)) * (1. - exp(-max(t, 0.) * 3.5));
+  float along = H * (.03 + .97 * sqrt(h2)) * (1. - exp(-max(t, 0.) * 3.5));
   float angle = h3 * 6.2832;
   float wide = sqrt(h4) * spread * (.15 * H + along) * (1. + .35 * max(t, 0.));
   vec3 center = iPlace.xyz + axis * along + (across * cos(angle) + other * sin(angle)) * wide;
   // V 字は体の左右へ分ける。iDirection.w と軸で体の右を作る
   vec3 right = vec3(-sin(iDirection.w), 0., cos(iDirection.w));
-  center += right * (h3 < .5 ? -1. : 1.) * iForm.z * along;
+  // 広がりの角度と同じ乱数で分けると偏りが出て、向きによって V 字が打ち消される
+  center += right * (hash2(ivec2(int(particle) + 401, int(seed))) < .5 ? -1. : 1.) * iForm.z * along;
   // 風に流されながら、ゆっくり沈む
   center += vec3(.9, -.12 * max(t, 0.), .4) * max(t, 0.);
 
