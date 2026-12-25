@@ -16,6 +16,9 @@ const YAW_TAU = 0.7;
 const PITCH_TAU = 0.7;
 const FLOOR_SOFT_ZONE = 40;
 const CEILING_SOFT_ZONE = 100;
+/** この距離だけ先の地面を見て、届く前に越えられる速さで浮き始める */
+const LOOK_AHEAD = [10, 30, 60, 100, 160, 240, 340, 460];
+const HARD_CLEARANCE = 4;
 
 /** 入力機器に依存しない操作量。どれも -1〜1 */
 export interface Controls {
@@ -48,6 +51,8 @@ export interface WhaleState {
   speed: number;
   /** Space / Shift による上下の速度 */
   lift: number;
+  /** 行く手の地面を越えるために自動で浮く速度 */
+  avoid: number;
   /** 高度の制限をかけた後の、実際の上下の速度 */
   verticalSpeed: number;
   targetYaw: number;
@@ -66,6 +71,7 @@ export const createWhale = (y = 120): WhaleState => ({
   yawRate: 0,
   speed: CRUISE_SPEED,
   lift: 0,
+  avoid: 0,
   verticalSpeed: 0,
   targetYaw: 0,
   targetPitch: 0,
@@ -110,6 +116,15 @@ function nextSpeed(speed: number, controls: Controls, idleBefore: number, dt: nu
   return approach(approach(speed, CRUISE_SPEED, active, 3), MIN_SPEED, dt - active, 5);
 }
 
+function climbNeeded(whale: WhaleState, yaw: number, speed: number, floor: FloorHeight) {
+  let needed = 0;
+  for (const distance of LOOK_AHEAD) {
+    const ground = floor(whale.position.x + Math.cos(yaw) * distance, whale.position.z + Math.sin(yaw) * distance);
+    needed = Math.max(needed, ((ground + FLOOR_CLEARANCE - whale.position.y) * speed) / distance);
+  }
+  return needed;
+}
+
 export function stepWhale(whale: WhaleState, controls: Controls, frameTime: number, floor: FloorHeight): void {
   const dt = Math.min(frameTime, MAX_DT);
   if (dt <= 0) return;
@@ -126,8 +141,8 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
   const yaw = whale.targetYaw - error;
   whale.yawRate = (yaw - whale.yaw) / dt;
 
-  // TODO: 床は現在地しか見ない。地形を作る段階で、登り斜面の手前から浮くようにする
-  const floorY = floor(whale.position.x, whale.position.z) + FLOOR_CLEARANCE;
+  const ground = floor(whale.position.x, whale.position.z);
+  const floorY = ground + FLOOR_CLEARANCE;
   const height = whale.position.y - floorY;
   if (whale.idleTime > IDLE_DELAY) whale.targetPitch = approach(whale.targetPitch, 0, dt, 6);
   const headroom = CEILING - whale.position.y;
@@ -148,17 +163,29 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
   }
   if (vertical > 0) vertical *= clamp(headroom / CEILING_SOFT_ZONE, 0, 1);
 
+  // 高度の上限より後に効かせて、高い山でも地面を優先する
+  const needed = climbNeeded(whale, yaw, speed, floor);
+  // vertical を needed で置き換えると下降中の速度が 1 ステップで消えるので、足りない分を徐々に足す
+  const shortfall = needed > 0 ? Math.max(0, needed - vertical) : 0;
+  const avoid = approach(whale.avoid, shortfall, dt, shortfall > whale.avoid ? 0.3 : 0.8);
+  vertical += avoid;
+
+  const beforeY = whale.position.y;
   const midYaw = (whale.yaw + yaw) / 2;
   // 上昇・下降の操作や高度の制限が向きの上下成分を打ち消しても、実際の移動は最低速度を下回らせない
   const heading = ((whale.speed + speed) / 2) * Math.cos((whale.pitch + pitch) / 2);
   const horizontal = Math.max(heading, Math.sqrt(Math.max(0, MIN_SPEED ** 2 - vertical ** 2))) * dt;
   whale.position.x += Math.cos(midYaw) * horizontal;
   whale.position.z += Math.sin(midYaw) * horizontal;
+  // 進んだ先の地面が下から突き抜けてくる場合だけ持ち上げる。初めから地面の下にいるときは、上の制御で浮かせる
+  const clear = beforeY >= ground + HARD_CLEARANCE;
   whale.position.y += vertical * dt;
+  if (clear) whale.position.y = Math.max(whale.position.y, floor(whale.position.x, whale.position.z) + HARD_CLEARANCE);
 
   whale.yaw = yaw;
   whale.pitch = pitch;
   whale.lift = lift;
+  whale.avoid = avoid;
   whale.verticalSpeed = vertical;
   whale.speed = speed;
   whale.roll = approach(whale.roll, clamp(whale.yawRate * 0.8, -0.6, 0.6), dt, 0.5);
