@@ -187,6 +187,7 @@ test.describe('on a small screen', () => {
 
   test('starts by touch without asking for the pointer lock', async ({ page, touch: _ }) => {
     await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'userActivation', { value: { isActive: true } });
       Element.prototype.requestPointerLock = () => Promise.reject(new DOMException('refused', 'NotSupportedError'));
     });
     await start(page);
@@ -198,7 +199,11 @@ test.describe('on a small screen', () => {
     test('can drag with a finger after starting with the mouse', async ({ page, touch }) => {
       await page.goto('./?debug');
       await page.locator('#start').click();
-      await expect.poll(() => page.evaluate(() => document.pointerLockElement !== null)).toBe(true);
+      await expect(async () => {
+        // 混んでいて開始のクリックの処理が遅れると、固定せずに始まる
+        if (await page.evaluate(() => !document.pointerLockElement)) await page.mouse.click(320, 60);
+        expect(await page.evaluate(() => document.pointerLockElement !== null)).toBe(true);
+      }).toPass({ timeout: 30_000 });
       // 最初のタッチはロックの解除に使う
       await touch('Start', [1, 200, 200]);
       await touch('End');

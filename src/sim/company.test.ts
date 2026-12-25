@@ -181,14 +181,74 @@ describe('swimming with a pod', () => {
     for (const whale of pod.whales) expect(Math.abs(wrapAngle(whale.yaw - pod.yaw))).toBeLessThan(0.3);
   });
 
-  it('is not joined by only swimming past', () => {
+  it.each(['blue', 'humpback', 'sperm', 'orca', 'narwhal'] as const)(
+    'is joined by swimming alongside at cruising speed (%s)',
+    (species) => {
+      const { herd, around, pod } = scene(species);
+      around.player.speed = 14;
+      swim(herd, around, 30);
+      expect(pod.company).toBeDefined();
+    },
+  );
+
+  it.each([
+    ['crossing its way', 1.3, 14],
+    ['coming the other way', Math.PI, 8],
+    ['rushing by', 0, 28],
+  ])('is not joined by %s', (_, angle, speed) => {
     const { herd, around, pod } = scene('orca');
-    around.player.speed = 14;
+    const { player } = around;
+    player.speed = speed;
+    player.yaw += angle;
+    // 45 秒の半ばで、群れのすぐそばを通る
+    player.x = pod.position.x - Math.cos(player.yaw) * speed * 5 + 30;
+    player.z = pod.position.z - Math.sin(player.yaw) * speed * 5 + 30;
     let joined = false;
-    around.player.x -= Math.cos(around.player.yaw) * 100;
-    around.player.z -= Math.sin(around.player.yaw) * 100;
-    swim(herd, around, 60, { each: () => (joined ||= pod.company !== undefined) });
+    let nearest = Infinity;
+    swim(herd, around, 30, {
+      each: () => {
+        joined ||= pod.company !== undefined;
+        for (const w of pod.whales) {
+          nearest = Math.min(nearest, Math.hypot(w.position.x - player.x, w.position.y - player.y, w.position.z - player.z));
+        }
+      },
+    });
+    expect(nearest).toBeLessThan(90);
     expect(joined).toBe(false);
+  });
+
+  it.each(['blue', 'humpback', 'orca'] as const)('makes room smoothly instead of pushing the player (%s)', (species) => {
+    const { herd, around, pod } = scene(species);
+    const { player } = around;
+    player.speed = 14;
+    swim(herd, around, 40);
+    expect(pod.company).toBeDefined();
+    player.speed = 18;
+    const target = pod.whales[0];
+    let shove = 0;
+    let closest = Infinity;
+    let together = 0;
+    for (let i = 0; i < 15 / DT; i++) {
+      const toward = wrapAngle(Math.atan2(target.position.z - player.z, target.position.x - player.x) - pod.yaw);
+      player.yaw = wrapAngle(pod.yaw + Math.max(-0.65, Math.min(0.65, toward)));
+      player.y += Math.max(-4, Math.min(4, target.position.y - player.y)) * DT;
+      player.x += Math.cos(player.yaw) * player.speed * DT;
+      player.z += Math.sin(player.yaw) * player.speed * DT;
+      stepHerd(herd, around, DT, () => -1000);
+      player.x += herd.nudge.x;
+      player.y += herd.nudge.y;
+      player.z += herd.nudge.z;
+      shove = Math.max(shove, Math.hypot(herd.nudge.x, herd.nudge.y, herd.nudge.z) / DT);
+      const gap = minimumGap(target.individual.length, player.length);
+      const d = Math.hypot(target.position.x - player.x, target.position.y - player.y, target.position.z - player.z);
+      closest = Math.min(closest, d / gap);
+      if (pod.company) together += DT;
+    }
+    expect(together).toBeGreaterThan(12);
+    expect(closest).toBeLessThan(2);
+    expect(closest).toBeGreaterThan(0.95);
+    console.log('SHOVE', species, shove.toFixed(2), closest.toFixed(2), together.toFixed(1));
+    expect(shove).toBeLessThan(2);
   });
 
   it.each([

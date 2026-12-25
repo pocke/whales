@@ -53,3 +53,35 @@ describe('a player swimming into whales at full speed', () => {
     expect(closest).toBeGreaterThan(0.95);
   });
 });
+
+describe('a player who is suddenly larger than the room between the whales', () => {
+  it('is eased out instead of jumping aside', () => {
+    const herd = createHerd(1);
+    const around = createSurroundings(4);
+    const { player } = around;
+    const step = () => {
+      stepHerd(herd, around, DT, () => 0);
+      player.x += herd.nudge.x;
+      player.y += herd.nudge.y;
+      player.z += herd.nudge.z;
+    };
+    step();
+    const whale = herd.pods[0].whales[0];
+    herd.pods = [herd.pods[0]];
+    herd.nextSpawn = herd.lastEncounter = Infinity;
+    player.length = 26;
+    const gap = () => minimumGap(whale.individual.length, player.length);
+    const apart = () =>
+      Math.hypot(whale.position.x - player.x, whale.position.y - player.y, whale.position.z - player.z);
+    Object.assign(player, { x: whale.position.x + 3, y: whale.position.y, z: whale.position.z + 3 });
+    expect(apart()).toBeLessThan(gap() - 6);
+    let jump = 0;
+    for (let i = 0; i < 6 / DT; i++) {
+      step();
+      jump = Math.max(jump, Math.hypot(herd.nudge.x, herd.nudge.y, herd.nudge.z));
+    }
+    expect(jump).toBeLessThanOrEqual(Math.max(8, player.speed) * DT + 1e-9);
+    expect(apart()).toBeGreaterThan(gap() * 0.95);
+  });
+});
+
