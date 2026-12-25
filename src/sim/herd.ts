@@ -17,13 +17,12 @@ const FADE_SECONDS = 6;
 const CEILING_MARGIN = 120;
 const MIN_ROOM = 5;
 const ENCOUNTER_DISTANCE = 300;
-/** 会いに向かわせる群れを選ぶときの、高さの差の上限 */
 /** 会うまでに待てる秒数と、新しく出すときに進路の何秒先に置くか */
 const VISITOR_PATIENCE = 150;
 const VISITOR_LEAD: [number, number] = [110, 150];
 /** 会いに向かう群れを出す空きが無いときに、これより遠い群れを 1 つ消す */
 const RETIRE_DISTANCE = 1200;
-/** これより遠い群れはほとんど見えないので、急いで昇り降りしてもよい */
+/** これより遠い群れは小さくしか見えないので、急いで昇り降りしてもよい */
 const HURRY_DISTANCE = 1800;
 const HURRY_CLIMB = 12;
 /** この秒数クジラが近くに来なければ、群れを 1 つ会いに向かわせる */
@@ -529,7 +528,7 @@ function horizontalDistance(pod: Pod, { player }: Surroundings) {
 const isHurrying = (pod: Pod, around: Surroundings) =>
   pod.visiting && horizontalDistance(pod, around) > HURRY_DISTANCE;
 
-/** いまの速さと曲がり方を続けたときの、seconds 秒後のプレイヤーの水平の位置 */
+/** いまの速さと曲がり方を続けたときの、seconds 秒後のプレイヤーの位置。高さの変化は 60 秒ぶんまで */
 function predictPlayer({ player }: Surroundings, seconds: number) {
   const { x, z, yaw, speed, turn } = player;
   meeting.y = clamp(player.y + player.climb * Math.min(seconds, 60), 0, CEILING - CEILING_MARGIN);
@@ -559,12 +558,13 @@ function findMeeting(pod: Pod, around: Surroundings): boolean {
 
 /**
  * 会いに向かう群れを 1 つ選び、meeting に行き先を入れる。向かわせられる群れがなければ新しく出し、
- * 空きがなければ一番遠い群れを消す
+ * 空きがなければ遠い群れを、視界の外のものから消す
  */
 function chooseVisitor(herd: Herd, around: Surroundings, floor: FloorHeight): Pod | undefined {
   const current = herd.pods.find((pod) => pod.visiting);
   if (current) {
     if (!current.leaving && findMeeting(current, around)) return current;
+    current.visiting = false;
   }
   for (const pod of herd.pods) {
     if (pod.leaving) continue;

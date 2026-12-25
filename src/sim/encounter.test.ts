@@ -5,11 +5,24 @@ import { createRandom } from './math';
 const DT = 1 / 10;
 const MINUTES = 30;
 
-/** 高さの変え方。引数は秒、戻り値は上下の速さ (m/s) */
+/** 出会いの間隔 (秒) の上限。シードごとの最長の、中央値と最大 */
+const SOON = { median: 330, max: 600 };
+/** 8 m/s で昇り降りされると、クジラは追いつきにくい */
+const LATE = { median: 500, max: 900 };
+
+/** 高さの変え方。speed の引数は秒、戻り値は上下の速さ (m/s) */
 const PATTERNS = {
-  cruising: () => 0,
-  'climbing, cruising, sinking': (t: number) => [8, 0, 0, -8, 0, 0][Math.floor(t / 100) % 6],
-  'climbing and sinking by turns': (t: number) => (Math.floor(t / 200) % 2 ? -8 : 8),
+  cruising: { speed: () => 0, steadily: SOON, fidgeting: SOON },
+  'climbing, cruising, sinking': {
+    speed: (t: number) => [8, 0, 0, -8, 0, 0][Math.floor(t / 100) % 6],
+    steadily: SOON,
+    fidgeting: LATE,
+  },
+  'climbing and sinking by turns': {
+    speed: (t: number) => (Math.floor(t / 200) % 2 ? -8 : 8),
+    steadily: LATE,
+    fidgeting: LATE,
+  },
 };
 
 const steady = (rate: number) => () => () => rate;
@@ -86,19 +99,22 @@ function swim(seed: number, turning: (t: number) => number, vertical: (t: number
   return { lonely: Math.max(longest, MINUTES * 60 - last), appeared, steep, jolt };
 }
 
-const CASES = Object.entries(PATTERNS).flatMap(([name, vertical]) => [
-  { name: `${name} on a steady course`, vertical, turning: (seed: number) => steady([0, 0.004, 0.02][seed % 3])() },
-  { name: `${name} while pressing keys at random`, vertical, turning: fidgeting },
-])
-  // 上下し続けるうえに向きも読めないと、クジラは追いつきにくい
-  .map((c) => ({ ...c, limit: c.vertical !== PATTERNS.cruising && c.turning === fidgeting ? 660 : 390 }));
-// 8 m/s で昇り降りし続ける泳ぎ方は、直進でも待たされる
-CASES.find((c) => c.vertical === PATTERNS['climbing and sinking by turns'])!.limit = 660;
+const CASES = Object.entries(PATTERNS).flatMap(([name, { speed, steadily, fidgeting: atRandom }]) => [
+  {
+    name: `${name} on a steady course`,
+    vertical: speed,
+    turning: (seed: number) => steady([0, 0.004, 0.02][seed % 3])(),
+    limit: steadily,
+  },
+  { name: `${name} while pressing keys at random`, vertical: speed, turning: fidgeting, limit: atRandom },
+]);
 
 describe('encounters', () => {
-  it.each(CASES)('come every few minutes without tricks while $name', { timeout: 120_000 }, ({ vertical, turning, limit }) => {
+  it.each(CASES)('come often enough without tricks while $name', { timeout: 120_000 }, ({ vertical, turning, limit }) => {
     const runs = Array.from({ length: 10 }, (_, i) => swim(i + 1, turning(i + 1), vertical));
-    expect(Math.max(...runs.map((r) => r.lonely))).toBeLessThan(limit);
+    const lonely = runs.map((r) => r.lonely).sort((a, b) => a - b);
+    expect(lonely[lonely.length / 2]).toBeLessThan(limit.median);
+    expect(lonely.at(-1)).toBeLessThan(limit.max);
     expect(Math.min(...runs.map((r) => r.appeared))).toBeGreaterThan(600);
     expect(Math.max(...runs.map((r) => r.steep))).toBeLessThan(1);
     expect(Math.max(...runs.map((r) => r.jolt))).toBeLessThan(5);

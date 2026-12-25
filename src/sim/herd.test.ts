@@ -282,6 +282,21 @@ describe('herd', () => {
     expect(jerk).toBeLessThan(2);
   });
 
+  it('sends only one pod at a time to meet the player', () => {
+    let most = 0;
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const herd = createHerd(seed);
+      const around = createSurroundings(14);
+      for (let i = 0; i < 1200 / DT; i++) {
+        // 向きを何度も大きく変えて、向かわせた群れが会えなくなる状況を作る
+        swim(around, Math.floor((i * DT) / 40) % 2 ? 0.3 : 0, DT);
+        stepHerd(herd, around, DT, sea);
+        most = Math.max(most, herd.pods.filter((pod) => pod.visiting).length);
+      }
+    }
+    expect(most).toBe(1);
+  });
+
   it('starts to yield to a player diving from above before they get close', () => {
     const herd = createHerd(1);
     const around = createSurroundings(14);
