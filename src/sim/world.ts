@@ -1,6 +1,11 @@
-import { cloudDensity, cloudSpaceOffset, createCloudField, type CloudField } from './clouds';
+import { cloudDensity, cloudSpaceOffset, createCloudField, setCloudAmount, type CloudField } from './clouds';
 import { createWhale, MAX_DT, stepWhale, type Controls, type FloorHeight, type WhaleState } from './flight';
+import { smoothstep } from './math';
+import { createNightSky, stepNightSky, type NightSky } from './nightSky';
+import { SEA_LEVEL } from './terrain';
 import { createClock, stepClock, type Clock } from './time';
+import { daylight } from './timeLight';
+import { createWeather, stepWeather, type Weather } from './weather';
 
 export const REBASE_DISTANCE = 1024;
 
@@ -13,6 +18,8 @@ export interface World {
   time: number;
   clock: Clock;
   clouds: CloudField;
+  weather: Weather;
+  sky: NightSky;
 }
 
 export const createWorld = (): World => ({
@@ -21,6 +28,8 @@ export const createWorld = (): World => ({
   time: 0,
   clock: createClock(),
   clouds: createCloudField(),
+  weather: createWeather(),
+  sky: createNightSky(),
 });
 
 export function stepWorld(world: World, controls: Controls, frameTime: number, floor: FloorHeight): void {
@@ -29,6 +38,7 @@ export function stepWorld(world: World, controls: Controls, frameTime: number, f
   stepWhale(whale, controls, dt, (x, z) => floor(x + origin.x, z + origin.z));
   world.time += dt;
   stepClock(world.clock, dt);
+  stepSkies(world, dt, floor);
   const { x, z } = whale.position;
   if (Math.abs(x) <= REBASE_DISTANCE && Math.abs(z) <= REBASE_DISTANCE) return;
   const shift = {
@@ -39,6 +49,26 @@ export function stepWorld(world: World, controls: Controls, frameTime: number, f
   whale.position.z -= shift.z;
   origin.x += shift.x;
   origin.z += shift.z;
+}
+
+/** 雲の量はこの刻みで変える。細かいと雲の地図を焼き直し続ける */
+const AMOUNT_STEP = 0.02;
+
+function stepSkies(world: World, dt: number, floor: FloorHeight): void {
+  const { weatherSeconds, hour } = world.clock;
+  const { weather, whale, origin } = world;
+  stepWeather(weather, weatherSeconds, dt);
+  setCloudAmount(world.clouds, Math.round(weather.cloudAmount / AMOUNT_STEP) * AMOUNT_STEP);
+
+  const x = whale.position.x + origin.x;
+  const z = whale.position.z + origin.z;
+  const skim = 1 - smoothstep((whale.position.y - SEA_LEVEL - 12) / 50);
+  stepNightSky(world.sky, dt, {
+    weatherSeconds,
+    darkness: daylight(hour, false).night,
+    clearness: 1 - smoothstep((weather.overcast - 0.1) / 0.5),
+    touch: skim > 0 && floor(x, z) <= SEA_LEVEL ? { x, z, strength: skim } : null,
+  });
 }
 
 /** 原点からの相対座標の点が、どれだけ雲の中にあるか (0〜1)。クジラの位置を渡せばクジラの周りの濃さになる */

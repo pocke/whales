@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CONDITIONS,
+  createWeather,
+  forecast,
+  rainbowStrength,
+  SPELL_SECONDS,
+  stepWeather,
+  weatherLight,
+} from './weather';
+import { daylight } from './timeLight';
+
+const spells = Array.from({ length: 400 }, (_, i) => forecast(i * SPELL_SECONDS + 1));
+
+describe('forecast', () => {
+  it('starts clear and visits every kind, mostly clear', () => {
+    expect(spells[0]).toBe('clear');
+    expect(new Set(spells)).toEqual(new Set(['clear', 'cloudy', 'rain', 'fog']));
+    expect(spells.filter((kind) => kind === 'clear').length).toBeGreaterThan(160);
+  });
+
+  it('usually clears up after rain', () => {
+    const after = spells.filter((_, i) => i > 0 && spells[i - 1] === 'rain');
+    expect(after.filter((kind) => kind === 'clear').length / after.length).toBeGreaterThan(0.55);
+  });
+
+  it('holds for a whole spell', () => {
+    expect(forecast(SPELL_SECONDS * 7)).toBe(forecast(SPELL_SECONDS * 8 - 1));
+  });
+});
+
+describe('stepWeather', () => {
+  const run = (weather: ReturnType<typeof createWeather>, seconds: number) => {
+    for (let i = 0; i < seconds * 10; i++) stepWeather(weather, 0, 0.1);
+  };
+
+  it('starts in the chosen weather at once', () => {
+    const weather = createWeather();
+    weather.override = 'rain';
+    stepWeather(weather, 0, 0.1);
+    expect(weather.rain).toBe(CONDITIONS.rain.rain);
+  });
+
+  it('never changes suddenly afterwards', () => {
+    const weather = createWeather();
+    stepWeather(weather, 0, 0.1);
+    weather.setting = 'rain';
+    stepWeather(weather, 0, 0.1);
+    expect(weather.rain).toBeGreaterThan(0);
+    expect(weather.rain).toBeLessThan(0.05);
+    run(weather, 15);
+    expect(weather.rain).toBe(1);
+  });
+
+  it('takes about a minute to follow the forecast', () => {
+    const weather = createWeather();
+    weather.setting = 'fog';
+    stepWeather(weather, 0, 0.1);
+    weather.setting = 'auto';
+    run(weather, 30);
+    expect(weather.fog).toBeGreaterThan(0.3);
+    expect(weather.fog).toBeLessThan(0.7);
+  });
+
+  it('lets the debug choice win over the setting', () => {
+    const weather = createWeather();
+    weather.setting = 'rain';
+    weather.override = 'clear';
+    stepWeather(weather, 0, 0.1);
+    expect(weather.rain).toBe(0);
+  });
+
+  it('keeps the ground wet for a while after rain', () => {
+    const weather = createWeather();
+    weather.setting = 'rain';
+    stepWeather(weather, 0, 0.1);
+    weather.setting = 'clear';
+    run(weather, 30);
+    expect(weather.wet).toBeGreaterThan(0.5);
+    run(weather, 300);
+    expect(weather.wet).toBe(0);
+  });
+});
+
+describe('rainbowStrength', () => {
+  const after = { wet: 1, rain: 0, overcast: 0 };
+
+  it('appears only after rain with a low sun', () => {
+    expect(rainbowStrength(after, 0.3)).toBeCloseTo(1);
+    expect(rainbowStrength({ ...after, wet: 0 }, 0.3)).toBe(0);
+    expect(rainbowStrength({ ...after, rain: 1 }, 0.3)).toBe(0);
+    expect(rainbowStrength(after, 0.8)).toBe(0);
+    expect(rainbowStrength(after, -0.1)).toBe(0);
+  });
+});
+
+describe('weatherLight', () => {
+  it('dims and greys the sun under an overcast sky', () => {
+    const clear = daylight(17, false);
+    const dull = weatherLight(clear, 0.9);
+    const spread = (c: number[]) => Math.max(...c) - Math.min(...c);
+    expect(dull.lightColor[0]).toBeLessThan(clear.lightColor[0] * 0.6);
+    expect(spread(dull.lightColor) / dull.lightColor[0]).toBeLessThan(spread(clear.lightColor) / clear.lightColor[0]);
+    expect(dull.shadow).toBeLessThan(clear.shadow * 0.3);
+    expect(dull.ambientColor[2]).toBeGreaterThan(clear.ambientColor[2] * 0.6);
+  });
+
+  it('leaves a clear sky as it is', () => {
+    expect(weatherLight(daylight(17, true), 0)).toEqual(daylight(17, true));
+  });
+});

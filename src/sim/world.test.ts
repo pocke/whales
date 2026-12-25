@@ -56,3 +56,27 @@ describe('clouds around the whale', () => {
     expect(cloudDensityAt(world, world.whale.position)).toBeCloseTo(1, 6);
   });
 });
+
+describe('weather and night sky', () => {
+  it('gathers clouds when the weather turns to rain', () => {
+    const world = createWorld();
+    world.weather.override = 'rain';
+    stepWorld(world, NO_CONTROLS, 0.05, () => 0);
+    expect(world.clouds.amount).toBeGreaterThan(1.4);
+    const revision = world.clouds.revision;
+    stepWorld(world, NO_CONTROLS, 0.05, () => 0);
+    expect(world.clouds.revision).toBe(revision);
+  });
+
+  it('leaves a glow where the whale skims the sea, but not over land or up high', () => {
+    const skim = (altitude: number, ground: number) => {
+      const world = createWorld();
+      world.whale.position.y = altitude;
+      stepWorld(world, NO_CONTROLS, 0.01, () => ground);
+      return world.sky.trail.length;
+    };
+    expect(skim(14, 0)).toBe(1);
+    expect(skim(300, 0)).toBe(0);
+    expect(skim(14, 5)).toBe(0);
+  });
+});
