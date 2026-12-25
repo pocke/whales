@@ -18,6 +18,8 @@ import { NOISE_SIZE } from '../sim/noiseData';
 import { noiseReady, noiseTexture } from './noiseTexture';
 
 /** 雲を計算する解像度の、画面に対する比 */
+/** 積雲より上の、厚みの無い層 */
+const CIRRUS = { height: 4200, period: 20480 };
 const RESOLUTION = 0.5;
 const MAX_DISTANCE = 13_000;
 /** ノイズの繰り返しの周期 (m)。大きい方は小さい方の整数倍にする */
@@ -47,6 +49,7 @@ uniform vec4 lens;
 /** xy: テクスチャの角の位置 */
 uniform vec2 volumeCorner;
 uniform vec3 noiseShift;
+uniform vec2 cirrusShift;
 uniform float frame;
 in vec2 vUv;
 layout(location = 0) out vec4 outColor;
@@ -75,6 +78,16 @@ float density(vec3 p, float sd, float spacing) {
   vec4 fine = noiseAt(p, ${NOISE_PERIOD.detail}., spacing);
   float edge = -sd + erosion + (fine.a - .45) * 70. + (fine.g - .5) * 40.;
   return clamp(edge / 55., 0., 1.);
+}
+
+/** 風に流れる筋の形の薄い雲。footprint は 1 画素が覆う長さ (m)。CIRRUS.period の整数分の一で割ると、原点が移っても模様が動かない */
+float cirrus(vec2 p, float footprint) {
+  vec2 q = p + cirrusShift;
+  float lod = log2(max(footprint / ${CIRRUS.period / 8 / NOISE_SIZE}., 1.));
+  float patchy = textureLod(noiseMap, vec3(q / ${CIRRUS.period}., .21).xzy, 0.).a;
+  vec2 stretched = vec2((q.x + q.y) / ${CIRRUS.period}. + patchy * .5, (q.y - q.x) / ${CIRRUS.period / 4}.);
+  float streak = textureLod(noiseMap, vec3(stretched, .63).xzy, lod).g;
+  return smoothstep(.42, .7, patchy) * smoothstep(.3, .75, streak) * .5;
 }
 
 void main() {
@@ -125,10 +138,11 @@ void main() {
         reach += span;
         depth += clamp((-surface(q) + shapeNoise(q, max(step, span))) / 80., 0., 1.) * span;
       }
-      float direct = exp(-depth * .022);
       float powder = 1. - exp(-depth * .03 - dense * 2.5) * .5;
       float height = clamp((p.y - 500.) / 900., 0., 1.);
-      vec3 light = sunColor * (direct * 1.15 + exp(-depth * .003) * .14) * powder * phase + ambientColor * mix(.32, 1., height);
+      // 雲の中で何度も散乱した光は、奥まで届き、向きの偏りも薄れる。減り方の違う 3 つを重ねて近似する
+      float scattered = exp(-depth * .022) * 1.1 * phase + exp(-depth * .008) * .2 * mix(phase, 1., .5) + exp(-depth * .002) * .09;
+      vec3 light = sunColor * scattered * powder + ambientColor * mix(.32, 1., height);
       float e = exp(-dense * step * .024);
       float w = T * (1. - e);
       sum += w * light * .62;
@@ -140,12 +154,21 @@ void main() {
   }
 
   float alpha = 1. - T;
+  vec3 cirrusColor = vec3(0.);
+  float cirrusAlpha = 0.;
   // 透けきらない値は切り上げ、空が薄く残らないようにする
   alpha = clamp(alpha / .98, 0., 1.);
+  float high = (${CIRRUS.height}. - ro.y) / rd.y;
+  if (rd.y > .03 && alpha < 1. && clipDistance > min(high, ${MAX_DISTANCE}.)) {
+    float veil = cirrus(ro.xz + rd.xz * high, high * .002 / rd.y) * smoothstep(.03, .2, rd.y) * (1. - alpha);
+    vec3 lit = sunColor * (.5 + .5 * phase) + ambientColor * .7;
+    cirrusColor = mix(lit, applyFog(lit, ro + rd * high), .5) * veil;
+    cirrusAlpha = veil;
+  }
   float distance = weight > 0. ? weighted / weight : min(clipDistance, ${MAX_DISTANCE}.);
   vec3 color = vec3(0.);
   if (weight > 0.) color = applyFog(sum / weight, ro + rd * distance) * alpha;
-  outColor = vec4(color, alpha);
+  outColor = vec4(color + cirrusColor, alpha + cirrusAlpha);
   // 半精度に収まるように km で持つ
   outInfo = vec4(distance / 1000., min(clipDistance, 60000.) / 1000., 0., 1.);
 }`;
@@ -292,6 +315,7 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
     noiseMap: { value: noiseTexture() },
     volumeCorner: { value: new THREE.Vector2() },
     noiseShift: { value: new THREE.Vector3() },
+    cirrusShift: { value: new THREE.Vector2() },
     frame: { value: 0 },
   };
   const resolve = {
@@ -378,6 +402,7 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
       // 大きい方の周期で割った余りにすると、どちらのノイズもずれない
       const wrap = (v: number) => ((v % NOISE_PERIOD.shape) + NOISE_PERIOD.shape) % NOISE_PERIOD.shape;
       march.noiseShift.value.set(wrap(offset.x), 0, wrap(offset.z));
+      march.cirrusShift.value.set(offset.x % CIRRUS.period, offset.z % CIRRUS.period);
       march.frame.value = (march.frame.value + 1) % 1024;
 
       const width = Math.max(1, Math.round(source.width * RESOLUTION));
