@@ -108,6 +108,7 @@ const passedThrough = (pose: RiftPose, whale: Vec3, camera: Vec3, length: number
 /** 裂け目へ向かうクジラと後ろのカメラを先に動かして、面を越えるときのそれぞれの高さを調べる */
 function predictCrossing(pose: RiftPose, { whale, camera, length, floor }: RiftInput) {
   const swimmer = structuredClone(whale);
+  swimmer.leap = null;
   const follower = structuredClone(camera);
   let whaleAt: number | null = null;
   for (let t = 0; t < DIVE_LIMIT; t += PREDICT_STEP) {
@@ -134,7 +135,11 @@ function placeRift(input: RiftInput): RiftPose {
     const side = across * baseHeight * 1.4;
     ground = Math.max(ground, floor(x - forward.z * side, z + forward.x * side));
   }
-  const whaleY = Math.max(position.y, ground + LOW_FLIGHT, ground + baseHeight * 1.15 + 1 - rise / 2);
+  // 水中にいるときは、水面の上まで持ち上げない
+  const surface = Math.max(ground, 0);
+  const whaleY = position.y < 0 && ground < 0
+    ? Math.max(position.y, ground + 6)
+    : Math.max(position.y, surface + LOW_FLIGHT, surface + baseHeight * 1.15 + 1 - rise / 2);
   const pose = { x, y: whaleY + rise / 2, z, yaw, halfWidth: baseHeight * 1.4, halfHeight: baseHeight, whaleY, length };
 
   // 斜面では地面に押し上げられて、狙いの高さを通らない。実際に通る 2 つの高さが収まる形にする
@@ -211,6 +216,8 @@ export function driveWhale(
 ): Controls | null {
   const { pose, phase } = rift;
   if (!pose || phase === 'idle' || phase === 'preparing') return null;
+  // 跳ねている途中で開いた裂け目にも、泳いで向かう
+  whale.leap = null;
   if (phase !== 'closing') return diveWhale(pose, whale, origin, dt);
   whale.targetPitch = 0;
   return hurry(whale, dt);
