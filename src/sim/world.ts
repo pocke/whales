@@ -53,7 +53,7 @@ export function stepWorld(world: World, controls: Controls, frameTime: number, f
 }
 
 /** 雲の量はこの刻みで変える。粗いと雲が目に見える大きさで現れる */
-const AMOUNT_STEP = 0.005;
+const AMOUNT_STEP = 0.01;
 
 function stepSkies(world: World, dt: number, floor: FloorHeight): void {
   const { weatherSeconds, hour } = world.clock;

@@ -36,7 +36,7 @@ const draw = (spell: number, seed: number): WeatherKind => {
   return chance < 0.48 ? 'clear' : chance < 0.68 ? 'cloudy' : chance < 0.86 ? 'rain' : 'fog';
 };
 
-export function forecast(weatherSeconds: number, seed = 0): WeatherKind {
+export function forecast(weatherSeconds: number, seed: number): WeatherKind {
   const spell = Math.floor(weatherSeconds / SPELL_SECONDS);
   if (draw(spell - 1, seed) === 'rain' && hash01(spell, 29 + seed * 101) < 0.7) return 'clear';
   return draw(spell, seed);
@@ -88,7 +88,8 @@ export function stepWeather(weather: Weather, weatherSeconds: number, dt: number
     weather[key] = Math.abs(gap) <= share ? target[key] : weather[key] + Math.sign(gap) * share;
   }
   const soaked = weather.started ? Math.min(1, weather.wet + dt / SOAK_SECONDS) : 1;
-  weather.wet = weather.rain > 0.3 ? soaked : clamp(weather.wet - dt / DRY_SECONDS, 0, 1);
+  const dried = weather.wet - Math.min(elapsed / DRY_SECONDS, dt / CHOSEN_SECONDS);
+  weather.wet = weather.rain > 0.3 ? soaked : clamp(dried, 0, 1);
   weather.started = true;
 }
 

@@ -13,7 +13,7 @@ import {
 } from './weather';
 import { daylight } from './timeLight';
 
-const spells = Array.from({ length: 400 }, (_, i) => forecast(i * SPELL_SECONDS + 1));
+const spells = Array.from({ length: 400 }, (_, i) => forecast(i * SPELL_SECONDS + 1, 0));
 
 describe('forecast', () => {
   it('starts clear and visits every kind, mostly clear', () => {
@@ -34,7 +34,7 @@ describe('forecast', () => {
   });
 
   it('holds for a whole spell', () => {
-    expect(forecast(SPELL_SECONDS * 7)).toBe(forecast(SPELL_SECONDS * 8 - 1));
+    expect(forecast(SPELL_SECONDS * 7, 0)).toBe(forecast(SPELL_SECONDS * 8 - 1, 0));
   });
 });
 
@@ -69,7 +69,17 @@ describe('stepWeather', () => {
     expect(weather.rain).toBe(0);
   });
 
-  it('keeps up with the forecast when time runs fast, without jumping', () => {
+  it('dries faster when the clock runs fast', () => {
+    const weather = createWeather();
+    weather.setting = 'rain';
+    stepWeather(weather, 0, 0.1);
+    weather.setting = 'auto';
+    for (let i = 1; i <= 300; i++) stepWeather(weather, i * 1.6, 0.1);
+    expect(weather.rain).toBe(0);
+    expect(weather.wet).toBe(0);
+  });
+
+  it('keeps up with the forecast at 16 times speed, without jumping', () => {
     const weather = createWeather();
     let seconds = 0;
     let previous = 0;

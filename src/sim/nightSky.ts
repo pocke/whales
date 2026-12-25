@@ -12,7 +12,7 @@ export const moonPhase = (weatherSeconds: number) => {
 };
 
 const nightNumber = (weatherSeconds: number) => Math.floor(weatherSeconds / DAY_SECONDS);
-export const isMeteorShower = (weatherSeconds: number, seed = 0) =>
+export const isMeteorShower = (weatherSeconds: number, seed: number) =>
   hash01(nightNumber(weatherSeconds), 41 + seed * 101) < 0.2;
 const isAuroraNight = (weatherSeconds: number, seed: number) =>
   hash01(nightNumber(weatherSeconds), 53 + seed * 101) < 0.35;
@@ -84,7 +84,7 @@ const normalize = ({ x, y, z }: Vec3): Vec3 => {
 
 /** direction の向きを通る流れ星を 1 つ流す。省くと空のどこかになる */
 export function summonShootingStar(sky: NightSky, direction?: Vec3): void {
-  const next = () => hash01(sky.drawn++, 7);
+  const next = () => hash01(sky.drawn++, 7 + sky.seed * 101);
   const azimuth = next() * Math.PI * 2;
   const height = 0.35 + next() * 0.45;
   const center = normalize(
@@ -158,7 +158,7 @@ export function stepNightSky(sky: NightSky, dt: number, { weatherSeconds, darkne
     sky.wait -= dt;
     if (sky.wait <= 0) {
       const gap = METEOR_GAP[isMeteorShower(weatherSeconds, sky.seed) ? 'shower' : 'usual'];
-      sky.wait = gap * (0.3 + 1.4 * hash01(sky.drawn++, 11));
+      sky.wait = gap * (0.3 + 1.4 * hash01(sky.drawn++, 11 + sky.seed * 101));
       summonShootingStar(sky);
     }
   }

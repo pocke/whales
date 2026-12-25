@@ -48,11 +48,20 @@ describe('shooting stars', () => {
 
   it('falls now and then, and far more on a shower night', () => {
     const nights = Array.from({ length: 40 }, (_, i) => i * DAY_SECONDS);
-    const shower = nights.find((seconds) => isMeteorShower(seconds))!;
-    const usual = nights.find((seconds) => !isMeteorShower(seconds))!;
+    const shower = nights.find((seconds) => isMeteorShower(seconds, 0))!;
+    const usual = nights.find((seconds) => !isMeteorShower(seconds, 0))!;
     expect(count(usual)).toBeGreaterThan(1);
     expect(count(usual)).toBeLessThan(12);
     expect(count(shower)).toBeGreaterThan(40);
+  });
+
+  it('falls in other places for another seed', () => {
+    const first = (seed: number) => {
+      const sky = createNightSky(seed);
+      summonShootingStar(sky);
+      return sky.meteors[0]!.from;
+    };
+    expect(first(1)).not.toEqual(first(2));
   });
 
   it('does not fall by day', () => {
