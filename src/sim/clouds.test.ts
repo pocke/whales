@@ -10,6 +10,8 @@ import {
   removeCloud,
   setCloudStrength,
   type Cloud,
+  ADDED_CLOUD_TOP,
+  PUFF_SQUASH,
 } from './clouds';
 
 const ids = (clouds: { cloud: Cloud }[]) => new Set(clouds.map((c) => c.cloud.id));
@@ -80,10 +82,10 @@ describe('cloud field', () => {
   it('is empty outside the clouds and between 0 and 1 across their edge', () => {
     const field = createCloudField();
     expect(cloudDensity(field, 0, 100, 0)).toBe(0);
-    addCloud(field, { x: 0, z: 0, base: 2500, puffs: [{ x: 0, y: 2600, z: 0, radius: 100 }] });
+    addCloud(field, { x: 0, z: 0, base: 2000, puffs: [{ x: 0, y: 2100, z: 0, radius: 100 }] });
     let previous = 1;
     for (let x = 0; x <= 150; x += 5) {
-      const density = cloudDensity(field, x, 2600, 0);
+      const density = cloudDensity(field, x, 2100, 0);
       expect(previous - density).toBeGreaterThanOrEqual(0);
       expect(previous - density).toBeLessThan(0.25);
       previous = density;
@@ -132,5 +134,39 @@ describe('thinning clouds', () => {
     const puff = { x: 200, y: 1100, z: -40, radius: 100 };
     expect(placedPuff(cloud, puff, 1)).toMatchObject({ x: 300, y: 1100, z: 160, radius: 100 });
     expect(placedPuff(cloud, puff, 0.25)).toMatchObject({ x: 200, y: 1050, z: 180, radius: 50 });
+  });
+});
+
+describe('the height of added clouds', () => {
+  const puffAt = (y: number, radius: number) => {
+    const field = createCloudField();
+    addCloud(field, { x: 0, z: 0, base: y - radius, puffs: [{ x: 0, y, z: 0, radius }] });
+    return field.added[0]!;
+  };
+
+  it('lowers puffs which stick out of the range which can be drawn', () => {
+    const cloud = puffAt(2300, 150);
+    expect(cloud.puffs[0]!.y + 150 * PUFF_SQUASH).toBeCloseTo(ADDED_CLOUD_TOP);
+    expect(cloud.base).toBeLessThanOrEqual(cloud.puffs[0]!.y);
+  });
+
+  it('moves the whole cloud down, keeping its shape', () => {
+    const field = createCloudField();
+    addCloud(field, {
+      x: 0,
+      z: 0,
+      base: 2000,
+      puffs: [
+        { x: 0, y: 2050, z: 0, radius: 100 },
+        { x: 0, y: 2300, z: 0, radius: 200 },
+      ],
+    });
+    const { base, puffs } = field.added[0]!;
+    expect([puffs[0]!.y - base, puffs[1]!.y - base]).toEqual([expect.closeTo(50), expect.closeTo(300)]);
+    expect(puffs[1]!.y + 200 * PUFF_SQUASH).toBeCloseTo(ADDED_CLOUD_TOP);
+  });
+
+  it('leaves lower clouds as they are', () => {
+    expect(puffAt(1500, 150).puffs[0]!.y).toBe(1500);
   });
 });

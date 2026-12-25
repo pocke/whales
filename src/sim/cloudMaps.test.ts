@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { addCloud, createCloudField } from './clouds';
-import { CLOUD_FADE, createRebuildCheck, decodeSkip, REBUILD_DISTANCE, SKIP, skipMap, distanceVolume, distanceVolumeSteps, decodeDistance, shadowMap, SHADOW, snapShadowCenter, VOLUME } from './cloudMaps';
+import { addCloud, ADDED_CLOUD_TOP, CLOUD_SWELL, createCloudField } from './clouds';
+import { CLOUD_FADE, createRebuildCheck, decodeSkip, REBUILD_DISTANCE, SKIP, skipMap, distanceVolume, decodeDistance, shadowMap, SHADOW, snapShadowCenter, VOLUME } from './cloudMaps';
 import { CEILING } from './flight';
 
 function single() {
@@ -52,20 +52,6 @@ describe('rebuild check', () => {
     expect(check(110, 0, 0, 5)).toBe(true);
     expect(check(110, 0, 1, 5.5)).toBe(false);
     expect(check(110, 0, 1, 6.5)).toBe(true);
-  });
-});
-
-describe('building the distance volume over several frames', () => {
-  it('yields on the way and ends with the same volume', () => {
-    const steps = distanceVolumeSteps(createCloudField(), 0, 0);
-    let pauses = 0;
-    let result = steps.next();
-    while (!result.done) {
-      pauses++;
-      result = steps.next();
-    }
-    expect(pauses).toBeGreaterThan(10);
-    expect(result.value).toEqual(distanceVolume(createCloudField(), 0, 0));
   });
 });
 
@@ -121,5 +107,11 @@ describe('rebuilding the shadow map at another place', () => {
       }
     }
     expect(largest).toBe(0);
+  });
+});
+
+describe('the range of the distance volume for added clouds', () => {
+  it('leaves room above them for the noise which swells the surface', () => {
+    expect(VOLUME.top).toBeGreaterThanOrEqual(ADDED_CLOUD_TOP + CLOUD_SWELL);
   });
 });

@@ -89,18 +89,18 @@ const REALISTIC: Palette = {
     [0.5, [3.3, 3.1, 2.8]],
   ],
   morningAmbient: [
-    [-0.25, [0.07, 0.11, 0.25]],
-    [-0.06, [0.16, 0.17, 0.34]],
+    [-0.25, [0.17, 0.26, 0.56]],
+    [-0.06, [0.36, 0.38, 0.7]],
     [0.08, [0.3, 0.32, 0.46]],
     [0.5, [0.42, 0.55, 0.78]],
   ],
   eveningAmbient: [
-    [-0.25, [0.07, 0.11, 0.25]],
-    [-0.06, [0.15, 0.14, 0.32]],
-    [0.08, [0.28, 0.25, 0.38]],
+    [-0.25, [0.17, 0.26, 0.56]],
+    [-0.06, [0.38, 0.4, 0.74]],
+    [0.08, [0.4, 0.37, 0.52]],
     [0.5, [0.42, 0.55, 0.78]],
   ],
-  moon: [0.16, 0.26, 0.52],
+  moon: [0.17, 0.27, 0.52],
 };
 
 const DISC: Keys = [
@@ -140,7 +140,7 @@ export function daylight(hour: number, realistic: boolean) {
     dusk: smoothstep((0.45 - elevation) / 0.4),
     night: smoothstep((0.06 - elevation) / 0.26),
     /** 雲の影の濃さ */
-    shadow: byMoon ? 0.5 * moonPower : smoothstep((elevation - 0.02) / 0.2),
+    shadow: byMoon ? 0.5 * moonPower : 0.7 * smoothstep((elevation - 0.02) / 0.2),
   };
 }
 
