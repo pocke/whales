@@ -109,13 +109,15 @@ void main() {
   if (dot(face, V) < 0.) face = -face;
   vec3 N = normalize(mix(face, shape, .3));
 #else
-  vec4 noise = texture(noiseMap, vNoise / 520.);
+  // 共有するノイズのミップは写実の雲のためのもので、こちらは一番細かい段を読む
+  vec4 noise = textureLod(noiseMap, vNoise / 520., 0.);
   // 球ごとの法線より雲全体の向きを強くして、球の継ぎ目を目立たなくする
-  vec3 N = normalize(mix(normalize(vNormal), shape, .62) + (noise.rgb - .5) * (STYLE == 2 ? .5 : .8));
+  vec3 N = normalize(mix(normalize(vNormal), shape, .76) + (noise.rgb - .5) * (STYLE == 2 ? .4 : .55));
 #endif
   float l = dot(N, sunDir) * .5 + .5;
 #if STYLE == 0
-  l = mix(smoothstep(.40, .62, l), l, .45);
+  // 明暗の境目を揺らして、筆で塗り分けた形にする
+  l = mix(smoothstep(.40, .62, l + (noise.a - .55) * .45), l, .4);
 #elif STYLE == 2
   l = smoothstep(.15, .85, l + (noise.a - .5) * .35);
 #endif
@@ -124,7 +126,10 @@ void main() {
   vec3 color = vec3(.95) * (sunColor * l * .85 + ambientColor * mix(.78, 1.04, g));
 #if STYLE == 2
   // 日陰に絵の具の色むらを足す
-  color = mix(color, color * vec3(.9, .93, 1.06), smoothstep(.45, .7, noise.g) * (1. - l));
+  color = mix(color, color * vec3(.86, .9, 1.06), smoothstep(.45, .7, noise.g) * (1. - l * .7));
+  // にじんだ絵の具は、雲の輪郭の内側に溜まる
+  float pooled = (1. - smoothstep(.25, .6, dot(shape, V) + (noise.a - .55) * .6)) * smoothstep(.15, .55, abs(dot(normalize(vNormal), V)));
+  color *= mix(vec3(1.), vec3(.82, .86, .95), pooled);
 #endif
   float backlight = max(dot(-V, sunDir), 0.);
   color += sunColor * backlight * backlight * backlight * backlight * .22;
