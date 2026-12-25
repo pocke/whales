@@ -2,7 +2,7 @@ import { calfOf, individualOf, type Individual } from '../whale/individual';
 import { DEFAULT_SPECIES, SPECIES, SPECIES_IDS, type SpeciesId } from '../whale/species';
 import { bodyPitch, CEILING, CRUISE_SPEED, type FloorHeight, type Vec3 } from './flight';
 import type { World } from './world';
-import { createTrail, ECHO_DELAY, recall, slotPosition, stepCompany, type Company, type Trail } from './company';
+import { createTrail, ECHO_DELAY, MATCH_SECONDS, recall, slotPosition, stepCompany, type Company, type Trail } from './company';
 import { approach, clamp, createRandom, wrapAngle } from './math';
 import { createSpoutPool, spoutInterval, stepSpouts, type Spout } from './spouts';
 
@@ -419,7 +419,16 @@ function steerPod(herd: Herd, pod: Pod, around: Surroundings, dt: number, floor:
     pod.course = desired;
     pod.altitude = approach(pod.altitude, around.player.y, dt, 10);
   }
-  const turn = turnRate(length) * (herd.time < pod.drawnUntil ? 1 : 0.5) * dt;
+  let turn = turnRate(length) * (herd.time < pod.drawnUntil ? 1 : 0.5) * dt;
+  // そばを並んで泳ぐプレイヤーには、速さと向きを合わせにいく
+  if (pod.near > MATCH_SECONDS && pod.species === around.player.species) {
+    const { player } = around;
+    const ahead =
+      (player.x - position.x) * Math.cos(pod.yaw) + (player.z - position.z) * Math.sin(pod.yaw);
+    speed = clamp(player.speed + ahead * 0.1, motion.speed, COMPANY_SPEED);
+    desired = pod.course = player.yaw;
+    turn = COMPANY_TURN * dt;
+  }
   pod.yaw = wrapAngle(pod.yaw + clamp(wrapAngle(desired - pod.yaw), -turn, turn));
 
   const cos = Math.cos(pod.yaw);

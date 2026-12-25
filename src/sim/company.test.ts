@@ -181,13 +181,39 @@ describe('swimming with a pod', () => {
     for (const whale of pod.whales) expect(Math.abs(wrapAngle(whale.yaw - pod.yaw))).toBeLessThan(0.3);
   });
 
-  it('is not joined by only swimming past', () => {
+  it.each(['blue', 'humpback', 'sperm', 'orca', 'narwhal'] as const)(
+    'is joined by swimming alongside at cruising speed (%s)',
+    (species) => {
+      const { herd, around, pod } = scene(species);
+      around.player.speed = 14;
+      swim(herd, around, 30);
+      expect(pod.company).toBeDefined();
+    },
+  );
+
+  it.each([
+    ['crossing its way', 1.3, 14],
+    ['coming the other way', Math.PI, 8],
+    ['rushing by', 0, 28],
+  ])('is not joined by %s', (_, angle, speed) => {
     const { herd, around, pod } = scene('orca');
-    around.player.speed = 14;
+    const { player } = around;
+    player.speed = speed;
+    player.yaw += angle;
+    // 45 秒の半ばで、群れのすぐそばを通る
+    player.x = pod.position.x - Math.cos(player.yaw) * speed * 5 + 30;
+    player.z = pod.position.z - Math.sin(player.yaw) * speed * 5 + 30;
     let joined = false;
-    around.player.x -= Math.cos(around.player.yaw) * 100;
-    around.player.z -= Math.sin(around.player.yaw) * 100;
-    swim(herd, around, 60, { each: () => (joined ||= pod.company !== undefined) });
+    let nearest = Infinity;
+    swim(herd, around, 30, {
+      each: () => {
+        joined ||= pod.company !== undefined;
+        for (const w of pod.whales) {
+          nearest = Math.min(nearest, Math.hypot(w.position.x - player.x, w.position.y - player.y, w.position.z - player.z));
+        }
+      },
+    });
+    expect(nearest).toBeLessThan(90);
     expect(joined).toBe(false);
   });
 

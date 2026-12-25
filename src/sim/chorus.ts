@@ -64,6 +64,8 @@ interface Pending {
   pod: Pod;
   toPlayer: boolean;
   kind: Sound['kind'];
+  /** 呼ばれた返事ではなく、群れに迎えた合図 */
+  greeting?: boolean;
 }
 
 export interface Chorus {
@@ -75,6 +77,8 @@ export interface Chorus {
   nextCall: number;
   nextSong: number;
   songs: number;
+  /** プレイヤーを迎えたことを知らせ済みの群れ */
+  greeted: WeakSet<Pod>;
   turns: WeakMap<Pod, number>;
   random: () => number;
 }
@@ -92,6 +96,7 @@ export const createChorus = (seed: number): Chorus => ({
   nextCall: 0,
   nextSong: 0,
   songs: 0,
+  greeted: new WeakSet(),
   turns: new WeakMap(),
   random: createRandom(seed),
 });
@@ -144,18 +149,33 @@ export function callOut(chorus: Chorus, herd: Herd, around: Surroundings, seed: 
   chorus.sounds.push({ species: player.species, kind: 'call', position: copy(player), seed, follow: player });
   addRing(chorus, 'call', herd.time, player, player.length, player);
   // 返事を待っている間の呼び直しで、返事を増やさない
-  if (!chorus.pending.some((p) => p.toPlayer)) invite(chorus, herd, around);
+  if (!chorus.pending.some((p) => p.toPlayer && !p.greeting)) invite(chorus, herd, around);
   return true;
 }
 
-function utter(chorus: Chorus, herd: Herd, around: Surroundings, { npc, pod, toPlayer, kind }: Pending): void {
+/** 群れがプレイヤーを迎えたら、近くの 1 頭が短く鳴く */
+function greet(chorus: Chorus, herd: Herd, around: Surroundings): void {
+  for (const pod of herd.pods) {
+    if (!pod.company) chorus.greeted.delete(pod);
+    else if (!chorus.greeted.has(pod)) {
+      chorus.greeted.add(pod);
+      const [npc] = [...pod.whales].sort(
+        (a, b) => distanceTo(a.position, around.player) - distanceTo(b.position, around.player),
+      );
+      const at = herd.time + between(chorus, VOICES[pod.species].think);
+      chorus.pending.push({ at, npc, pod, toPlayer: true, kind: 'reply', greeting: true });
+    }
+  }
+}
+
+function utter(chorus: Chorus, herd: Herd, around: Surroundings, { npc, pod, toPlayer, kind, greeting }: Pending): void {
   const { player } = around;
   chorus.sounds.push({ species: pod.species, kind, position: copy(npc.position), seed: voiceSeed(npc) });
   addRing(chorus, toPlayer ? 'reply' : 'distant', herd.time, npc.position, npc.individual.length, npc.position);
   if (!toPlayer) return;
   const bearing = Math.atan2(npc.position.z - player.z, npc.position.x - player.x);
   addRing(chorus, 'toward', herd.time, player, player.length, player, bearing);
-  if (pod.species === player.species) pod.drawnUntil = herd.time + DRAWN_SECONDS;
+  if (!greeting && pod.species === player.species) pod.drawnUntil = herd.time + DRAWN_SECONDS;
 }
 
 function sing(chorus: Chorus, herd: Herd, npc: Npc): void {
@@ -205,6 +225,7 @@ export function stepChorus(chorus: Chorus, herd: Herd, around: Surroundings, dt:
     chorus.pending.splice(i, 1);
     if (herd.pods.includes(pending.pod) && !pending.pod.leaving) utter(chorus, herd, around, pending);
   }
+  greet(chorus, herd, around);
   converse(chorus, herd, around);
   for (const ring of chorus.rings) {
     if (!ring.follow || herd.time - ring.start >= RING_LIFE) continue;
