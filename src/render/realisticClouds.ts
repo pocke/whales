@@ -8,7 +8,7 @@ import {
   SKIP,
   VOLUME,
 } from '../sim/cloudMaps';
-import { cloudSpaceOffset } from '../sim/clouds';
+import { CLOUD_SWELL, cloudSpaceOffset } from '../sim/clouds';
 import type { World } from '../sim/world';
 import { cloudBaker } from './cloudBaker';
 import type { CloudsView } from './clouds';
@@ -100,7 +100,7 @@ void main() {
     float step = max(26., t * .016);
     float sd = surface(p);
     // ノイズで膨らむ分より遠ければ、距離だけ一気に進める
-    if (sd > 130.) {
+    if (sd > ${CLOUD_SWELL}.) {
       // 3D の距離は近くしか持たないので、遠くは水平方向の距離の地図で進む。斜めの視線でも進み過ぎない
       vec2 uv = (p.xz - volumeCorner) / ${VOLUME.size}.;
       float sideways = textureLod(skipDistanceMap, uv, 0.).r * ${SKIP.max}. - ${(VOLUME.size / SKIP.texels).toFixed(1)} - 110.;

@@ -150,6 +150,22 @@ describe('the height of added clouds', () => {
     expect(cloud.base).toBeLessThanOrEqual(cloud.puffs[0]!.y);
   });
 
+  it('moves the whole cloud down, keeping its shape', () => {
+    const field = createCloudField();
+    addCloud(field, {
+      x: 0,
+      z: 0,
+      base: 2000,
+      puffs: [
+        { x: 0, y: 2050, z: 0, radius: 100 },
+        { x: 0, y: 2300, z: 0, radius: 200 },
+      ],
+    });
+    const { base, puffs } = field.added[0]!;
+    expect([puffs[0]!.y - base, puffs[1]!.y - base]).toEqual([expect.closeTo(50), expect.closeTo(300)]);
+    expect(puffs[1]!.y + 200 * PUFF_SQUASH).toBeCloseTo(ADDED_CLOUD_TOP);
+  });
+
   it('leaves lower clouds as they are', () => {
     expect(puffAt(1500, 150).puffs[0]!.y).toBe(1500);
   });
