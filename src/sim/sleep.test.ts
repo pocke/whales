@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CLOUD_TOP } from './clouds';
 import { createClock, stepClock } from './time';
 import {
   COMPANIONS,
@@ -89,7 +90,7 @@ describe('restWorld', () => {
 
   it('drifts almost in place, level, while orcas keep swimming slowly', () => {
     const humpback = rest('humpback');
-    expect(humpback.travelled).toBeLessThan(SLEEP_SECONDS);
+    expect(humpback.travelled).toBeLessThan(SLEEP_SECONDS * 3);
     expect(humpback.world.whale.pitch).toBeCloseTo(0, 3);
     expect(rest('orca').travelled).toBeGreaterThan(SLEEP_SECONDS * 2);
   });
@@ -106,7 +107,52 @@ describe('restWorld', () => {
   });
 
   it('floats above the clouds as a blue whale', () => {
-    expect(rest('blue').world.whale.position.y).toBeGreaterThan(650);
+    expect(rest('blue').world.whale.position.y).toBeGreaterThan(CLOUD_TOP);
+  });
+
+  it('stays under the sea as a blue whale that fell asleep there', () => {
+    expect(rest('blue', () => -200, -100).world.whale.position.y).toBeCloseTo(-100, 0);
+  });
+
+  it('starts to rise and slows down gradually', () => {
+    const world = createWorld();
+    let y = world.whale.position.y;
+    let speed = world.whale.speed;
+    let rising = 0;
+    let largest = { rise: 0, speed: 0 };
+    run(SLEEP_SECONDS, (dt) => {
+      restWorld(world, 'blue', 26, () => 0, dt);
+      const rise = (world.whale.position.y - y) / dt;
+      largest = {
+        rise: Math.max(largest.rise, Math.abs(rise - rising)),
+        speed: Math.max(largest.speed, Math.abs(world.whale.speed - speed)),
+      };
+      rising = rise;
+      y = world.whale.position.y;
+      speed = world.whale.speed;
+    });
+    expect(largest.rise).toBeLessThan(5);
+    expect(largest.speed).toBeLessThan(1);
+    expect(world.whale.speed).toBeCloseTo(1.5, 1);
+  });
+
+  it('forgets the leap it was in, and keeps no climbing speed for the waking', () => {
+    const world = createWorld();
+    Object.assign(world.whale, { leap: { x: 10, y: 20, z: 0, launch: 20 }, lift: 8, avoid: 5 });
+    restWorld(world, 'humpback', 14, () => 0, 1 / 30);
+    expect(world.whale).toMatchObject({ leap: null, lift: 0, avoid: 0 });
+  });
+
+  it('beats the tail on as it was', () => {
+    const before = createWorld().whale.swimPhase;
+    expect(rest('orca').world.whale.swimPhase).toBeGreaterThan(before + 1);
+  });
+
+  it('stops rising while waking', () => {
+    const world = createWorld();
+    run(3, (dt) => restWorld(world, 'blue', 26, () => 0, dt));
+    run(2.5, (dt) => restWorld(world, 'blue', 26, () => 0, dt, true));
+    expect(Math.abs(world.whale.verticalSpeed)).toBeLessThan(5);
   });
 
   it('keeps the whale near the origin', () => {

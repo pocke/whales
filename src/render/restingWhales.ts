@@ -1,40 +1,69 @@
-import type { World } from '../sim/world';
+import { wrapAngle } from '../sim/math';
 import { COMPANIONS, restingPose, sleepWeight, type Sleep } from '../sim/sleep';
 import { individualOf, type Individual } from '../whale/individual';
 import { createInstance, type WhaleInstance } from './whale';
 
-/** この距離にいる同じ種の仲間も、一緒に眠る */
-const NEARBY = 400;
+/** この体長の何倍かより近くにいる同じ種の仲間も、一緒に眠る */
+const NEARBY = 8;
 
 const lerp = (from: number, to: number, t: number) => from + (to - from) * t;
-/** 近い向きへ回して混ぜる */
-const lerpAngle = (from: number, to: number, t: number) =>
-  from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * t;
+
+interface Member {
+  /** 並ぶ定位置。0 はその場で眠る */
+  slot: number;
+  /** 前のフレームで向きを合わせるのに回した角度 */
+  turn: number | null;
+}
+
+/** 前と反対回りになる角度は、1 周足して同じ向きに回し続ける */
+function turnToward(member: Member, from: number, to: number) {
+  let turn = wrapAngle(to - from);
+  if (member.turn !== null && Math.abs(turn - member.turn) > Math.PI) turn += Math.sign(member.turn) * 2 * Math.PI;
+  return (member.turn = turn);
+}
 
 /**
  * 泳いでいる姿勢に、眠る姿勢を重ねる。list の先頭はプレイヤーで、その後ろが仲間。
- * 並ぶ種では近くの仲間を定位置へ寄せ、足りない分は眠っている間だけ現れる仲間で埋める
+ * 一緒に眠る仲間は眠り始めに決める。並ぶ種では定位置へ寄せ、足りない分は眠っている間だけ現れる仲間で埋める
  */
 export function createRestingWhales(sleep: Sleep) {
-  const extras: WhaleInstance[] = [];
-  let extrasOf: Individual | null = null;
-  /** 定位置に並ぶ仲間。眠りの途中で近さの順が入れ替わっても、並び直さない */
-  const lineUp: Individual[] = [];
+  const company = new Map<Individual, Member>();
+  const extras: { whale: WhaleInstance; member: Member }[] = [];
+  let chosen = false;
 
-  function lay(instance: WhaleInstance, player: WhaleInstance, slot: number, weight: number, place: boolean) {
+  function choose(list: WhaleInstance[], player: WhaleInstance) {
     const { species, length } = player.individual;
-    const pose = restingPose(species, slot, sleep.time);
+    const distance = ({ position }: WhaleInstance) =>
+      Math.hypot(position.x - player.position.x, position.z - player.position.z);
+    const near = list
+      .filter((whale) => whale !== player && whale.individual.species === species)
+      .filter((whale) => distance(whale) < length * NEARBY)
+      .sort((a, b) => distance(a) - distance(b));
+    const slots = COMPANIONS[species];
+    near.forEach((whale, i) => company.set(whale.individual, { slot: i < slots ? i + 1 : 0, turn: null }));
+    for (let slot = near.length + 1; slot <= slots; slot++) {
+      const whale = createInstance(individualOf(species, slot * 7919));
+      extras.push({ whale, member: { slot, turn: null } });
+    }
+    chosen = true;
+  }
+
+  function closeEyes(instance: WhaleInstance, weight: number) {
+    (instance.extra ??= [0, 0, 0, 0])[2] = weight;
+  }
+
+  function lay(instance: WhaleInstance, player: WhaleInstance, member: Member, weight: number) {
+    const { species, length } = player.individual;
+    const pose = restingPose(species, member.slot, sleep.time);
     instance.pitch = lerp(instance.pitch, pose.pitch, weight);
-    instance.roll = lerpAngle(instance.roll, pose.roll, weight);
+    instance.roll = lerp(instance.roll, pose.roll, weight);
     instance.swimStrength = lerp(instance.swimStrength, pose.swimStrength, weight);
-    instance.swimPhase += sleep.time * pose.swimStrength * 2 * weight;
     instance.turnBend *= 1 - weight;
-    const eyes = (instance.extra ??= [0, 0, 0, 0]);
-    eyes[2] = weight;
+    closeEyes(instance, weight);
     const { x, y, z } = instance.position;
     const up = pose.up * length;
-    if (!place) {
-      // position はシミュレーションの状態そのものを指すことがあるので、書き換えずに差し替える
+    // position はシミュレーションの状態そのものを指すことがあるので、書き換えずに差し替える
+    if (member.slot === 0) {
       instance.position = { x, y: y + up * weight, z };
       return;
     }
@@ -42,7 +71,7 @@ export function createRestingWhales(sleep: Sleep) {
     const sin = Math.sin(player.yaw);
     const forward = pose.forward * length;
     const right = pose.right * length;
-    instance.yaw = lerpAngle(instance.yaw, player.yaw, weight);
+    instance.yaw += turnToward(member, instance.yaw, player.yaw) * weight;
     instance.position = {
       x: lerp(x, player.position.x + cos * forward - sin * right, weight),
       y: lerp(y, player.position.y + up, weight),
@@ -51,49 +80,38 @@ export function createRestingWhales(sleep: Sleep) {
   }
 
   /** 眠っている間は、list の後ろに仲間を足すことがある */
-  return (list: WhaleInstance[], player: WhaleInstance, world: World) => {
+  return (list: WhaleInstance[], player: WhaleInstance) => {
     if (sleep.phase === 'awake') {
-      // 起きた後に目を閉じたままにしない
-      lineUp.length = 0;
-      if (player.extra) player.extra[2] = 0;
+      company.clear();
+      extras.length = 0;
+      chosen = false;
       for (const whale of list) if (whale.extra) whale.extra[2] = 0;
       return;
     }
+    if (!chosen) choose(list, player);
     const weight = sleepWeight(sleep);
-    const { species } = player.individual;
-    const distance = (whale: WhaleInstance) =>
-      Math.hypot(whale.position.x - world.whale.position.x, whale.position.z - world.whale.position.z);
-    const company = list
-      .filter((whale) => whale !== player && whale.individual.species === species && distance(whale) < NEARBY)
-      .sort((a, b) => distance(a) - distance(b));
-    const slots = COMPANIONS[species];
-    for (const whale of company) {
-      if (lineUp.length < slots && !lineUp.includes(whale.individual)) lineUp.push(whale.individual);
-      const slot = lineUp.indexOf(whale.individual) + 1;
-      lay(whale, player, slot, weight, slot > 0);
+    for (const whale of list) {
+      if (whale === player) continue;
+      const member = company.get(whale.individual);
+      if (member) lay(whale, player, member, weight);
+      // list の要素は使い回されるので、前に仲間だったクジラの目が残る
+      else if (whale.extra) whale.extra[2] = 0;
     }
-    const taken = new Set(company.map((whale) => lineUp.indexOf(whale.individual) + 1));
-    if (extrasOf !== player.individual) {
-      extrasOf = player.individual;
-      extras.length = 0;
-    }
-    for (let slot = 1; slot <= slots; slot++) {
-      if (taken.has(slot)) continue;
-      const extra = (extras[slot - 1] ??= createInstance(individualOf(species, slot * 7919)));
-      Object.assign(extra, {
+    for (const { whale, member } of extras) {
+      Object.assign(whale, {
         position: { ...player.position },
         yaw: player.yaw,
         pitch: 0,
         roll: 0,
-        swimPhase: slot,
+        swimPhase: player.swimPhase + member.slot,
         swimStrength: 1,
         turnBend: 0,
         opacity: weight,
       });
-      lay(extra, player, slot, 1, true);
-      list.push(extra);
+      lay(whale, player, member, 1);
+      list.push(whale);
     }
-    // 寝姿の呼吸は、並ぶ基準の位置を決めた後にプレイヤーへ足す
-    lay(player, player, 0, weight, false);
+    // 寝姿の呼吸は、仲間の位置を決めた後にプレイヤーへ足す
+    lay(player, player, { slot: 0, turn: null }, weight);
   };
 }

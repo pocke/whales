@@ -32,7 +32,7 @@ export interface WhaleInstance {
   opacity: number;
   /** 指定しないと距離で粗さを選ぶ */
   lod?: Exclude<Lod, 'lowPoly'>;
-  /** 口を開ける、体をひねる、光る、尾を上げる仕草のための値。まだ使っていない */
+  /** [口の開き, 牙の光, 目を閉じる, 未使用]。今使うのは目だけ */
   extra?: [number, number, number, number];
 }
 

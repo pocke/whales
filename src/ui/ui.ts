@@ -211,7 +211,7 @@ export function createUi(actions: UiActions) {
       } else if (screen.name === 'photo' || screen.name === 'bed' || screen.name === 'sleeping') {
         // フォーカスは撮影のパネルと眠る画面が受け持つ
       } else if (screen.name === 'menu') {
-        opener(menuSelect, menuSettings, resume).focus();
+        opener(menuSelect, menuSettings, previous === 'bed' ? element('menu-sleep') : resume).focus();
       } else {
         opener(titleSelect, titleSettings, start).focus();
       }

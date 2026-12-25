@@ -1,5 +1,6 @@
 import type { SpeciesId } from '../whale/species';
-import type { FloorHeight } from './flight';
+import { CLOUD_TOP } from './clouds';
+import { MIN_SPEED, type FloorHeight } from './flight';
 import { approach, clamp, smoothstep } from './math';
 import { skipHours, stepClock, type Clock } from './time';
 import { rebase, type World } from './world';
@@ -54,14 +55,23 @@ export function hoursUntil(now: number, target: number): number {
 
 /** 眠っている間に流れる速さ (m/s) */
 const DRIFT: Record<SpeciesId, number> = { blue: 1.5, humpback: 0.5, sperm: 0.2, orca: 3, narwhal: 0.4 };
-/** シロナガスが浮かぶ高さ。雲の上 */
-const ABOVE_CLOUDS = 750;
+/** シロナガスが浮かぶ高さ。上がりきる前に起きても雲の上に出るように、雲の上端より余裕を持たせる */
+const ABOVE_CLOUDS = CLOUD_TOP + 150;
+const MAX_RISE = 200;
 
 /**
  * 眠っている間の世界を進める。stepWorld の代わりに呼ぶ。
- * クジラは体を水平に戻して漂い、仲間が並ぶ広さに地面があれば浮き上がる
+ * クジラは体を水平に戻して漂い、仲間が並ぶ広さに地面があれば浮き上がる。
+ * 起きた後は stepWhale がここでの速さから続ける
  */
-export function restWorld(world: World, species: SpeciesId, length: number, floor: FloorHeight, dt: number): void {
+export function restWorld(
+  world: World,
+  species: SpeciesId,
+  length: number,
+  floor: FloorHeight,
+  dt: number,
+  waking = false,
+): void {
   const { whale, origin } = world;
   const x = origin.x + whale.position.x;
   const z = origin.z + whale.position.z;
@@ -72,26 +82,34 @@ export function restWorld(world: World, species: SpeciesId, length: number, floo
       ground = Math.max(ground, floor(x + Math.cos(angle) * radius, z + Math.sin(angle) * radius));
     }
   }
+  const { y } = whale.position;
   const clear = ground + length * 0.6 + 8;
-  const target = species === 'blue' ? Math.max(whale.position.y, clear, ABOVE_CLOUDS) : Math.max(whale.position.y, clear);
-  whale.position.y = approach(whale.position.y, target, dt, 2);
+  // 海の中で眠ったら、海面へは出ない
+  const target =
+    y < 0
+      ? Math.max(y, Math.min(clear, -length * 0.6))
+      : Math.max(y, clear, species === 'blue' ? ABOVE_CLOUDS : y);
+  const rise = waking ? 0 : Math.min((target - y) / 3, MAX_RISE);
+  whale.verticalSpeed = approach(whale.verticalSpeed, rise, dt, waking || whale.verticalSpeed < 0 ? 0.5 : 1.5);
+  whale.position.y += whale.verticalSpeed * dt;
   whale.pitch = whale.targetPitch = approach(whale.pitch, 0, dt, 0.8);
   whale.roll = approach(whale.roll, 0, dt, 0.8);
   whale.targetYaw = whale.yaw;
-  whale.yawRate = whale.verticalSpeed = 0;
-  // 漂う先が高ければ、その場にとどまる
-  const ahead = { x: x + Math.cos(whale.yaw) * length * 3, z: z + Math.sin(whale.yaw) * length * 3 };
-  if (floor(ahead.x, ahead.z) < whale.position.y - length * 0.6) {
-    whale.position.x += Math.cos(whale.yaw) * DRIFT[species] * dt;
-    whale.position.z += Math.sin(whale.yaw) * DRIFT[species] * dt;
-  }
+  whale.yawRate = whale.lift = whale.avoid = 0;
+  whale.leap = null;
+  const reach = Math.max(length * 3, whale.speed * 3);
+  const blocked =
+    floor(x + Math.cos(whale.yaw) * reach, z + Math.sin(whale.yaw) * reach) >= whale.position.y - length * 0.6;
+  // stepWhale は MIN_SPEED より遅い速さを切り上げるので、起きる間に戻しておく
+  const speed = blocked ? 0 : waking ? MIN_SPEED : DRIFT[species];
+  whale.speed = approach(whale.speed, speed, dt, blocked ? 0.3 : 1.5);
+  whale.position.x += Math.cos(whale.yaw) * whale.speed * dt;
+  whale.position.z += Math.sin(whale.yaw) * whale.speed * dt;
+  whale.swimPhase += 2 * restingPose(species, 0, 0).swimStrength * dt;
   world.time += dt;
   stepClock(world.clock, dt);
   rebase(world);
 }
-
-/** 眠るときに寄り添う仲間の数 */
-export const COMPANIONS: Record<SpeciesId, number> = { blue: 0, humpback: 0, sperm: 4, orca: 3, narwhal: 0 };
 
 export interface RestingPose {
   pitch: number;
@@ -117,6 +135,11 @@ const SLOTS: Partial<Record<SpeciesId, [forward: number, right: number, up: numb
     [0, 1.8, 0],
   ],
 };
+
+/** 眠るときに寄り添う仲間の数 */
+export const COMPANIONS = Object.fromEntries(
+  Object.keys(DRIFT).map((species) => [species, SLOTS[species as SpeciesId]?.length ?? 0]),
+) as Record<SpeciesId, number>;
 
 /** slot 0 はプレイヤー、1 からは仲間。time は呼吸の上下に使う秒数 */
 export function restingPose(species: SpeciesId, slot: number, time: number): RestingPose {

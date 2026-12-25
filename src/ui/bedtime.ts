@@ -24,15 +24,15 @@ export function createBedtime(
   actions: BedtimeActions,
 ) {
   const sleep = createSleep();
-  /** 選んだが、まだ眠り始めていない長さ */
-  let chosen: number | null = null;
+  /** 選んだが、まだ眠り始めていない長さと、選んだ時刻 */
+  let chosen: { hours: number; at: number } | null = null;
+  let startedAt = 0;
   let distance = 0;
-  /** 起き始めたときの視点。起きながら、ここから後ろへ戻る */
-  let turned: { yaw: number; pitch: number; weight: number } | null = null;
 
   const view = createSleepView({
     start(hours) {
-      chosen = hours;
+      chosen = { hours, at: world.clock.hour };
+      startedAt = performance.now();
       actions.dispatch('sleep');
     },
     cancel: () => actions.dispatch('back'),
@@ -53,17 +53,23 @@ export function createBedtime(
     actions.dispatch('woke');
   };
 
+  // 「おやすみ」を 2 回押したり、ホイールの余韻が届いたりしても、すぐには起こさない
+  const touched = () => {
+    if (performance.now() - startedAt > 500) interrupt();
+  };
+
   addEventListener('keydown', (event) => {
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
     if (actions.screen() === 'sleeping') interrupt();
     else if (event.code === 'KeyN') open();
   });
-  addEventListener('pointerdown', interrupt, true);
-  addEventListener('wheel', interrupt, { passive: true });
+  addEventListener('pointerdown', touched, true);
+  addEventListener('wheel', touched, { passive: true });
 
   return {
     sleep,
     open,
+    interrupt,
     /**
      * 眠っている画面のフレームで呼ぶ。世界を進めたら true。
      * ready でない間 (裂け目が開いている間) は眠り始めないので、呼ぶ側がいつも通りに進める
@@ -73,12 +79,13 @@ export function createBedtime(
       const dt = Math.min(elapsed, 1);
       if (chosen !== null) {
         if (!ready) return false;
-        startSleep(sleep, world.clock, chosen);
+        // 裂け目を待つ間に進んだ分を引いて、選んだときに見せた時刻に起きる
+        const waited = (world.clock.hour - chosen.at + 24) % 24;
+        startSleep(sleep, world.clock, chosen.hours - waited);
         chosen = null;
         distance = camera.targetDistance;
-        turned = null;
       }
-      restWorld(world, player.species, player.length, floor, dt);
+      restWorld(world, player.species, player.length, floor, dt, sleep.phase === 'waking');
       stepSleep(sleep, world.clock, dt);
       const weight = sleepWeight(sleep);
       if (sleep.phase === 'sleeping') {
@@ -87,9 +94,8 @@ export function createBedtime(
         const wanted = COMPANIONS[player.species] > 0 ? 40 : 28;
         camera.targetDistance = approach(camera.targetDistance, Math.max(distance, wanted), dt, 1.5);
       } else {
-        turned ??= { yaw: wrapAngle(camera.lookYaw), pitch: camera.lookPitch, weight: weight || 1 };
-        camera.lookYaw = (turned.yaw * weight) / turned.weight;
-        camera.lookPitch = (turned.pitch * weight) / turned.weight;
+        camera.lookYaw = approach(wrapAngle(camera.lookYaw), 0, dt, 0.5);
+        camera.lookPitch = approach(camera.lookPitch, 0, dt, 0.5);
         camera.targetDistance = approach(camera.targetDistance, distance, dt, 0.6);
       }
       stepCamera(camera, world.whale, { freeLook: true, title: false }, dt, cameraFloor);

@@ -60,6 +60,23 @@ test('wakes halfway on a key, keeping the hour reached', async ({ page }) => {
   expect(woken).toBeGreaterThan(20);
 });
 
+test('opens from the button on the screen, leaves the digits to the length, and wakes on Escape', async ({ page }) => {
+  await swim(page);
+  await page.locator('#open-sleep').click();
+  await shown(page, 'bed');
+  await page.locator('#sleep-hours').focus();
+  await page.keyboard.press('2');
+  // 今の 8 より後ろで最初に 2 で始まる項目が選ばれる
+  await expect(page.locator('#sleep-hours')).toHaveValue('20');
+  expect(await page.evaluate(() => localStorage.getItem('whales.style'))).toBeNull();
+  await page.locator('#sleep-start').click();
+  await shown(page, 'sleeping');
+  await page.keyboard.press('Escape');
+  await shown(page, 'playing', WAKE);
+  // 20 時から 20 時間の 16 時まで行かずに起きる
+  expect(Math.abs((await hour(page)) - 16)).toBeGreaterThan(1);
+});
+
 test('gives up going to sleep back to the menu it was opened from', async ({ page }) => {
   await swim(page);
   await page.keyboard.press('Escape');

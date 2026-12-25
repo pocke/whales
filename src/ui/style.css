@@ -79,7 +79,8 @@ button:disabled {
 }
 
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+select:focus-visible {
   outline: 3px solid #e8913a;
   outline-offset: 3px;
 }
@@ -206,7 +207,7 @@ body[data-input='touch'] {
   stroke-linejoin: round;
 }
 
-body[data-input='desktop'] #toolbar > :not(#open-menu, #open-photo, #auto),
+body[data-input='desktop'] #toolbar > :not(#open-menu, #open-photo, #open-sleep, #auto),
 body[data-input='desktop'] #toolbar svg,
 body[data-input='desktop'] .pad,
 body[data-input='touch'] #toolbar span {

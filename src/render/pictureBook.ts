@@ -76,7 +76,7 @@ export function createPictureBook(
         }
       }
       list.length = count;
-      rest(list, own, state);
+      rest(list, own);
       whales.draw(list, camera.position, camera);
       spouts.draw(herd.spouts, herd.time, state.origin);
       splash.draw(state.origin);

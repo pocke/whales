@@ -49,8 +49,8 @@ const world = createWorld();
 const style = loadStyle(storage, query.get('style'));
 let stage: ReturnType<typeof createStyleStage> | undefined;
 function requestStyle(next: StyleId) {
-  // 眠っている間は切り替えない
-  if (!stage || screen.name === 'sleeping') return;
+  // 眠る長さを数字キーで選べるように、眠る画面でも切り替えない
+  if (!stage || screen.name === 'bed' || screen.name === 'sleeping') return;
   stage.requestStyle(next);
   saveStyle(storage, next);
   ui.showStyle(next);
@@ -180,6 +180,7 @@ addEventListener(
     if (event.code !== 'Escape' || screen.name === 'playing' || screen.name === 'title') return;
     event.stopPropagation();
     event.preventDefault();
+    if (screen.name === 'sleeping') return bedtime.interrupt();
     // Pointer Lock を解除する Esc がメニューを開いた直後に届くブラウザがあっても、閉じないようにする
     if (event.repeat || (screen.name === 'menu' && performance.now() - menuOpened < 300)) return;
     dispatch('back');
@@ -351,6 +352,8 @@ function start() {
     if (resting) {
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);
+      stepChorus(chorus, herd, surroundings, dt);
+      relayVoices(chorus.sounds, dt);
       for (const sound of stepWaterStage(water, world, herd, player.length, dt)) audio.playEffect(sound.name, sound);
       needsRender = true;
     } else if (name === 'playing' || name === 'title' || name === 'sleeping' || (name === 'settings' && from === 'title')) {
@@ -368,7 +371,7 @@ function start() {
       applyPlayerInput(world.whale, camera, played);
       stepWorld(world, rifts.drive(world, dt) ?? played, dt, seabed);
       const freeLook = !rifts.busy && (played.lookingAround || cruise.holdsCamera);
-      const cameraInput = { freeLook, title: name !== 'playing' && !rifts.busy };
+      const cameraInput = { freeLook, title: name !== 'playing' && name !== 'sleeping' && !rifts.busy };
       stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);

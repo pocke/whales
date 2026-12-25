@@ -46,7 +46,7 @@ export function createSleepView(actions: SleepViewActions) {
     show(hour: number) {
       now = hour;
       update();
-      start.focus();
+      (start.disabled ? hours : start).focus();
     },
   };
 }
