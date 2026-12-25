@@ -1,0 +1,175 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyLook,
+  CEILING,
+  createWhale,
+  CRUISE_SPEED,
+  FLOOR_CLEARANCE,
+  MAX_DT,
+  MAX_SPEED,
+  MIN_SPEED,
+  NO_CONTROLS,
+  PITCH_LIMIT,
+  stepWhale,
+  type Controls,
+  type WhaleState,
+} from './flight';
+
+const sea = () => 0;
+
+function run(
+  whale: WhaleState,
+  controls: Partial<Controls>,
+  seconds: number,
+  dt = 1 / 60,
+  onStep: (w: WhaleState) => void = () => {},
+  floor = sea,
+) {
+  const steps = Math.round(seconds / dt);
+  for (let i = 0; i < steps; i++) {
+    stepWhale(whale, { ...NO_CONTROLS, ...controls }, dt, floor);
+    onStep(whale);
+  }
+  return whale;
+}
+
+describe('speed', () => {
+  it('keeps swimming forward and settles to the minimum speed without input', () => {
+    const whale = createWhale();
+    const x = whale.position.x;
+    run(whale, {}, 60);
+    expect(whale.speed).toBeCloseTo(MIN_SPEED, 1);
+    expect(whale.position.x - x).toBeGreaterThan(MIN_SPEED * 55);
+  });
+
+  it('never drops below the minimum speed while S is held', () => {
+    const whale = createWhale();
+    let slowest = Infinity;
+    run(whale, { decelerate: true }, 30, 1 / 60, (w) => (slowest = Math.min(slowest, w.speed)));
+    expect(slowest).toBeGreaterThanOrEqual(MIN_SPEED);
+    expect(whale.speed).toBeCloseTo(MIN_SPEED, 1);
+  });
+
+  it('accelerates toward the maximum speed while W is held', () => {
+    const whale = run(createWhale(), { accelerate: true }, 30);
+    expect(whale.speed).toBeCloseTo(MAX_SPEED, 1);
+    expect(whale.speed).toBeLessThanOrEqual(MAX_SPEED);
+  });
+
+  it.each([['accelerate'], ['decelerate']] as const)('returns to cruise after releasing %s', (key) => {
+    const whale = run(createWhale(), { [key]: true }, 20);
+    run(whale, {}, 7);
+    expect(Math.abs(whale.speed - CRUISE_SPEED)).toBeLessThan(1.5);
+  });
+
+  it('treats mouse movement as input, so the whale does not slow to the minimum', () => {
+    const whale = createWhale();
+    for (let i = 0; i < 30; i++) {
+      applyLook(whale, 0.001, 0);
+      run(whale, {}, 2);
+    }
+    expect(whale.speed).toBeCloseTo(CRUISE_SPEED, 1);
+  });
+});
+
+describe('steering', () => {
+  it('turns right with D, banks into the turn and levels out afterwards', () => {
+    const whale = run(createWhale(), { right: true }, 3);
+    expect(whale.yaw).toBeGreaterThan(0.5);
+    expect(whale.roll).toBeGreaterThan(0.1);
+    run(whale, {}, 10);
+    expect(Math.abs(whale.roll)).toBeLessThan(0.01);
+  });
+
+  it('turns left with A', () => {
+    const whale = run(createWhale(), { left: true }, 3);
+    expect(whale.yaw).toBeLessThan(-0.5);
+    expect(whale.roll).toBeLessThan(-0.1);
+  });
+
+  it('follows the mouse direction with inertia', () => {
+    const whale = createWhale();
+    applyLook(whale, 1, 0.3);
+    run(whale, {}, 0.1);
+    expect(whale.yaw).toBeGreaterThan(0);
+    expect(whale.yaw).toBeLessThan(0.3);
+    run(whale, {}, 6);
+    expect(whale.yaw).toBeCloseTo(1, 1);
+  });
+
+  it('limits the pitch', () => {
+    const whale = createWhale(1000);
+    applyLook(whale, 0, 10);
+    let steepest = 0;
+    run(whale, {}, 5, 1 / 60, (w) => (steepest = Math.max(steepest, w.pitch)));
+    expect(steepest).toBeGreaterThan(PITCH_LIMIT - 0.05);
+    expect(steepest).toBeLessThanOrEqual(PITCH_LIMIT);
+  });
+
+  it('rises with Space and sinks with Shift', () => {
+    expect(run(createWhale(500), { up: true }, 5).position.y).toBeGreaterThan(515);
+    expect(run(createWhale(500), { down: true }, 5).position.y).toBeLessThan(485);
+  });
+});
+
+describe('altitude limits', () => {
+  it('stays above the floor while diving', () => {
+    const whale = createWhale(100);
+    applyLook(whale, 0, -10);
+    let lowest = Infinity;
+    run(whale, { down: true, accelerate: true }, 30, 1 / 30, (w) => (lowest = Math.min(lowest, w.position.y)));
+    expect(lowest).toBeGreaterThanOrEqual(FLOOR_CLEARANCE);
+  });
+
+  it('floats up when the floor rises above the whale', () => {
+    const hill = () => 200;
+    const whale = createWhale(100);
+    run(whale, {}, 1, 1 / 60, () => {}, hill);
+    expect(whale.position.y).toBeGreaterThan(100);
+    expect(whale.position.y).toBeLessThan(200);
+    run(whale, {}, 20, 1 / 60, () => {}, hill);
+    expect(whale.position.y).toBeGreaterThanOrEqual(200 + FLOOR_CLEARANCE);
+  });
+
+  it('does not climb past the ceiling', () => {
+    const whale = createWhale(CEILING - 100);
+    applyLook(whale, 0, 10);
+    let highest = 0;
+    run(whale, { up: true, accelerate: true }, 60, 1 / 30, (w) => (highest = Math.max(highest, w.position.y)));
+    expect(highest).toBeLessThanOrEqual(CEILING);
+    expect(highest).toBeGreaterThan(CEILING - 60);
+  });
+});
+
+describe('time step', () => {
+  it('gives almost the same result at different frame rates', () => {
+    const controls = { right: true, accelerate: true, up: true };
+    const slow = run(createWhale(), controls, 5, 1 / 30);
+    const fast = run(createWhale(), controls, 5, 1 / 144);
+    expect(slow.yaw).toBeCloseTo(fast.yaw, 2);
+    expect(slow.speed).toBeCloseTo(fast.speed, 2);
+    const dx = slow.position.x - fast.position.x;
+    const dy = slow.position.y - fast.position.y;
+    const dz = slow.position.z - fast.position.z;
+    expect(Math.hypot(dx, dy, dz)).toBeLessThan(0.5);
+  });
+
+  it('caps a long frame', () => {
+    const long = createWhale();
+    const capped = createWhale();
+    stepWhale(long, NO_CONTROLS, 10, sea);
+    stepWhale(capped, NO_CONTROLS, MAX_DT, sea);
+    expect(long.position).toEqual(capped.position);
+  });
+
+  it('beats the tail faster when swimming faster', () => {
+    const fast = run(createWhale(), { accelerate: true }, 20);
+    const slow = run(createWhale(), { decelerate: true }, 20);
+    const beat = (w: WhaleState, c: Partial<Controls>) => {
+      const from = w.swimPhase;
+      run(w, c, 1);
+      return w.swimPhase - from;
+    };
+    expect(beat(fast, { accelerate: true })).toBeGreaterThan(beat(slow, { decelerate: true }));
+  });
+});

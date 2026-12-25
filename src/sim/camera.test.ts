@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest';
+import { applyCameraLook, cameraRight, createCamera, stepCamera, zoomCamera, type CameraState } from './camera';
+import { createWhale, forwardVector, NO_CONTROLS, stepWhale, type WhaleState } from './flight';
+
+const sea = () => 0;
+const follow = { freeLook: false, title: false };
+
+function run(camera: CameraState, whale: WhaleState, seconds: number, input = follow) {
+  for (let i = 0; i < seconds * 60; i++) stepCamera(camera, whale, input, 1 / 60, sea);
+}
+
+const offset = (c: CameraState, w: WhaleState) => ({
+  x: c.position.x - w.position.x,
+  y: c.position.y - w.position.y,
+  z: c.position.z - w.position.z,
+});
+
+describe('camera', () => {
+  it('sits behind and above the whale', () => {
+    const whale = createWhale();
+    const camera = createCamera(whale);
+    run(camera, whale, 1);
+    const o = offset(camera, whale);
+    expect(o.x).toBeLessThan(-20);
+    expect(o.y).toBeGreaterThan(3);
+    expect(o.z).toBeCloseTo(0, 5);
+  });
+
+  it('follows a turn with a delay', () => {
+    const whale = createWhale();
+    const camera = createCamera(whale);
+    whale.yaw = 1;
+    run(camera, whale, 0.1);
+    expect(camera.yaw).toBeGreaterThan(0);
+    expect(camera.yaw).toBeLessThan(0.5);
+    run(camera, whale, 6);
+    expect(camera.yaw).toBeCloseTo(1, 2);
+  });
+
+  it('shows a right turn (D) moving toward the right side of the screen', () => {
+    const whale = createWhale();
+    const camera = createCamera(whale);
+    run(camera, whale, 1);
+    const right = cameraRight(camera);
+    for (let i = 0; i < 90; i++) stepWhale(whale, { ...NO_CONTROLS, right: true }, 1 / 60, sea);
+    const f = forwardVector(whale.yaw, whale.pitch);
+    expect(f.x * right.x + f.z * right.z).toBeGreaterThan(0.2);
+  });
+
+  it('changes distance with the wheel within limits', () => {
+    const whale = createWhale();
+    const camera = createCamera(whale);
+    const before = camera.targetDistance;
+    zoomCamera(camera, 100);
+    expect(camera.targetDistance).toBeGreaterThan(before);
+    zoomCamera(camera, 1e6);
+    const far = camera.targetDistance;
+    zoomCamera(camera, -1e6);
+    expect(far).toBeLessThanOrEqual(100);
+    expect(camera.targetDistance).toBeGreaterThanOrEqual(14);
+  });
+
+  it('looks around while free-looking and swings back behind on release', () => {
+    const whale = createWhale();
+    const camera = createCamera(whale);
+    applyCameraLook(camera, Math.PI / 2, 0);
+    run(camera, whale, 2, { freeLook: true, title: false });
+    expect(Math.abs(offset(camera, whale).z)).toBeGreaterThan(20);
+    expect(whale.targetYaw).toBe(0);
+    run(camera, whale, 4);
+    expect(offset(camera, whale).z).toBeCloseTo(0, 1);
+  });
+
+  it('views the whale from the front side on the title screen', () => {
+    const whale = createWhale();
+    const camera = createCamera(whale);
+    run(camera, whale, 4, { freeLook: false, title: true });
+    const o = offset(camera, whale);
+    expect(o.x).toBeGreaterThan(5);
+    expect(Math.abs(o.z)).toBeGreaterThan(5);
+  });
+
+  it('does not go below the floor', () => {
+    const whale = createWhale(12);
+    const camera = createCamera(whale);
+    applyCameraLook(camera, 0, 10);
+    run(camera, whale, 2, { freeLook: true, title: false });
+    expect(camera.position.y).toBeGreaterThanOrEqual(2);
+  });
+});
