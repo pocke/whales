@@ -60,7 +60,7 @@ float cloudShadow(vec3 worldPosition) {
   float height = 1000. - worldPosition.y;
   vec2 p = worldPosition.xz + sunDir.xz * (max(height, 0.) / max(sunDir.y, .25));
   float shade = textureLod(cloudShadowMap, (p - cloudShadowFrame.xy) * cloudShadowFrame.z, 0.).r;
-  // 地図を焼き直すときに端の影が現れないように、雲が薄れるのと同じ距離で消す
+  // 雲が薄れるのと同じ距離で消す。地図 (SHADOW.size) はその先まで焼いてあるので、焼き直しで影が現れない
   float fade = 1. - smoothstep(9000., 11500., distance(worldPosition.xz, cameraPosition.xz));
   return shade * cloudShadowFrame.w * fade * smoothstep(0., 300., height);
 }

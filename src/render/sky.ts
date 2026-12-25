@@ -11,6 +11,7 @@ import { styleDefines, type StyleId } from './style';
 
 /** 空を焼き直すまでの時刻の差 (時間)。0.004 時間は実時間の 0.2 秒 */
 const REBAKE_HOURS = 0.004;
+
 const fragmentShader = /* glsl */ `
 ${COMMON}
 uniform vec3 trueSun, moonDir, sunDiscColor;

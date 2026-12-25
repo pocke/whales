@@ -9,6 +9,8 @@ export const REBUILD_DISTANCE = 1500;
 export const VOLUME = { columns: 256, layers: 40, size: 28_000, bottom: 400, top: 2350 };
 /** 雲の無い所を一気に進むための、水平方向の距離の地図 */
 export const SKIP = { texels: 128, max: 1500 };
+/** 影の地図の範囲。地面の点から太陽の側へ最大 4km ずれた所を引くので、VOLUME より広い */
+export const SHADOW = { size: 34_560, texels: 256 };
 /** 雲の表面までの距離を 1 バイトに詰める範囲 (m) */
 export const DISTANCE_RANGE = { min: -60, max: 200 };
 /** 球どうしのつなぎ目をなめらかにする幅 (m) */
@@ -166,3 +168,9 @@ export function createRebuildCheck(distance: number, minInterval = 0.25) {
     return true;
   };
 }
+
+/** 焼くたびに標本の位置がずれると影の形が変わるので、中心はテクセルの倍数に置く */
+export const snapShadowCenter = (value: number) => {
+  const texel = SHADOW.size / SHADOW.texels;
+  return Math.round(value / texel) * texel;
+};

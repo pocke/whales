@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addCloud, createCloudField } from './clouds';
-import { CLOUD_FADE, createRebuildCheck, decodeSkip, REBUILD_DISTANCE, SKIP, skipMap, distanceVolume, distanceVolumeSteps, decodeDistance, shadowMap, VOLUME } from './cloudMaps';
+import { CLOUD_FADE, createRebuildCheck, decodeSkip, REBUILD_DISTANCE, SKIP, skipMap, distanceVolume, distanceVolumeSteps, decodeDistance, shadowMap, SHADOW, snapShadowCenter, VOLUME } from './cloudMaps';
 import { CEILING } from './flight';
 
 function single() {
@@ -90,5 +90,36 @@ describe('range of the maps', () => {
       expect(at(x, -500)).toBeGreaterThan(0);
       expect(at(x, -500)).toBeLessThanOrEqual(x - 1200 + VOLUME.size / SKIP.texels);
     }
+  });
+});
+
+describe('the range of the shadow map', () => {
+  it('covers every lookup from the ground where clouds are still visible', () => {
+    // cloudShadow は高さ 1000m の雲まで、太陽の高さを 0.25 で打ち切ってたどる
+    const lookupOffset = 1000 / 0.25;
+    // 中心を丸めるぶんの半テクセルと、空けてある端の 1 列を除いた範囲
+    const usable = SHADOW.size / 2 - (SHADOW.size / SHADOW.texels) * 1.5;
+    expect(usable).toBeGreaterThanOrEqual(CLOUD_FADE.end + REBUILD_DISTANCE + lookupOffset);
+  });
+});
+
+describe('rebuilding the shadow map at another place', () => {
+  it('keeps the shadows where they were', () => {
+    const { size, texels } = SHADOW;
+    const texel = size / texels;
+    const field = createCloudField();
+    const before = snapShadowCenter(0);
+    const after = snapShadowCenter(1500);
+    const shift = Math.round((after - before) / texel);
+    const a = shadowMap(field, before, 0, size, texels);
+    const b = shadowMap(field, after, 0, size, texels);
+    expect((after - before) / texel).toBeCloseTo(shift, 6);
+    let largest = 0;
+    for (let k = 64; k < 192; k++) {
+      for (let i = 64; i < 192; i++) {
+        largest = Math.max(largest, Math.abs(a[k * texels + i + shift]! - b[k * texels + i]!));
+      }
+    }
+    expect(largest).toBe(0);
   });
 });
