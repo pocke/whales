@@ -60,6 +60,44 @@ vec2 ripple(vec2 p, float period, vec2 speed) {
   return texture(detailMap, (p + speed * time) / period).ba - .5;
 }
 
+#if STYLE == 1
+float bob(ivec2 id, int columns) {
+  ivec2 key = id & (columns - 1);
+  return sin(hash2(key) * 6.283 + time * (.7 + .8 * hash2(key.yx + 17)));
+}
+
+/**
+ * 頂点が上下する三角形の網の、1 枚の面の傾き。1 段ごとに半分ずらして並べる。
+ * 隣の面と頂点を共有するので、升目ではなく波打つ面に見える。size は PATTERN_PERIOD を偶数回で割り切る長さにする
+ */
+vec2 facet(vec2 p, float size) {
+  int columns = int(${PATTERN_PERIOD}. / size + .5);
+  vec2 q = p / size;
+  int row = int(floor(q.y));
+  float shift = .5 * float(row & 1);
+  float y = fract(q.y), x = fract(q.x - shift);
+  int i = int(floor(q.x - shift));
+  ivec2 bottom = ivec2(i, row), top = ivec2(i + (row & 1), row + 1);
+  if (x >= y * .5 && x <= 1. - y * .5) {
+    float left = bob(bottom, columns), right = bob(bottom + ivec2(1, 0), columns);
+    return vec2(right - left, bob(top, columns) - (left + right) * .5);
+  }
+  // 下向きの三角形は、上の段の 2 頂点と下の段の 1 頂点
+  int side = x < .5 ? 0 : 1;
+  float left = bob(top + ivec2(side - 1, 0), columns), right = bob(top + ivec2(side, 0), columns);
+  return vec2(right - left, (left + right) * .5 - bob(bottom + ivec2(side, 0), columns));
+}
+
+/** 遠いほど大きい面にして、1 枚の見かけの大きさを保つ */
+vec2 facets(vec2 p, float dist) {
+  float level = max(log2(dist / 220.), 0.);
+  float size = 16. * exp2(floor(level));
+  float next = smoothstep(.75, 1., fract(level));
+  vec2 slope = facet(p, size);
+  return next > 0. ? mix(slope, facet(p, size * 2.), next) : slope;
+}
+#endif
+
 /**
  * 升目ごとに 1 つ、広がって消える輪を置く。cell は PATTERN_PERIOD を割り切る長さにする。
  * footprint は 1 画素が覆う長さ。分岐の中では微分が定まらないので、呼ぶ側で求める
@@ -123,11 +161,7 @@ vec3 seaLight(vec2 p, float surf, float dist) {
 vec3 fromBelow(vec3 view, vec2 p, float dist, float footprint) {
   vec2 slope = ripple(p, 16., vec2(1.3, .9)) * .3 * exp(-dist / 120.) + ripple(p.yx, 64., vec2(-1.6, 1.2)) * .22 * exp(-dist / 600.);
 #if STYLE == 1
-  // 三角形の升目ごとに平らにする
-  vec2 q = p / 8.;
-  ivec2 key = (ivec2(floor(q)) & ivec2(${PATTERN_PERIOD / 8 - 1})) * 2 + ivec2(fract(q.x) + fract(q.y) > 1. ? 1 : 0, 0);
-  float a = hash2(key) * 6.283 + time * (.4 + hash2(key.yx));
-  slope = vec2(cos(a), sin(a)) * .055 * exp(-dist / 500.);
+  slope = facets(p, dist) * .03 * exp(-dist / 500.);
 #endif
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
   vec3 out_ = refract(view, -n, 1.333);
@@ -164,15 +198,8 @@ void main() {
   float h = bed.r;
 
 #if STYLE == 1
-  // 三角形の升目ごとに、傾きの違う平らな面にする
-  vec2 q = p / 32.;
-  ivec2 cell = ivec2(floor(q));
-  vec2 f = fract(q);
-  ivec2 key = (cell & ivec2(${PATTERN_PERIOD / 32 - 1})) * 2 + ivec2(f.x + f.y > 1. ? 1 : 0, 0);
-  float a = hash2(key) * 6.283 + time * (.5 + hash2(key.yx));
-  // 升目が 1 画素より細かくなる遠くでは平らにして、ちらつきを防ぐ
-  float tilt = .125 * exp(-dist / 2500.);
-  vec3 n = normalize(vec3(cos(a) * tilt, 1., sin(a) * tilt));
+  vec2 slope = facets(p, dist) * .055 * exp(-dist / 4000.);
+  vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
 #elif STYLE == 3
   vec2 slope = ripple(p, 32., vec2(1.6, .7)) * .22 * exp(-dist / 500.)
     + ripple(p.yx, 128., vec2(-1.2, 2.3)) * .3 * exp(-dist / 2500.)
