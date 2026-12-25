@@ -267,7 +267,8 @@ function bubble(abilities: Abilities, _: AbilityContext, time: number): void {
           y: center.y + Math.sin(angle) * RING_RADIUS,
           z: center.z + WIND.z * world.clock.weatherSeconds + Math.cos(yaw) * side,
         };
-        const drift = RING_BUBBLE_SECONDS * world.clock.speed;
+        // 時計を止めても風は吹くので、雲が流れる速さは 1 倍を下回らない
+        const drift = RING_BUBBLE_SECONDS * Math.max(1, world.clock.speed);
         const to = { x: from.x + WIND.x * drift, y: from.y, z: from.z + WIND.z * drift };
         emit(abilities, herd.time, 'vapor', from, to, 4.5, RING_BUBBLE_SECONDS);
       });

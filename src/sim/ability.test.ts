@@ -135,6 +135,21 @@ describe('the humpback', () => {
   });
 });
 
+describe('the bubble ring while the clock is stopped', () => {
+  it('still drifts with its cloud, which the wind keeps moving', () => {
+    const s = scene('humpback');
+    s.world.clock.speed = 0;
+    useAbility(s.abilities, s.context);
+    run(s, 16);
+    const [ring] = allClouds(s);
+    const x = ring.x + WIND.x * s.world.clock.weatherSeconds;
+    for (const { born, life, from, to, size } of s.abilities.motes) {
+      const age = (s.herd.time - born) / life;
+      if (size > 4 && age < 1) expect(Math.abs(from.x + (to.x - from.x) * age - x)).toBeLessThan(1);
+    }
+  });
+});
+
 describe('the sperm whale', () => {
   it('sends a wave forward which travels and then fades', () => {
     const s = scene('sperm');
