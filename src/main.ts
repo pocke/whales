@@ -34,7 +34,7 @@ import { cameraFloorAt } from './sim/water';
 import { createWaterStage, stepWaterStage } from './sim/waterStage';
 import { waveHeight } from './sim/terrainWaves';
 import { chooseWeather, rainAt } from './sim/weather';
-import { applyWeatherOptions, cloudDensityAt, createWorld, stepWorld, wakeHerd } from './sim/world';
+import { applyWeatherOptions, cloudDensityAt, createWorld, stepWorld, stepSkies, wakeHerd } from './sim/world';
 import { createAutoCruise } from './ui/autoCruise';
 import { createBedtime } from './ui/bedtime';
 import { createSharing } from './ui/sharing';
@@ -138,7 +138,7 @@ const mode = watchInputMode(matchMedia('(pointer: coarse)').matches, (next) => {
 });
 const touch = createTouchInput(canvas, { isPlaying: () => screen.name === 'playing' });
 let debugPanel: ReturnType<typeof createDebugPanel> | undefined;
-const cruise = createAutoCruise(world, camera, floor, options.at !== null || options.yaw !== null || options.pitch !== null || shared !== null, {
+const cruise = createAutoCruise(world, camera, floor, options.at !== null || options.yaw !== null || options.pitch !== null, {
   isPlaying: () => screen.name === 'playing',
   discardInput: () => {
     input.releaseAll();
@@ -411,12 +411,16 @@ function start() {
           : IDLE_INPUT;
       // 切り替え中も読み捨てる。読まないとマウスの移動が溜まって、操作が戻った瞬間にまとめて効く
       // 自動で泳いでいる途中の切り替えは、終わった後にそのまま続ける
-      const played = rifts.busy ? IDLE_INPUT : cruise.drive(name, read, dt);
+      // 裂け目はクジラがくぐるので、開いたら止めておけない
+      held &&= name !== 'playing' && !rifts.busy;
+      const played = rifts.busy || held ? IDLE_INPUT : cruise.drive(name, read, dt);
       applyPlayerInput(world.whale, camera, played);
-      held &&= name !== 'playing';
-      // 波は止めずに、クジラと時計だけを止める
+      // 波と天気は止めずに、クジラと時計だけを止める
       stepWorld(world, rifts.drive(world, dt) ?? played, held ? 0 : dt, seabed);
-      if (held) world.time += dt;
+      if (held) {
+        world.time += dt;
+        stepSkies(world, dt, seabed);
+      }
       const freeLook = !rifts.busy && (played.lookingAround || cruise.holdsCamera);
       const cameraInput = { freeLook, title: name !== 'playing' && name !== 'sleeping' && !rifts.busy };
       stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);

@@ -61,6 +61,15 @@ test('shares a link which starts at the same view and leaves the saved settings 
   expect(kept).toEqual(saved);
 });
 
+test('flies through a rift opened on the title of a shared view', async ({ page }) => {
+  await open(page, './?debug&s=1.1.0.420.0.0.720.0.humpback.1');
+  await page.keyboard.press('2');
+  await expect(page.locator('body')).toHaveAttribute('data-rift', 'idle lowPoly', { timeout: 120_000 });
+  const speed = await page.evaluate(() => (window as unknown as { whales: { world: World } }).whales.world.whale.speed);
+  // 泳げずに裂け目の時間切れを待つと、急ぐ速さの 34 m/s が残る
+  expect(speed).toBeLessThan(33);
+});
+
 test('starts as usual from a broken link', async ({ page }) => {
   await open(page, './?s=1.5.nowhere');
   await expect(page.locator('body')).toHaveAttribute('data-screen', 'title');
