@@ -23,7 +23,7 @@ async function play(page: Page) {
   await expect(screen(page)).toHaveAttribute('data-screen', 'playing');
 }
 
-// ヘッドレスでは Esc でロックが解除されないので、ブラウザがするのと同じ解除を直接呼ぶ
+// ロック中の Esc やウィンドウの切り替えでブラウザがする解除は、ヘッドレスでは起こせないので直接呼ぶ
 const releasePointer = (page: Page) => page.evaluate(() => document.exitPointerLock());
 
 test.describe('in Japanese', () => {
@@ -45,7 +45,9 @@ test.describe('in Japanese', () => {
     await page.locator('#resume').click();
     await expect(screen(page)).toHaveAttribute('data-screen', 'playing');
 
-    await releasePointer(page);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toBeVisible();
+    expect(await page.evaluate(() => document.pointerLockElement)).toBeNull();
     await page.locator('#to-title').click();
     await expect(startButton(page)).toBeVisible();
   });
@@ -65,6 +67,8 @@ test.describe('in Japanese', () => {
     await expect(page.locator('#lock-notice')).toBeVisible();
     await page.locator('#resume').click();
     await expect(screen(page)).toHaveAttribute('data-screen', 'playing');
+    // toBeVisible は透明でも通るので、消えるときのクラスを見る
+    await expect(page.locator('#hud')).not.toHaveClass(/faded/);
   });
 
   test('switches the language from the menu and remembers it', async ({ page }) => {
@@ -112,3 +116,36 @@ test('falls back to a logarithmic depth buffer without EXT_clip_control', async 
   await expect(screen(page)).toHaveAttribute('data-depth', 'logarithmic');
   await play(page);
 });
+
+test('starts and pauses without the Pointer Lock API', async ({ page }) => {
+  await page.addInitScript(() => Object.assign(Element.prototype, { requestPointerLock: undefined }));
+  await page.goto('./');
+  await play(page);
+  // click は画面外の要素までスクロールして押すので、先に見えていることを確かめる
+  await expect(page.locator('#open-menu')).toBeInViewport({ ratio: 1 });
+  await page.locator('#open-menu').click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.locator('#resume').click();
+  await expect(screen(page)).toHaveAttribute('data-screen', 'playing');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeVisible();
+});
+
+for (const viewport of [
+  { width: 360, height: 640 },
+  { width: 740, height: 360 },
+]) {
+  test(`reaches every button on a ${viewport.width}x${viewport.height} screen`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.goto('./');
+    await expect(startButton(page)).toBeInViewport({ ratio: 1 });
+    await play(page);
+    await releasePointer(page);
+    for (const button of await page.getByRole('dialog').getByRole('button').all()) {
+      await button.scrollIntoViewIfNeeded();
+      await expect(button).toBeInViewport({ ratio: 1 });
+    }
+    const overflow = await page.locator('#menu').evaluate((menu) => menu.scrollWidth - menu.clientWidth);
+    expect(overflow).toBe(0);
+  });
+}

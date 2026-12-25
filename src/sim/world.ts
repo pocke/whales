@@ -18,19 +18,13 @@ export const createWorld = (): World => ({
   sunDirection: { x: 0.33, y: 0.7, z: 0.63 },
 });
 
-/** 原点を移動したときは移動量を返す。呼び出し側はローカル座標で持っている点を同じだけ引く */
-export function stepWorld(
-  world: World,
-  controls: Controls,
-  frameTime: number,
-  floor: FloorHeight,
-): { x: number; z: number } | null {
+export function stepWorld(world: World, controls: Controls, frameTime: number, floor: FloorHeight): void {
   const dt = Math.min(frameTime, MAX_DT);
   const { whale, origin } = world;
   stepWhale(whale, controls, dt, (x, z) => floor(x + origin.x, z + origin.z));
   world.time += dt;
   const { x, z } = whale.position;
-  if (Math.abs(x) <= REBASE_DISTANCE && Math.abs(z) <= REBASE_DISTANCE) return null;
+  if (Math.abs(x) <= REBASE_DISTANCE && Math.abs(z) <= REBASE_DISTANCE) return;
   const shift = {
     x: Math.round(x / REBASE_DISTANCE) * REBASE_DISTANCE,
     z: Math.round(z / REBASE_DISTANCE) * REBASE_DISTANCE,
@@ -39,5 +33,4 @@ export function stepWorld(
   whale.position.z -= shift.z;
   origin.x += shift.x;
   origin.z += shift.z;
-  return shift;
 }

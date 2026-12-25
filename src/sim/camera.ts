@@ -56,8 +56,8 @@ export function applyCameraLook(camera: CameraState, dYaw: number, dPitch: numbe
   camera.lookPitch = clamp(camera.lookPitch + dPitch, -1.2, 1.2);
 }
 
-export function zoomCamera(camera: CameraState, wheelDelta: number): void {
-  camera.targetDistance = clamp(camera.targetDistance * Math.exp(wheelDelta * 0.001), MIN_DISTANCE, MAX_DISTANCE);
+export function zoomCamera(camera: CameraState, change: number): void {
+  camera.targetDistance = clamp(camera.targetDistance * Math.exp(change), MIN_DISTANCE, MAX_DISTANCE);
 }
 
 export function stepCamera(
@@ -70,7 +70,8 @@ export function stepCamera(
   camera.yaw = approach(camera.yaw, whale.yaw, dt, 0.6);
   camera.pitch = approach(camera.pitch, whale.pitch, dt, 0.6);
   if (input.title) {
-    camera.lookYaw = approach(camera.lookYaw, TITLE_VIEW.yaw, dt, 0.8);
+    const away = wrapAngle(camera.lookYaw - TITLE_VIEW.yaw);
+    camera.lookYaw = wrapAngle(TITLE_VIEW.yaw + approach(away, 0, dt, 0.8));
     camera.lookPitch = approach(camera.lookPitch, TITLE_VIEW.pitch, dt, 0.8);
   } else if (!input.freeLook) {
     camera.lookYaw = approach(camera.lookYaw, 0, dt, 0.35);
@@ -79,18 +80,4 @@ export function stepCamera(
   const distance = input.title ? TITLE_VIEW.distance : camera.targetDistance;
   camera.distance = approach(camera.distance, distance, dt, 0.25);
   place(camera, whale, floor);
-}
-
-export function shiftCamera(camera: CameraState, shift: { x: number; z: number }): void {
-  for (const point of [camera.position, camera.target]) {
-    point.x -= shift.x;
-    point.z -= shift.z;
-  }
-}
-
-export function cameraRight(camera: CameraState): Vec3 {
-  const x = camera.target.x - camera.position.x;
-  const z = camera.target.z - camera.position.z;
-  const length = Math.hypot(x, z) || 1;
-  return { x: -z / length, y: 0, z: x / length };
 }

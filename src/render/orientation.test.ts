@@ -6,7 +6,7 @@ import { orientWhale } from './orientation';
 describe('whale orientation', () => {
   const oriented = (yaw: number, pitch: number, roll: number) => {
     const whale = createWhale();
-    Object.assign(whale, { yaw, pitch, roll, lift: 0 });
+    Object.assign(whale, { yaw, pitch, roll, verticalSpeed: whale.speed * Math.sin(pitch) });
     const object = new THREE.Object3D();
     orientWhale(object, whale);
     return (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyQuaternion(object.quaternion);

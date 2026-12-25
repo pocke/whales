@@ -20,6 +20,8 @@
       <dl class="controls"></dl>
     </aside>
 
+    <button id="open-menu" type="button" data-i18n="pause" hidden></button>
+
     <section id="menu" role="dialog" aria-modal="true" aria-labelledby="menu-heading" hidden>
       <div class="panel">
         <h2 id="menu-heading" data-i18n="menu"></h2>
@@ -30,8 +32,8 @@
         </div>
         <h3 data-i18n="controls"></h3>
         <dl class="controls"></dl>
-        <h3 data-i18n="language"></h3>
-        <div class="actions" role="group">
+        <h3 id="language-heading" data-i18n="language"></h3>
+        <div class="actions" role="group" aria-labelledby="language-heading">
           <button type="button" data-language="ja" lang="ja">日本語</button>
           <button type="button" data-language="en" lang="en">English</button>
         </div>

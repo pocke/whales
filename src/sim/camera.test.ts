@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyCameraLook, cameraRight, createCamera, stepCamera, zoomCamera, type CameraState } from './camera';
+import { applyCameraLook, createCamera, stepCamera, zoomCamera, type CameraState } from './camera';
 import { createWhale, forwardVector, NO_CONTROLS, stepWhale, type WhaleState } from './flight';
 
 const sea = () => 0;
@@ -8,6 +8,13 @@ const follow = { freeLook: false, title: false };
 function run(camera: CameraState, whale: WhaleState, seconds: number, input = follow) {
   for (let i = 0; i < seconds * 60; i++) stepCamera(camera, whale, input, 1 / 60, sea);
 }
+
+const cameraRight = (c: CameraState) => {
+  const x = c.target.x - c.position.x;
+  const z = c.target.z - c.position.z;
+  const length = Math.hypot(x, z);
+  return { x: -z / length, z: x / length };
+};
 
 const offset = (c: CameraState, w: WhaleState) => ({
   x: c.position.x - w.position.x,
@@ -42,7 +49,7 @@ describe('camera', () => {
     const camera = createCamera(whale);
     run(camera, whale, 1);
     const right = cameraRight(camera);
-    for (let i = 0; i < 90; i++) stepWhale(whale, { ...NO_CONTROLS, right: true }, 1 / 60, sea);
+    for (let i = 0; i < 90; i++) stepWhale(whale, { ...NO_CONTROLS, turn: 1 }, 1 / 60, sea);
     const f = forwardVector(whale.yaw, whale.pitch);
     expect(f.x * right.x + f.z * right.z).toBeGreaterThan(0.2);
   });
@@ -51,13 +58,12 @@ describe('camera', () => {
     const whale = createWhale();
     const camera = createCamera(whale);
     const before = camera.targetDistance;
+    zoomCamera(camera, 0.1);
+    expect(camera.targetDistance).toBeCloseTo(before * Math.exp(0.1));
     zoomCamera(camera, 100);
-    expect(camera.targetDistance).toBeGreaterThan(before);
-    zoomCamera(camera, 1e6);
-    const far = camera.targetDistance;
-    zoomCamera(camera, -1e6);
-    expect(far).toBeLessThanOrEqual(100);
-    expect(camera.targetDistance).toBeGreaterThanOrEqual(14);
+    expect(camera.targetDistance).toBe(90);
+    zoomCamera(camera, -100);
+    expect(camera.targetDistance).toBe(16);
   });
 
   it('looks around while free-looking and swings back behind on release', () => {
@@ -78,6 +84,14 @@ describe('camera', () => {
     const o = offset(camera, whale);
     expect(o.x).toBeGreaterThan(5);
     expect(Math.abs(o.z)).toBeGreaterThan(5);
+  });
+
+  it('swings to the title view the short way round', () => {
+    const whale = createWhale();
+    const camera = createCamera(whale);
+    applyCameraLook(camera, 3, 0);
+    stepCamera(camera, whale, { freeLook: false, title: true }, 0.1, sea);
+    expect(Math.abs(camera.lookYaw)).toBeGreaterThan(3);
   });
 
   it('does not go below the floor', () => {

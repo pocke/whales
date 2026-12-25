@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyLook,
+  bodyPitch,
   CEILING,
   createWhale,
   CRUISE_SPEED,
@@ -45,19 +46,19 @@ describe('speed', () => {
   it('never drops below the minimum speed while S is held', () => {
     const whale = createWhale();
     let slowest = Infinity;
-    run(whale, { decelerate: true }, 30, 1 / 60, (w) => (slowest = Math.min(slowest, w.speed)));
+    run(whale, { throttle: -1 }, 30, 1 / 60, (w) => (slowest = Math.min(slowest, w.speed)));
     expect(slowest).toBeGreaterThanOrEqual(MIN_SPEED);
     expect(whale.speed).toBeCloseTo(MIN_SPEED, 1);
   });
 
   it('accelerates toward the maximum speed while W is held', () => {
-    const whale = run(createWhale(), { accelerate: true }, 30);
+    const whale = run(createWhale(), { throttle: 1 }, 30);
     expect(whale.speed).toBeCloseTo(MAX_SPEED, 1);
     expect(whale.speed).toBeLessThanOrEqual(MAX_SPEED);
   });
 
-  it.each([['accelerate'], ['decelerate']] as const)('returns to cruise after releasing %s', (key) => {
-    const whale = run(createWhale(), { [key]: true }, 20);
+  it.each([[1], [-1]])('returns to cruise after releasing throttle %d', (throttle) => {
+    const whale = run(createWhale(), { throttle }, 20);
     run(whale, {}, 7);
     expect(Math.abs(whale.speed - CRUISE_SPEED)).toBeLessThan(1.5);
   });
@@ -74,7 +75,7 @@ describe('speed', () => {
 
 describe('steering', () => {
   it('turns right with D, banks into the turn and levels out afterwards', () => {
-    const whale = run(createWhale(), { right: true }, 3);
+    const whale = run(createWhale(), { turn: 1 }, 3);
     expect(whale.yaw).toBeGreaterThan(0.5);
     expect(whale.roll).toBeGreaterThan(0.1);
     run(whale, {}, 10);
@@ -82,7 +83,7 @@ describe('steering', () => {
   });
 
   it('turns left with A', () => {
-    const whale = run(createWhale(), { left: true }, 3);
+    const whale = run(createWhale(), { turn: -1 }, 3);
     expect(whale.yaw).toBeLessThan(-0.5);
     expect(whale.roll).toBeLessThan(-0.1);
   });
@@ -107,8 +108,8 @@ describe('steering', () => {
   });
 
   it('rises with Space and sinks with Shift', () => {
-    expect(run(createWhale(500), { up: true }, 5).position.y).toBeGreaterThan(515);
-    expect(run(createWhale(500), { down: true }, 5).position.y).toBeLessThan(485);
+    expect(run(createWhale(500), { climb: 1 }, 5).position.y).toBeGreaterThan(515);
+    expect(run(createWhale(500), { climb: -1 }, 5).position.y).toBeLessThan(485);
   });
 });
 
@@ -117,7 +118,7 @@ describe('altitude limits', () => {
     const whale = createWhale(100);
     applyLook(whale, 0, -10);
     let lowest = Infinity;
-    run(whale, { down: true, accelerate: true }, 30, 1 / 30, (w) => (lowest = Math.min(lowest, w.position.y)));
+    run(whale, { climb: -1, throttle: 1 }, 30, 1 / 30, (w) => (lowest = Math.min(lowest, w.position.y)));
     expect(lowest).toBeGreaterThanOrEqual(FLOOR_CLEARANCE);
   });
 
@@ -135,15 +136,46 @@ describe('altitude limits', () => {
     const whale = createWhale(CEILING - 100);
     applyLook(whale, 0, 10);
     let highest = 0;
-    run(whale, { up: true, accelerate: true }, 60, 1 / 30, (w) => (highest = Math.max(highest, w.position.y)));
+    run(whale, { climb: 1, throttle: 1 }, 60, 1 / 30, (w) => (highest = Math.max(highest, w.position.y)));
     expect(highest).toBeLessThanOrEqual(CEILING);
     expect(highest).toBeGreaterThan(CEILING - 60);
   });
 });
 
+describe('analog controls', () => {
+  it('turns and accelerates in proportion to the value', () => {
+    const half = run(createWhale(), { turn: 0.5, throttle: 0.5 }, 30);
+    const full = run(createWhale(), { turn: 1, throttle: 1 }, 30);
+    expect(half.yaw).toBeCloseTo(full.yaw / 2, 0);
+    expect(half.speed).toBeCloseTo((CRUISE_SPEED + MAX_SPEED) / 2, 1);
+  });
+});
+
+describe('at the limits', () => {
+  it('still travels at the minimum speed with S held after climbing into the ceiling', () => {
+    const whale = createWhale(CEILING - 150);
+    applyLook(whale, 0, 10);
+    run(whale, { climb: 1, throttle: 1 }, 60);
+    run(whale, { throttle: -1 }, 20);
+    const { x, y, z } = whale.position;
+    run(whale, { throttle: -1 }, 1);
+    const travelled = Math.hypot(whale.position.x - x, whale.position.y - y, whale.position.z - z);
+    expect(travelled).toBeGreaterThan(MIN_SPEED * 0.98);
+  });
+
+  it('keeps the nose level while the floor holds it up', () => {
+    const whale = run(createWhale(60), { climb: -1 }, 30);
+    expect(Math.abs(bodyPitch(whale))).toBeLessThan(0.03);
+  });
+
+  it('raises the nose while rising', () => {
+    expect(bodyPitch(run(createWhale(500), { climb: 1 }, 3))).toBeGreaterThan(0.1);
+  });
+});
+
 describe('time step', () => {
   it('gives almost the same result at different frame rates', () => {
-    const controls = { right: true, accelerate: true, up: true };
+    const controls = { turn: 1, throttle: 1, climb: 1 };
     const slow = run(createWhale(), controls, 5, 1 / 30);
     const fast = run(createWhale(), controls, 5, 1 / 144);
     expect(slow.yaw).toBeCloseTo(fast.yaw, 2);
@@ -163,13 +195,13 @@ describe('time step', () => {
   });
 
   it('beats the tail faster when swimming faster', () => {
-    const fast = run(createWhale(), { accelerate: true }, 20);
-    const slow = run(createWhale(), { decelerate: true }, 20);
+    const fast = run(createWhale(), { throttle: 1 }, 20);
+    const slow = run(createWhale(), { throttle: -1 }, 20);
     const beat = (w: WhaleState, c: Partial<Controls>) => {
       const from = w.swimPhase;
       run(w, c, 1);
       return w.swimPhase - from;
     };
-    expect(beat(fast, { accelerate: true })).toBeGreaterThan(beat(slow, { decelerate: true }));
+    expect(beat(fast, { throttle: 1 })).toBeGreaterThan(beat(slow, { throttle: -1 }));
   });
 });

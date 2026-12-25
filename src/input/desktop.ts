@@ -1,0 +1,148 @@
+import type { Controls } from '../sim/flight';
+import type { PlayerInput } from '../sim/input';
+
+/** [正の向きのキー, 負の向きのキー] */
+const BINDINGS: Record<keyof Controls, readonly [readonly string[], readonly string[]]> = {
+  turn: [['KeyD'], ['KeyA']],
+  climb: [['Space'], ['ShiftLeft', 'ShiftRight']],
+  throttle: [['KeyW'], ['KeyS']],
+};
+
+export class KeyState {
+  private readonly pressed = new Set<string>();
+
+  press(code: string): void {
+    this.pressed.add(code);
+  }
+
+  release(code: string): void {
+    this.pressed.delete(code);
+  }
+
+  clear(): void {
+    this.pressed.clear();
+  }
+
+  controls(): Controls {
+    const axis = (name: keyof Controls) => {
+      const [positive, negative] = BINDINGS[name].map((codes) => codes.some((code) => this.pressed.has(code)));
+      return Number(positive) - Number(negative);
+    };
+    return { turn: axis('turn'), climb: axis('climb'), throttle: axis('throttle') };
+  }
+}
+
+const LOOK_SENSITIVITY = 0.0022;
+const ZOOM_SENSITIVITY = 0.001;
+
+export interface InputActions {
+  isPlaying(): boolean;
+  openMenu(): void;
+  lockChanged(locked: boolean): void;
+  lockFailed(): void;
+}
+
+/** キーボードとマウスを PlayerInput に変換する */
+export function createDesktopInput(canvas: HTMLCanvasElement, actions: InputActions) {
+  const keys = new KeyState();
+  let lookingAround = false;
+  // 前回の read() からの累積
+  let yaw = 0;
+  let pitch = 0;
+  let zoom = 0;
+  let spaceHeldInPlay = false;
+
+  const releaseAll = () => {
+    keys.clear();
+    lookingAround = false;
+    yaw = pitch = zoom = 0;
+  };
+
+  addEventListener('keydown', (event) => {
+    if (!actions.isPlaying()) {
+      // 押しっぱなしのキーの自動リピートで、開いたメニューのボタンが押されないようにする
+      if (event.repeat && (event.code === 'Space' || event.code === 'Enter')) event.preventDefault();
+      return;
+    }
+    if (event.code === 'Escape') {
+      actions.openMenu();
+      return;
+    }
+    if (event.code === 'Space') {
+      event.preventDefault();
+      spaceHeldInPlay = true;
+    }
+    keys.press(event.code);
+  });
+  addEventListener('keyup', (event) => {
+    // プレイ中に押した Space をメニューで離したとき、フォーカスのあるボタンが押されないようにする
+    if (event.code === 'Space' && spaceHeldInPlay) {
+      event.preventDefault();
+      spaceHeldInPlay = false;
+    }
+    keys.release(event.code);
+  });
+  addEventListener('blur', releaseAll);
+
+  addEventListener('mousemove', (event) => {
+    if (!actions.isPlaying()) return;
+    yaw += event.movementX * LOOK_SENSITIVITY;
+    pitch -= event.movementY * LOOK_SENSITIVITY;
+  });
+  addEventListener('mousedown', (event) => {
+    if (event.button === 2 && actions.isPlaying()) lookingAround = true;
+  });
+  addEventListener('mouseup', (event) => {
+    if (event.button === 2) lookingAround = false;
+  });
+  addEventListener('contextmenu', (event) => {
+    if (actions.isPlaying()) event.preventDefault();
+  });
+  addEventListener(
+    'wheel',
+    (event) => {
+      if (!actions.isPlaying()) return;
+      event.preventDefault();
+      // deltaMode 1 は行単位 (Firefox)
+      zoom += event.deltaY * (event.deltaMode === 1 ? 33 : 1) * ZOOM_SENSITIVITY;
+    },
+    { passive: false },
+  );
+
+  const canLockPointer = typeof canvas.requestPointerLock === 'function';
+  document.addEventListener('pointerlockchange', () => {
+    const locked = document.pointerLockElement === canvas;
+    if (!locked) releaseAll();
+    actions.lockChanged(locked);
+  });
+  document.addEventListener('pointerlockerror', () => actions.lockFailed());
+
+  return {
+    canLockPointer,
+    releaseAll,
+    read(): PlayerInput {
+      const input: PlayerInput = {
+        ...keys.controls(),
+        steerYaw: lookingAround ? 0 : yaw,
+        steerPitch: lookingAround ? 0 : pitch,
+        lookingAround,
+        lookYaw: lookingAround ? yaw : 0,
+        lookPitch: lookingAround ? pitch : 0,
+        zoom,
+      };
+      yaw = pitch = zoom = 0;
+      return input;
+    },
+    async requestLock() {
+      // ロック解除の直後は、ブラウザが再ロックを拒否することがある
+      try {
+        await canvas.requestPointerLock();
+      } catch {
+        actions.lockFailed();
+      }
+    },
+    exitLock() {
+      if (document.pointerLockElement) document.exitPointerLock();
+    },
+  };
+}

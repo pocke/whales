@@ -2,7 +2,9 @@ import { DICTIONARY, type MessageKey } from '../i18n/dictionary';
 import type { Language } from '../i18n/language';
 import type { Screen } from './screen';
 
-const CONTROLS: [MessageKey | string, MessageKey][] = [
+type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | 'Esc';
+
+const CONTROLS: [MessageKey | KeyName, MessageKey][] = [
   ['W / S', 'speed'],
   ['A / D', 'turn'],
   ['mouseKey', 'look'],
@@ -16,6 +18,7 @@ const HELP_SECONDS = 7;
 
 export interface UiActions {
   requestPlay(): void;
+  openMenu(): void;
   toTitle(): void;
   chooseLanguage(language: Language): void;
 }
@@ -30,14 +33,17 @@ export function createUi(actions: UiActions) {
   const resume = element<HTMLButtonElement>('resume');
   const status = element('status');
   const lockNotice = element('lock-notice');
+  const menuButton = element('open-menu');
+  let needsMenuButton = false;
   const languageButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-language]')];
   let language: Language = 'en';
   let statusKey: MessageKey | null = 'loading';
-  let helpRemaining = 0;
+  let helpRemaining = HELP_SECONDS;
   let screenName: Screen['name'] = 'title';
 
   start.addEventListener('click', actions.requestPlay);
   resume.addEventListener('click', actions.requestPlay);
+  menuButton.addEventListener('click', actions.openMenu);
   element('to-title').addEventListener('click', actions.toTitle);
   for (const button of languageButtons) {
     button.addEventListener('click', () => actions.chooseLanguage(button.dataset.language as Language));
@@ -49,6 +55,9 @@ export function createUi(actions: UiActions) {
   }
 
   return {
+    setMenuButton(needed: boolean) {
+      needsMenuButton = needed;
+    },
     setLanguage(next: Language) {
       language = next;
       const text = DICTIONARY[language];
@@ -74,16 +83,16 @@ export function createUi(actions: UiActions) {
       }
     },
     show(screen: Screen) {
-      const previous = screenName;
       screenName = screen.name;
       document.body.dataset.screen = screen.name;
       title.hidden = screen.name !== 'title';
       menu.hidden = screen.name !== 'menu';
       hud.hidden = screen.name !== 'playing';
       lockNotice.hidden = !screen.lockFailed;
+      menuButton.hidden = !(needsMenuButton && screen.name === 'playing');
+      if (screen.name === 'title') helpRemaining = HELP_SECONDS;
       if (screen.name === 'playing') {
         (document.activeElement as HTMLElement | null)?.blur();
-        if (previous === 'title') helpRemaining = HELP_SECONDS;
         hud.classList.toggle('faded', helpRemaining <= 0);
       } else if (screen.name === 'menu') {
         resume.focus();

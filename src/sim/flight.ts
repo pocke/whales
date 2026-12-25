@@ -17,23 +17,17 @@ const PITCH_TAU = 0.7;
 const FLOOR_SOFT_ZONE = 40;
 const CEILING_SOFT_ZONE = 100;
 
+/** 入力機器に依存しない操作量。どれも -1〜1 */
 export interface Controls {
-  accelerate: boolean;
-  decelerate: boolean;
-  left: boolean;
-  right: boolean;
-  up: boolean;
-  down: boolean;
+  /** 正が右 */
+  turn: number;
+  /** 正が上昇 */
+  climb: number;
+  /** 正が加速、負が減速 */
+  throttle: number;
 }
 
-export const NO_CONTROLS: Readonly<Controls> = {
-  accelerate: false,
-  decelerate: false,
-  left: false,
-  right: false,
-  up: false,
-  down: false,
-};
+export const NO_CONTROLS: Readonly<Controls> = { turn: 0, climb: 0, throttle: 0 };
 
 export interface Vec3 {
   x: number;
@@ -52,7 +46,10 @@ export interface WhaleState {
   roll: number;
   yawRate: number;
   speed: number;
+  /** Space / Shift による上下の速度 */
   lift: number;
+  /** 高度の制限をかけた後の、実際の上下の速度 */
+  verticalSpeed: number;
   targetYaw: number;
   targetPitch: number;
   idleTime: number;
@@ -69,6 +66,7 @@ export const createWhale = (y = 120): WhaleState => ({
   yawRate: 0,
   speed: CRUISE_SPEED,
   lift: 0,
+  verticalSpeed: 0,
   targetYaw: 0,
   targetPitch: 0,
   idleTime: 0,
@@ -81,9 +79,11 @@ export const forwardVector = (yaw: number, pitch: number): Vec3 => ({
   z: Math.sin(yaw) * Math.cos(pitch),
 });
 
-/** 上昇・下降中は進行方向より少し頭を上げ下げする */
-export const bodyPitch = (whale: WhaleState) =>
-  clamp(whale.pitch + 0.5 * Math.atan2(whale.lift, whale.speed), -PITCH_LIMIT, PITCH_LIMIT);
+/** 実際の上下の動きが向きとずれる分だけ、頭を上げ下げする */
+export const bodyPitch = (whale: WhaleState) => {
+  const drift = whale.verticalSpeed - whale.speed * Math.sin(whale.pitch);
+  return clamp(whale.pitch + 0.5 * Math.atan2(drift, whale.speed), -PITCH_LIMIT, PITCH_LIMIT);
+};
 
 const speedRatio = (speed: number) => (speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED);
 
@@ -103,8 +103,9 @@ export function applyLook(whale: WhaleState, dYaw: number, dPitch: number): void
 }
 
 function nextSpeed(speed: number, controls: Controls, idleBefore: number, dt: number) {
-  if (controls.accelerate && !controls.decelerate) return approach(speed, MAX_SPEED, dt, 2.5);
-  if (controls.decelerate && !controls.accelerate) return approach(speed, MIN_SPEED, dt, 2);
+  const { throttle } = controls;
+  if (throttle > 0) return approach(speed, CRUISE_SPEED + (MAX_SPEED - CRUISE_SPEED) * throttle, dt, 2.5);
+  if (throttle < 0) return approach(speed, CRUISE_SPEED + (CRUISE_SPEED - MIN_SPEED) * throttle, dt, 2);
   const active = clamp(IDLE_DELAY - idleBefore, 0, dt);
   return approach(approach(speed, CRUISE_SPEED, active, 3), MIN_SPEED, dt - active, 5);
 }
@@ -114,25 +115,30 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
   if (dt <= 0) return;
 
   const idleBefore = whale.idleTime;
-  whale.idleTime = Object.values(controls).some(Boolean) ? 0 : idleBefore + dt;
+  whale.idleTime = controls.turn || controls.climb || controls.throttle ? 0 : idleBefore + dt;
   const speed = Math.max(MIN_SPEED, nextSpeed(whale.speed, controls, idleBefore, dt));
 
   // 目標が等速で動く間の追従を解析解で求める。終点の目標に向かって指数減衰させると dt で結果が変わる
-  const turnRate = (Number(controls.right) - Number(controls.left)) * TURN_RATE;
+  const turnRate = controls.turn * TURN_RATE;
   const lag = turnRate * YAW_TAU;
   const error = lag + (whale.targetYaw - whale.yaw - lag) * Math.exp(-dt / YAW_TAU);
   whale.targetYaw += turnRate * dt;
   const yaw = whale.targetYaw - error;
   whale.yawRate = (yaw - whale.yaw) / dt;
 
+  // TODO: 床は現在地しか見ない。地形を作る段階で、登り斜面の手前から浮くようにする
   const floorY = floor(whale.position.x, whale.position.z) + FLOOR_CLEARANCE;
   const height = whale.position.y - floorY;
   if (whale.idleTime > IDLE_DELAY) whale.targetPitch = approach(whale.targetPitch, 0, dt, 6);
-  if (height < FLOOR_SOFT_ZONE && whale.targetPitch < 0) {
+  const headroom = CEILING - whale.position.y;
+  // 上下の速度だけを絞って向きを残すと、水平の速さが cos(pitch) 倍に落ちるので向きも水平へ戻す
+  const towardFloor = height < FLOOR_SOFT_ZONE && whale.targetPitch < 0;
+  const towardCeiling = headroom < CEILING_SOFT_ZONE && whale.targetPitch > 0;
+  if (towardFloor || towardCeiling) {
     whale.targetPitch = approach(whale.targetPitch, 0, dt, 1.5);
   }
   const pitch = approach(whale.pitch, whale.targetPitch, dt, PITCH_TAU);
-  const climb = (Number(controls.up) - Number(controls.down)) * CLIMB_RATE;
+  const climb = controls.climb * CLIMB_RATE;
   const lift = approach(whale.lift, climb, dt, 0.8);
 
   let vertical = speed * Math.sin(pitch) + lift;
@@ -140,7 +146,6 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
     if (vertical < 0) vertical *= smoothstep(height / FLOOR_SOFT_ZONE);
     vertical += 4 * clamp(1 - height / FLOOR_SOFT_ZONE, 0, 2) ** 2;
   }
-  const headroom = CEILING - whale.position.y;
   if (vertical > 0) vertical *= clamp(headroom / CEILING_SOFT_ZONE, 0, 1);
 
   const midYaw = (whale.yaw + yaw) / 2;
@@ -152,6 +157,7 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
   whale.yaw = yaw;
   whale.pitch = pitch;
   whale.lift = lift;
+  whale.verticalSpeed = vertical;
   whale.speed = speed;
   whale.roll = approach(whale.roll, clamp(whale.yawRate * 0.8, -0.6, 0.6), dt, 0.5);
   whale.swimPhase += (0.8 + 1.4 * speedRatio(speed)) * dt;

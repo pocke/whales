@@ -99,6 +99,7 @@ button:focus-visible {
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.8rem;
 }
 
@@ -131,4 +132,43 @@ button:focus-visible {
 
 #hud.faded {
   opacity: 0;
+}
+
+#open-menu {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  background: var(--paper);
+}
+
+@media (max-width: 480px) {
+  #title {
+    left: 1rem;
+    right: 1rem;
+    bottom: 1rem;
+  }
+
+  .panel {
+    padding: 1.2rem 1.4rem;
+  }
+}
+
+@media (max-height: 420px) {
+  #title {
+    left: 1rem;
+    bottom: 1rem;
+    max-width: 17rem;
+    max-height: calc(100vh - 4rem);
+    padding: 0.8rem 1.2rem;
+    overflow: auto;
+  }
+
+  h1 {
+    font-size: 2rem;
+  }
+
+  #title p {
+    margin: 0.5rem 0;
+    font-size: 0.85rem;
+  }
 }
