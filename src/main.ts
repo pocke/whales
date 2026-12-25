@@ -23,6 +23,9 @@ import { createSettings } from './settings/settings';
 import { applyPlayerInput, IDLE_INPUT, tuneInput } from './sim/input';
 import { wrapAngle } from './sim/math';
 import { summonAurora, summonShootingStar } from './sim/nightSky';
+import { decodeScene, PARAM } from './share/scene';
+import { sceneOf, sceneStart } from './share/sceneWorld';
+import { loadWorld } from './share/worldSeed';
 import { createTerrain, SEA_LEVEL } from './sim/terrain';
 import { findStart, overrideStart, placeAt } from './sim/terrainStart';
 import { setHour } from './sim/time';
@@ -31,9 +34,10 @@ import { cameraFloorAt } from './sim/water';
 import { createWaterStage, stepWaterStage } from './sim/waterStage';
 import { waveHeight } from './sim/terrainWaves';
 import { chooseWeather, rainAt } from './sim/weather';
-import { applyWeatherOptions, cloudDensityAt, createWorld, stepWorld, wakeHerd } from './sim/world';
+import { applyWeatherOptions, cloudDensityAt, createWorld, stepWorld, stepSkies, wakeHerd } from './sim/world';
 import { createAutoCruise } from './ui/autoCruise';
 import { createBedtime } from './ui/bedtime';
+import { createSharing } from './ui/sharing';
 import { loadStyle, saveStyle, styleOfKey } from './styleChoice';
 import { createDebugPanel } from './ui/debug';
 import { loadDrawInterval, parseOptions } from './ui/debugOptions';
@@ -45,19 +49,23 @@ import { createWhaleMeshes } from './whale/loadMesh';
 import { SPECIES } from './whale/species';
 
 const query = new URLSearchParams(location.search);
-const terrain = createTerrain(Number(query.get('world') ?? 1));
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const storage = () => window.localStorage;
+const shared = decodeScene(query.get(PARAM));
+const terrainSeed = loadWorld(storage, query, shared?.world ?? null);
+const terrain = createTerrain(terrainSeed);
 const options = parseOptions(location.search);
 const drawInterval = loadDrawInterval(storage);
 // デバッグ中は、天気と夜の並びを毎回同じにする
 const world = createWorld(Number(query.get('sky') ?? (options.debug ? 0 : Date.now())));
-const style = loadStyle(storage, query.get('style'));
+const style = shared?.style ?? loadStyle(storage, query.get('style'));
+let shownStyle = style;
 let stage: ReturnType<typeof createStyleStage> | undefined;
 function requestStyle(next: StyleId) {
   // 眠る長さを数字キーで選べるように、眠る画面でも切り替えない
   if (!stage || screen.name === 'bed' || screen.name === 'sleeping') return;
   stage.requestStyle(next);
+  shownStyle = next;
   saveStyle(storage, next);
   ui.showStyle(next);
 }
@@ -65,16 +73,17 @@ addEventListener('keydown', (event) => {
   const next = styleOfKey(event.code);
   if (next && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) requestStyle(next);
 });
-let choice = loadChoice(storage, query);
+let choice = shared ? { species: shared.species, seed: shared.seed } : loadChoice(storage, query);
 let player = individualOf(choice.species, choice.seed);
 const floor = (x: number, z: number) => Math.max(SEA_LEVEL, terrain.height(x, z));
-placeAt(world, overrideStart(findStart(terrain), options, floor));
+placeAt(world, shared ? sceneStart(shared, terrain) : overrideStart(findStart(terrain), options, floor));
 /** カメラは原点からの相対座標で床を調べる */
 const cameraFloor = (x: number, z: number) => cameraFloorAt(terrain.height(x + world.origin.x, z + world.origin.z), world.whale.position.y);
 /** 泳ぐ床。海の上では海底まで潜れる */
 const seabed = (x: number, z: number) => terrain.height(x, z);
 const water = createWaterStage(seabed);
 if (options.hour !== null) setHour(world.clock, options.hour);
+if (shared) setHour(world.clock, shared.hour);
 if (options.speed !== null) world.clock.speed = options.speed;
 if (options.pitch !== null) world.whale.pitch = world.whale.targetPitch = options.pitch;
 applyWeatherOptions(world, options);
@@ -190,6 +199,11 @@ settings.subscribe((values) => {
   audio.setMuted(values.muted);
 });
 bindTimeSpeed(settings, world.clock, options.speed);
+
+createSharing(storage, () => sceneOf(world, terrainSeed, shownStyle, choice));
+
+/** 共有された景色は、泳ぎ始めるまでそのままにする */
+let held = shared !== null;
 
 const chooseWhale = (next: Choice) => {
   choice = next;
@@ -397,9 +411,16 @@ function start() {
           : IDLE_INPUT;
       // 切り替え中も読み捨てる。読まないとマウスの移動が溜まって、操作が戻った瞬間にまとめて効く
       // 自動で泳いでいる途中の切り替えは、終わった後にそのまま続ける
-      const played = rifts.busy ? IDLE_INPUT : cruise.drive(name, read, dt);
+      // 裂け目はクジラがくぐるので、開いたら止めておけない
+      held &&= name !== 'playing' && !rifts.busy;
+      const played = rifts.busy || held ? IDLE_INPUT : cruise.drive(name, read, dt);
       applyPlayerInput(world.whale, camera, played);
-      stepWorld(world, rifts.drive(world, dt) ?? played, dt, seabed);
+      // 波と天気は止めずに、クジラと時計だけを止める
+      stepWorld(world, rifts.drive(world, dt) ?? played, held ? 0 : dt, seabed);
+      if (held) {
+        world.time += dt;
+        stepSkies(world, dt, seabed);
+      }
       const freeLook = !rifts.busy && (played.lookingAround || cruise.holdsCamera);
       const cameraInput = { freeLook, title: name !== 'playing' && name !== 'sleeping' && !rifts.busy };
       stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);
