@@ -23,6 +23,11 @@ describe('a shared scene', () => {
     expect(opened.whale.yaw).toBeCloseTo(1, 1);
   });
 
+  it('keeps a depth just above the sea bed', () => {
+    const scene = sceneOf(createWorld(), 1, 'lowPoly', { species: 'orca', seed: 1 });
+    expect(sceneStart({ ...scene, y: -5 }, terrain(-10)).altitude).toBe(-5);
+  });
+
   it('comes up above the ground when the address puts it inside', () => {
     const scene = sceneOf(createWorld(), 1, 'lowPoly', { species: 'blue', seed: 1 });
     expect(sceneStart(scene, terrain(500)).altitude).toBe(500 + FLOOR_CLEARANCE);

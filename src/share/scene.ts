@@ -1,4 +1,5 @@
 import { STYLES, type StyleId } from '../render/style';
+import { CEILING } from '../sim/flight';
 import { wrapAngle } from '../sim/math';
 import { MAX_SEED } from '../whale/choice';
 import { isSpeciesId, type SpeciesId } from '../whale/species';
@@ -51,7 +52,7 @@ export function decodeScene(text: string | null): Scene | null {
   const [, worldText, xText, yText, zText, yawText, minutesText, styleText, species, seedText] = parts as string[];
   const world = integer(worldText!, 0, MAX_WORLD);
   const x = integer(xText!, -MAX_COORDINATE, MAX_COORDINATE);
-  const y = integer(yText!, -1000, 10_000);
+  const y = integer(yText!, -1000, CEILING);
   const z = integer(zText!, -MAX_COORDINATE, MAX_COORDINATE);
   const yaw = integer(yawText!, -180, 180);
   const minutes = integer(minutesText!, 0, 1439);

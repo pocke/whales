@@ -51,14 +51,13 @@ import { SPECIES } from './whale/species';
 const query = new URLSearchParams(location.search);
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const storage = () => window.localStorage;
-/** 共有された URL で開いたときは、その景色から始める。保存した設定は書き換えない */
 const shared = decodeScene(query.get(PARAM));
 const terrainSeed = loadWorld(storage, query, shared?.world ?? null);
 const terrain = createTerrain(terrainSeed);
 const options = parseOptions(location.search);
 // デバッグ中は、天気と夜の並びを毎回同じにする
 const world = createWorld(Number(query.get('sky') ?? (options.debug ? 0 : Date.now())));
-const style = loadStyle(storage, shared ? String(STYLES.indexOf(shared.style)) : query.get('style'));
+const style = shared?.style ?? loadStyle(storage, query.get('style'));
 let shownStyle = style;
 let stage: ReturnType<typeof createStyleStage> | undefined;
 function requestStyle(next: StyleId) {
@@ -138,7 +137,7 @@ const mode = watchInputMode(matchMedia('(pointer: coarse)').matches, (next) => {
 });
 const touch = createTouchInput(canvas, { isPlaying: () => screen.name === 'playing' });
 let debugPanel: ReturnType<typeof createDebugPanel> | undefined;
-const cruise = createAutoCruise(world, camera, floor, options.at !== null || options.yaw !== null || options.pitch !== null, {
+const cruise = createAutoCruise(world, camera, floor, options.at !== null || options.yaw !== null || options.pitch !== null || shared !== null, {
   isPlaying: () => screen.name === 'playing',
   discardInput: () => {
     input.releaseAll();
@@ -201,6 +200,9 @@ settings.subscribe((values) => {
 bindTimeSpeed(settings, world.clock, options.speed);
 
 createSharing(storage, () => sceneOf(world, terrainSeed, shownStyle, choice));
+
+/** 共有された景色は、泳ぎ始めるまでそのままにする */
+let held = shared !== null;
 
 const chooseWhale = (next: Choice) => {
   choice = next;
@@ -409,7 +411,10 @@ function start() {
       // 自動で泳いでいる途中の切り替えは、終わった後にそのまま続ける
       const played = rifts.busy ? IDLE_INPUT : cruise.drive(name, read, dt);
       applyPlayerInput(world.whale, camera, played);
-      stepWorld(world, rifts.drive(world, dt) ?? played, dt, seabed);
+      held &&= name !== 'playing';
+      // 波は止めずに、クジラと時計だけを止める
+      stepWorld(world, rifts.drive(world, dt) ?? played, held ? 0 : dt, seabed);
+      if (held) world.time += dt;
       const freeLook = !rifts.busy && (played.lookingAround || cruise.holdsCamera);
       const cameraInput = { freeLook, title: name !== 'playing' && name !== 'sleeping' && !rifts.busy };
       stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);

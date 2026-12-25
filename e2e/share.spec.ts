@@ -28,7 +28,13 @@ async function open(page: Page, url: string) {
 const state = (page: Page) =>
   page.evaluate(() => {
     const { whale, origin, clock } = (window as unknown as { whales: { world: World } }).whales.world;
-    return { x: origin.x + whale.position.x, y: whale.position.y, z: origin.z + whale.position.z, hour: clock.hour };
+    return {
+      x: origin.x + whale.position.x,
+      y: whale.position.y,
+      z: origin.z + whale.position.z,
+      yaw: whale.yaw,
+      hour: clock.hour,
+    };
   });
 
 test('shares a link which starts at the same view and leaves the saved settings alone', async ({ page }) => {
@@ -41,14 +47,18 @@ test('shares a link which starts at the same view and leaves the saved settings 
   expect([...link.searchParams.keys()]).toEqual(['s']);
   const before = await state(page);
 
-  await page.evaluate(() => localStorage.clear());
-  await open(page, `${link.href}&debug&speed=0`);
+  const saved = { 'whales.style': 'realistic', 'whales.world': '9', 'whales.whale': '{"species":"blue","seed":2}' };
+  await page.evaluate((entries) => Object.entries(entries).forEach(([key, value]) => localStorage.setItem(key, value)), saved);
+  await open(page, `${link.href}&debug`);
+  // タイトル画面で待っても、景色は共有されたまま
+  await page.waitForTimeout(5000);
   const after = await state(page);
   expect(after.hour).toBeCloseTo(17.5, 1);
-  // タイトル画面でも泳ぎ続けるので、読み込みにかかった分だけ先へ進む
-  expect(Math.hypot(after.x - before.x, after.z - before.z)).toBeLessThan(200);
+  expect(Math.hypot(after.x - before.x, after.y - before.y, after.z - before.z)).toBeLessThan(2);
+  expect(after.yaw).toBeCloseTo(before.yaw, 1);
   await expect(page.locator('body')).toHaveAttribute('data-whale', /^orca /);
-  expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key !== 'whales.language'))).toEqual([]);
+  const kept = await page.evaluate((keys) => Object.fromEntries(keys.map((key) => [key, localStorage.getItem(key)])), Object.keys(saved));
+  expect(kept).toEqual(saved);
 });
 
 test('starts as usual from a broken link', async ({ page }) => {
@@ -63,7 +73,8 @@ test('moves to another world and stays there', async ({ page }) => {
   await Promise.all([page.waitForEvent('load'), page.locator('#menu-new-world').click()]);
   await expect(page.locator('#start')).toBeEnabled({ timeout: 120_000 });
   const chosen = await page.evaluate(() => localStorage.getItem('whales.world'));
-  expect(Number(chosen)).not.toBe(1);
+  expect(chosen).toMatch(/^\d+$/);
+  expect(chosen).not.toBe('1');
   await page.reload();
   await expect(page.locator('#start')).toBeEnabled({ timeout: 120_000 });
   expect(await page.evaluate(() => localStorage.getItem('whales.world'))).toBe(chosen);

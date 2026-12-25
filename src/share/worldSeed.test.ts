@@ -25,12 +25,20 @@ describe('loadWorld', () => {
     expect(load(saved)).toBe(1);
   });
 
+  it.each(['abc', '-3', '2.5', '1234567'])('ignores ?world=%s, which a link could not carry', (world) => {
+    expect(load('42', `world=${world}`)).toBe(42);
+  });
+
+  it('tells whether the world could be saved', () => {
+    expect(saveWorld(store(), 3)).toBe(true);
+  });
+
   it('starts even when the storage is not available', () => {
     const broken = () => {
       throw new Error('denied');
     };
     expect(loadWorld(broken, new URLSearchParams(), null)).toBe(1);
-    expect(() => saveWorld(broken, 3)).not.toThrow();
+    expect(saveWorld(broken, 3)).toBe(false);
   });
 });
 

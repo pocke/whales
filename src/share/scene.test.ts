@@ -41,6 +41,7 @@ describe('decodeScene', () => {
     ['an extra part', `${parts.join('.')}.1`],
     ['a huge world', replaced(1, '1000000')],
     ['a far position', replaced(2, '100000000')],
+    ['a height above the ceiling', replaced(3, '2201')],
     ['a word for a number', replaced(3, 'high')],
     ['an empty number', replaced(4, '')],
     ['an exponent', replaced(4, '1e3')],

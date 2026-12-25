@@ -5,7 +5,6 @@ import { pickWorld, saveWorld } from '../share/worldSeed';
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-/** メニューの「この景色を共有」と「別の世界へ」 */
 export function createSharing(storage: GetStorage, scene: () => Scene) {
   const status = element('share-status');
   const address = element<HTMLInputElement>('share-url');
@@ -42,8 +41,11 @@ export function createSharing(storage: GetStorage, scene: () => Scene) {
 
   element('menu-share').addEventListener('click', () => void share());
   element('menu-new-world').addEventListener('click', () => {
-    saveWorld(storage, pickWorld(scene().world));
-    location.assign(worldUrl(location.href));
+    const world = pickWorld(scene().world);
+    const url = new URL(worldUrl(location.href));
+    // 保存できない端末では、URL で次の世界を指定する
+    if (!saveWorld(storage, world)) url.searchParams.set('world', String(world));
+    location.assign(url);
   });
   // 開き直したメニューに、前の知らせを残さない
   new MutationObserver(() => {
