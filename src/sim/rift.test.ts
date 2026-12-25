@@ -1,0 +1,329 @@
+import { describe, expect, it } from 'vitest';
+import { cameraScaleFor, createCamera, stepCamera, type CameraState } from './camera';
+import { NO_CONTROLS, type FloorHeight } from './flight';
+import {
+  cancelRift,
+  createRift,
+  driveWhale,
+  holdsControls,
+  requestStyle,
+  riftDistance,
+  riftOpenness,
+  stepRift,
+  type Rift,
+  type RiftEvent,
+  type RiftInput,
+} from './rift';
+import { createTerrain, SEA_LEVEL } from './terrain';
+import { createWorld, stepWorld, type World } from './world';
+
+const LENGTH = 14;
+const sea: FloorHeight = () => 0;
+
+interface Sim {
+  rift: Rift;
+  world: World;
+  camera: CameraState;
+  length: number;
+  floor: FloorHeight;
+  events: RiftEvent[];
+}
+
+function createSim(floor: FloorHeight = sea, altitude = 120): Sim {
+  const world = createWorld();
+  world.whale.position.y = altitude;
+  return { rift: createRift('pictureBook'), world, camera: createCamera(world.whale), length: LENGTH, floor, events: [] };
+}
+
+function inputOf({ world, camera, length, floor }: Sim, ready = true): RiftInput {
+  const { whale, origin } = world;
+  const absolute = (p: { x: number; y: number; z: number }) => ({ x: p.x + origin.x, y: p.y, z: p.z + origin.z });
+  return {
+    whale: { ...whale, position: absolute(whale.position) },
+    camera: { ...camera, position: absolute(camera.position), target: absolute(camera.target) },
+    length,
+    ready,
+    floor,
+  };
+}
+
+function step(sim: Sim, dt = 1 / 60, ready = true): RiftEvent[] {
+  const { rift, world, camera, floor } = sim;
+  const controls = driveWhale(rift, world.whale, world.origin, dt) ?? NO_CONTROLS;
+  const origin = { ...world.origin };
+  stepWorld(world, controls, dt, floor);
+  camera.position.x -= world.origin.x - origin.x;
+  camera.position.z -= world.origin.z - origin.z;
+  const relative = (x: number, z: number) => floor(x + world.origin.x, z + world.origin.z);
+  stepCamera(camera, world.whale, { freeLook: false, title: false }, dt, relative);
+  const events = stepRift(rift, inputOf(sim, ready), dt);
+  sim.events.push(...events);
+  return events;
+}
+
+function runUntil(sim: Sim, done: () => boolean, dt = 1 / 60, seconds = 20) {
+  for (let t = 0; t < seconds; t += dt) {
+    if (done()) return t;
+    step(sim, dt);
+  }
+  throw new Error(`not done in ${seconds}s: ${sim.rift.phase}`);
+}
+
+const idle = (sim: Sim) => () => sim.rift.phase === 'idle';
+
+describe('requestStyle', () => {
+  it('ignores the current style', () => {
+    const rift = createRift('watercolor');
+    requestStyle(rift, 'watercolor');
+    expect(rift).toMatchObject({ phase: 'idle', next: null });
+  });
+
+  it('starts preparing the requested style', () => {
+    const rift = createRift('pictureBook');
+    requestStyle(rift, 'realistic');
+    expect(rift).toMatchObject({ phase: 'preparing', style: 'pictureBook', next: 'realistic' });
+  });
+
+  it('switches to the last requested style after the current switch ends', () => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'realistic');
+    step(sim);
+    requestStyle(sim.rift, 'lowPoly');
+    requestStyle(sim.rift, 'watercolor');
+    expect(sim.rift.next).toBe('realistic');
+    runUntil(sim, () => sim.events.includes('close'));
+    expect(sim.rift).toMatchObject({ style: 'realistic', phase: 'preparing', next: 'watercolor' });
+    runUntil(sim, idle(sim));
+    expect(sim.rift.style).toBe('watercolor');
+    expect(sim.events.filter((e) => e === 'switch')).toHaveLength(2);
+  });
+
+  it('does nothing more when the last press returns to the style being switched to', () => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'realistic');
+    step(sim);
+    requestStyle(sim.rift, 'lowPoly');
+    requestStyle(sim.rift, 'realistic');
+    runUntil(sim, idle(sim));
+    expect(sim.events.filter((e) => e === 'switch')).toHaveLength(1);
+    expect(sim.rift.style).toBe('realistic');
+  });
+
+  it('can go back to the previous style while switching', () => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'realistic');
+    step(sim);
+    requestStyle(sim.rift, 'pictureBook');
+    runUntil(sim, () => sim.events.filter((e) => e === 'switch').length === 2);
+    expect(sim.rift.style).toBe('pictureBook');
+  });
+});
+
+describe('stepRift', () => {
+  it('does not open the rift before the next style is ready', () => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'lowPoly');
+    for (let i = 0; i < 120; i++) step(sim, 1 / 60, false);
+    expect(sim.rift).toMatchObject({ phase: 'preparing', pose: null });
+    expect(step(sim)).toEqual(['open']);
+    expect(sim.rift.phase).toBe('opening');
+  });
+
+  it('opens a little ahead of the whale, facing along its course', () => {
+    const sim = createSim();
+    sim.world.whale.yaw = sim.world.whale.targetYaw = Math.PI / 2;
+    requestStyle(sim.rift, 'lowPoly');
+    step(sim);
+    const pose = sim.rift.pose!;
+    const { x, z } = sim.world.whale.position;
+    expect(pose.yaw).toBeCloseTo(Math.PI / 2);
+    expect(pose.x).toBeCloseTo(x, 0);
+    expect(pose.z - z).toBeGreaterThan(LENGTH / 2 + 15);
+    expect(pose.z - z).toBeLessThan(LENGTH / 2 + 50);
+  });
+
+  it('goes through open, enter, switch and close in that order within a few seconds', () => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'lowPoly');
+    const seconds = runUntil(sim, idle(sim));
+    expect(sim.events).toEqual(['open', 'enter', 'switch', 'close']);
+    expect(seconds).toBeGreaterThan(2);
+    expect(seconds).toBeLessThan(6);
+  });
+
+  it('switches the world only when the camera reaches the rift', () => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'lowPoly');
+    runUntil(sim, () => sim.events.includes('switch'));
+    const distance = riftDistance(sim.rift.pose!, inputOf(sim).camera.position);
+    expect(distance).toBeGreaterThan(-6);
+    expect(distance).toBeLessThan(1);
+  });
+
+  it('leads the camera and the whale through the inside of the opening', () => {
+    for (const [altitude, cameraDistance] of [
+      [120, 30],
+      [13, 30],
+      [800, 90],
+      [120, 16],
+    ]) {
+      const sim = createSim(sea, altitude);
+      sim.camera.targetDistance = sim.camera.distance = cameraDistance;
+      requestStyle(sim.rift, 'lowPoly');
+      const inside = (p: { x: number; y: number; z: number }) => {
+        const pose = sim.rift.pose!;
+        const across = -(p.x - pose.x) * Math.sin(pose.yaw) + (p.z - pose.z) * Math.cos(pose.yaw);
+        return Math.hypot(across / pose.halfWidth, (p.y - pose.y) / pose.halfHeight);
+      };
+      runUntil(sim, () => sim.events.includes('enter'));
+      expect(inside(inputOf(sim).whale.position)).toBeLessThan(0.6);
+      runUntil(sim, () => sim.events.includes('switch'));
+      expect(inside(inputOf(sim).camera.position)).toBeLessThan(0.65);
+    }
+  });
+
+  it('keeps the opening above the ground and the sea', () => {
+    const hill: FloorHeight = (x) => (x > 30 ? 180 : 0);
+    for (const floor of [sea, hill]) {
+      const sim = createSim(floor, 13);
+      requestStyle(sim.rift, 'lowPoly');
+      step(sim);
+      const pose = sim.rift.pose!;
+      expect(pose.y - pose.halfHeight).toBeGreaterThan(floor(pose.x, pose.z));
+      runUntil(sim, idle(sim));
+      expect(sim.rift.style).toBe('lowPoly');
+    }
+  });
+
+  it('keeps its place across a rebase of the origin', () => {
+    const near = createSim();
+    near.world.whale.position.x = 1000;
+    near.camera = createCamera(near.world.whale);
+    requestStyle(near.rift, 'lowPoly');
+    step(near);
+    const { x, z } = near.rift.pose!;
+    runUntil(near, () => near.world.origin.x > 0);
+    expect(near.rift.pose).toMatchObject({ x, z });
+    const seconds = runUntil(near, idle(near));
+    expect(seconds).toBeLessThan(6);
+  });
+
+  it('finishes even with large time steps', () => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'lowPoly');
+    runUntil(sim, idle(sim), 0.1);
+    expect(sim.rift.style).toBe('lowPoly');
+  });
+
+  it('switches anyway when the camera never reaches the rift', () => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'lowPoly');
+    const stuck = inputOf(sim);
+    const events: RiftEvent[] = [];
+    for (let t = 0; t < 15; t += 0.1) events.push(...stepRift(sim.rift, stuck, 0.1));
+    expect(events).toEqual(['open', 'switch', 'close']);
+  });
+});
+
+describe('driveWhale', () => {
+  it('leaves the controls to the player while idle and while preparing', () => {
+    const sim = createSim();
+    const before = { ...sim.world.whale };
+    expect(driveWhale(sim.rift, sim.world.whale, sim.world.origin, 0.1)).toBeNull();
+    requestStyle(sim.rift, 'lowPoly');
+    expect(driveWhale(sim.rift, sim.world.whale, sim.world.origin, 0.1)).toBeNull();
+    expect(sim.world.whale).toEqual(before);
+  });
+});
+
+describe('holdsControls', () => {
+  it('takes the controls only from when the rift opens until it has closed', () => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'lowPoly');
+    step(sim, 1 / 60, false);
+    expect(holdsControls(sim.rift)).toBe(false);
+    step(sim);
+    expect(holdsControls(sim.rift)).toBe(true);
+    runUntil(sim, () => sim.rift.phase === 'closing');
+    expect(holdsControls(sim.rift)).toBe(true);
+    runUntil(sim, idle(sim));
+    expect(holdsControls(sim.rift)).toBe(false);
+  });
+});
+
+describe('riftOpenness', () => {
+  it('grows from 0 to 1 while opening', () => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'lowPoly');
+    expect(riftOpenness(sim.rift)).toBe(0);
+    step(sim);
+    const early = riftOpenness(sim.rift);
+    runUntil(sim, () => sim.rift.phase === 'diving');
+    expect(early).toBeLessThan(0.2);
+    expect(riftOpenness(sim.rift)).toBe(1);
+  });
+});
+
+describe('the opening on rough terrain', () => {
+  const terrain = createTerrain(1);
+  const floor: FloorHeight = (x, z) => Math.max(SEA_LEVEL, terrain.height(x, z));
+
+  /** クジラが面を越えたときと、切り替わったときのカメラが、開口の中心からどれだけ離れていたか。縁が 1 */
+  function crossings(x: number, y: number, z: number, yaw: number, speed: number, length: number) {
+    const sim = createSim(floor);
+    const { whale } = sim.world;
+    Object.assign(whale.position, { x, y, z });
+    whale.yaw = whale.targetYaw = yaw;
+    whale.speed = speed;
+    sim.length = length;
+    sim.camera = createCamera(whale, cameraScaleFor(length));
+    stepCamera(sim.camera, whale, { freeLook: false, title: false }, 0, floor);
+    requestStyle(sim.rift, 'lowPoly');
+    const inside = (p: { x: number; y: number; z: number }) => {
+      const pose = sim.rift.pose!;
+      const across = -(p.x - pose.x) * Math.sin(pose.yaw) + (p.z - pose.z) * Math.cos(pose.yaw);
+      return Math.hypot(across / pose.halfWidth, (p.y - pose.y) / pose.halfHeight);
+    };
+    runUntil(sim, () => sim.rift.pose !== null && riftDistance(sim.rift.pose, inputOf(sim).whale.position) >= 0);
+    const body = inside(inputOf(sim).whale.position);
+    runUntil(sim, () => sim.events.includes('switch'));
+    return { body, camera: inside(inputOf(sim).camera.position) };
+  }
+
+  it.each([
+    [-14510, 501.6, 1890.5, 1.882, 23.8, 5],
+    [-9429, 1110.5, 15589.8, 1.687, 7.8, 5],
+    [5117.7, 1259.6, 9020.1, 2.167, 23.8, 16],
+  ])('lets the whale and the camera through while climbing a slope at %d, %d, %d', (x, y, z, yaw, speed, length) => {
+    const { body, camera } = crossings(x, y, z, yaw, speed, length);
+    expect(body).toBeLessThan(0.75);
+    expect(camera).toBeLessThan(0.75);
+  });
+
+  it('lets the whale and the camera through anywhere', () => {
+    let state = 7;
+    const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+    let worst = 0;
+    for (let i = 0; i < 80; i++) {
+      const x = (random() - 0.5) * 40000;
+      const z = (random() - 0.5) * 40000;
+      const y = floor(x, z) + 18 + random() * 150;
+      const length = 5 + random() * 20;
+      const { body, camera } = crossings(x, y, z, random() * Math.PI * 2, 8 + random() * 20, length);
+      worst = Math.max(worst, body, camera);
+    }
+    expect(worst).toBeLessThan(0.75);
+  });
+});
+
+describe('cancelRift', () => {
+  it('drops the switch and takes the next request', () => {
+    const rift = createRift('pictureBook');
+    requestStyle(rift, 'realistic');
+    requestStyle(rift, 'lowPoly');
+    cancelRift(rift);
+    expect(rift).toMatchObject({ style: 'pictureBook', phase: 'idle', next: null, queued: null });
+    requestStyle(rift, 'watercolor');
+    expect(rift).toMatchObject({ phase: 'preparing', next: 'watercolor' });
+  });
+});
