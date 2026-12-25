@@ -1,6 +1,6 @@
 import type { SpeciesId } from '../whale/species';
 import { bodyPitch, type Controls, type FloorHeight, type Vec3 } from './flight';
-import { createGestures, PLAYER_BODY, poseAt, type Gestures } from './gesture';
+import { PLAYER_BODY, poseAt, type Gestures } from './gesture';
 import type { Herd, Npc } from './herd';
 import { createSeabed } from './seabed';
 import { createSeaMoves, stepNpcMoves, stepSeaMoves } from './seaGestures';
@@ -25,7 +25,6 @@ export const createWaterStage = (seabed: FloorHeight = () => -100) => ({
   items: createSeabed(seabed),
   sounds: 0,
   moves: createSeaMoves(),
-  gestures: createGestures(),
   nextFlukeDrip: 0,
 });
 export type WaterStage = ReturnType<typeof createWaterStage>;
@@ -60,14 +59,14 @@ export function stepWaterStage(
   herd: Herd,
   playerLength: number,
   dt: number,
-  controls: Controls = { turn: 0, climb: 0, throttle: 0 },
-  gestures: Gestures = stage.gestures,
+  controls: Readonly<Controls> | null,
+  gestures: Gestures,
 ): WaterSound[] {
   const { whale, origin } = world;
   whale.bodyLength = playerLength;
   herd.seabed = stage.seabed;
   const ground: FloorHeight = (x, z) => stage.seabed(x + origin.x, z + origin.z);
-  stepSeaMoves(stage.moves, gestures, world, controls, { dt, time: herd.time, length: playerLength, ground });
+  stepSeaMoves(stage.moves, gestures, world, controls, { dt, time: herd.time, length: playerLength, ground, nudge: herd.nudge });
   const player = { x: whale.position.x + origin.x, y: whale.position.y, z: whale.position.z + origin.z };
   stepNpcMoves(gestures, herd.pods, player, herd.time, dt);
   const bodies: Body[] = [
