@@ -24,7 +24,10 @@ export function createCloudBaker(createWorker: () => Worker) {
       request?.apply(data.maps);
       for (const listener of listeners) listener();
     };
-    created.onerror = (event) => fail(event.message || 'cloud worker failed');
+    created.onerror = (event) => {
+      // terminate した Worker からも、残りの仕事の error が届く
+      if (worker === created) fail(event.message || 'cloud worker failed');
+    };
     return created;
   };
 
@@ -53,7 +56,8 @@ export function createCloudBaker(createWorker: () => Worker) {
       for (const id of [...waiting.keys()]) {
         // 途中でまた失敗したら、残りは次の回に送る
         if (retrying) break;
-        send(id);
+        // 諦めた仕事は送らない
+        if (waiting.has(id)) send(id);
       }
     }, RETRY_DELAY * failures);
   };

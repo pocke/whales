@@ -70,6 +70,31 @@ describe('the cloud baker', () => {
     expect(failed).not.toHaveBeenCalled();
   });
 
+  it('ignores further errors from a worker it has already given up on', () => {
+    const { made, create } = workers();
+    const baker = createCloudBaker(create);
+    const failed = vi.fn();
+    baker.bake({ kind: 'noise' }, () => {}, failed);
+    baker.bake({ kind: 'noise' }, () => {}, failed);
+    for (let i = 0; i < 4; i++) made[0]!.raw.onerror!(boom);
+    vi.advanceTimersByTime(10_000);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(made[1]!.sent).toHaveLength(2);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it('stops creating workers once it has given up on the waiting requests', () => {
+    const create = vi.fn(() => {
+      throw new Error('blocked');
+    });
+    const baker = createCloudBaker(create);
+    const failed = vi.fn();
+    for (let i = 0; i < 4; i++) baker.bake({ kind: 'noise' }, () => {}, failed);
+    vi.advanceTimersByTime(10_000);
+    expect(create).toHaveBeenCalledTimes(4);
+    expect(failed).toHaveBeenCalledTimes(4);
+  });
+
   it('gives up after three retries', () => {
     const { made, create } = workers();
     const baker = createCloudBaker(create);

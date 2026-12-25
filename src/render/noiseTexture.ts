@@ -4,6 +4,7 @@ import { cloudBaker } from './cloudBaker';
 
 let shared: THREE.Data3DTexture | null = null;
 let ready = false;
+const RETRY_DELAY = 30_000;
 
 /** 中身が届くまでは、どこも同じ値 */
 export const noiseReady = () => ready;
@@ -17,10 +18,16 @@ export function noiseTexture() {
   texture.magFilter = texture.minFilter = THREE.LinearFilter;
   texture.wrapS = texture.wrapT = texture.wrapR = THREE.RepeatWrapping;
   texture.needsUpdate = true;
-  cloudBaker.bake({ kind: 'noise' }, ([noise]) => {
-    texture.image.data = noise!;
-    texture.needsUpdate = true;
-    ready = true;
-  });
+  const request = () =>
+    cloudBaker.bake(
+      { kind: 'noise' },
+      ([noise]) => {
+        texture.image.data = noise!;
+        texture.needsUpdate = true;
+        ready = true;
+      },
+      () => setTimeout(request, RETRY_DELAY),
+    );
+  request();
   return (shared = texture);
 }
