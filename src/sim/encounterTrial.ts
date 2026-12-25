@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 import { createHerd, createSurroundings, stepHerd, type Npc } from './herd';
 import { createRandom } from './math';
 
@@ -100,18 +100,17 @@ function swim(seed: number, turning: (t: number) => number, vertical: (t: number
   return { lonely: Math.max(longest, MINUTES * 60 - last), appeared, steep, jolt };
 }
 
-const CASES = Object.entries(PATTERNS).flatMap(([name, { speed, steadily, fidgeting: atRandom }]) => [
-  {
-    name: `${name} on a steady course`,
-    vertical: speed,
-    turning: (seed: number) => steady([0, 0.004, 0.02][seed % 3])(),
-    limit: steadily,
-  },
-  { name: `${name} while pressing keys at random`, vertical: speed, turning: fidgeting, limit: atRandom },
-]);
-
-describe('encounters', () => {
-  it.each(CASES)('come often enough without tricks while $name', { timeout: 120_000 }, ({ vertical, turning, limit }) => {
+/** 1 つの高さの変え方で、10 シードずつ泳いで確かめる。1 件 10 秒ほどかかるので、呼ぶ側はファイルを分けて並列に走らせる */
+export function testEncounters(name: keyof typeof PATTERNS) {
+  const { speed: vertical, steadily, fidgeting: atRandom } = PATTERNS[name];
+  it.each([
+    {
+      course: 'on a steady course',
+      turning: (seed: number) => steady([0, 0.004, 0.02][seed % 3])(),
+      limit: steadily,
+    },
+    { course: 'while pressing keys at random', turning: fidgeting, limit: atRandom },
+  ])(`encounters come often enough without tricks while ${name} $course`, { timeout: 120_000 }, ({ turning, limit }) => {
     const runs = Array.from({ length: 10 }, (_, i) => swim(i + 1, turning(i + 1), vertical));
     const lonely = runs.map((r) => r.lonely).sort((a, b) => a - b);
     expect(lonely[lonely.length / 2]).toBeLessThan(limit.median);
@@ -120,4 +119,4 @@ describe('encounters', () => {
     expect(Math.max(...runs.map((r) => r.steep))).toBeLessThan(1);
     expect(Math.max(...runs.map((r) => r.jolt))).toBeLessThan(5);
   });
-});
+}

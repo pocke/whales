@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createHerd } from './herd';
-import { createWaterFx, stepWaterFx, type Body, type WaterFx } from './waterFx';
+import { createWaterFx, stepWaterFx, surfaceCrossing, type Body, type WaterFx } from './waterFx';
 import { createWaterStage, stepWaterStage } from './waterStage';
 import { createWorld } from './world';
 
-const body = (y: number, vy = 0, length = 14): Body => ({ id: 0, x: 10, y, z: -5, vy, length });
+const body = (y: number, vy = 0, length = 14): Body => ({ id: 0, x: 10, y, z: -5, vy, length, yaw: 0, pitch: 0, speed: 8 });
 
 /** 高さの列を順に渡して、起きた出来事を集める */
 function follow(fx: WaterFx, heights: number[], vy: number, dt = 1 / 60) {
@@ -54,6 +54,54 @@ describe('stepWaterFx', () => {
   });
 });
 
+describe('surfaceCrossing', () => {
+  const pitched = (y: number, pitch: number, speed = 8): Body => ({ ...body(y), pitch, speed });
+
+  it('is nothing while the whole body is under the water or in the air', () => {
+    expect(surfaceCrossing(body(-9))).toBeNull();
+    expect(surfaceCrossing(body(9))).toBeNull();
+  });
+
+  it('is where the axis of a tilted body meets the surface', () => {
+    const crossing = surfaceCrossing(pitched(-3, Math.PI / 4))!;
+    expect(crossing.x).toBeCloseTo(13, 0);
+    expect(crossing.z).toBeCloseTo(-5);
+  });
+
+  it('moves smoothly while the body levels out', () => {
+    let previous = surfaceCrossing(pitched(0.65, -0.2))!.x;
+    for (let pitch = -0.2; pitch <= 0.2; pitch += 0.002) {
+      const { x } = surfaceCrossing(pitched(0.65, pitch))!;
+      expect(Math.abs(x - previous)).toBeLessThan(0.2);
+      previous = x;
+    }
+  });
+
+  it('is as faint as the whale is', () => {
+    expect(surfaceCrossing({ ...body(0), opacity: 0.25 })!.opacity).toBeCloseTo(0.25);
+  });
+
+  it('is longer for a body lying flat than for one standing upright', () => {
+    expect(surfaceCrossing(pitched(0, 0))!.long).toBeGreaterThan(surfaceCrossing(pitched(0, Math.PI / 2))!.long);
+  });
+
+  it('churns more the faster the whale moves', () => {
+    expect(surfaceCrossing(pitched(0, 0.5, 20))!.churn).toBeGreaterThan(surfaceCrossing(pitched(0, 0.5, 2))!.churn);
+  });
+
+  it('fades as the body leaves the surface', () => {
+    expect(surfaceCrossing(body(1.2))!.opacity).toBeLessThan(surfaceCrossing(body(0))!.opacity);
+  });
+
+  it('is gathered for every whale at the surface on each step', () => {
+    const fx = createWaterFx();
+    stepWaterFx(fx, [body(0), { ...body(-20), id: 1 }], 1 / 60);
+    expect(fx.collars).toHaveLength(1);
+    stepWaterFx(fx, [body(20)], 1 / 60);
+    expect(fx.collars).toHaveLength(0);
+  });
+});
+
 describe('stepWaterStage', () => {
   const run = (heights: number[], vy: number) => {
     const stage = createWaterStage();
@@ -69,6 +117,15 @@ describe('stepWaterStage', () => {
   it('plays the sound of diving on the way in and of breaching on the way out', () => {
     expect(run([1, -1], -14)).toEqual(['dive']);
     expect(run([-1, 1], 12)).toEqual(['breach']);
+  });
+
+  it('cuts the surface where the body is drawn, which tips with the way it really moves', () => {
+    const stage = createWaterStage();
+    const world = createWorld();
+    Object.assign(world.whale, { yaw: 0, pitch: 0, speed: 8, verticalSpeed: 8 });
+    world.whale.position.y = -2;
+    stepWaterStage(stage, world, createHerd(1), 14, 1 / 60);
+    expect(stage.fx.collars[0].x).toBeGreaterThan(world.whale.position.x + world.origin.x + 2);
   });
 
   it('tells the whale how long it is, so that longer bodies jump higher', () => {
