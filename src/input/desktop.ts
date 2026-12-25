@@ -67,7 +67,8 @@ export function createDesktopInput(canvas: HTMLCanvasElement, actions: InputActi
       return;
     }
     if (event.code === 'Escape') {
-      actions.openMenu();
+      // メニューを閉じた Esc を押し続けても、開き直さない
+      if (!event.repeat) actions.openMenu();
       return;
     }
     if (event.code === 'Space') {

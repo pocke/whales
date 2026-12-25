@@ -170,7 +170,8 @@ export function createSky(lighting: Lighting, style: StyleId) {
       vertexShader: /* glsl */ `
         out vec3 vDir;
         void main() {
-          vec3 ray = vec3(position.x / projectionMatrix[0][0], position.y / projectionMatrix[1][1], -1.);
+          // [2].xy は、選択画面で画面の中心をずらしたときに 0 でなくなる
+          vec3 ray = vec3((position.xy + projectionMatrix[2].xy) / vec2(projectionMatrix[0][0], projectionMatrix[1][1]), -1.);
           vDir = transpose(mat3(viewMatrix)) * ray;
           gl_Position = vec4(position.xy, 0., 1.);
         }`,

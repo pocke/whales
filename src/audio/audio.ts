@@ -405,6 +405,11 @@ export function createAudio({ createContext = defaultContext, musicSeed = Date.n
     },
     setMuted(value: boolean) {
       muted = value;
+      // context を止めるだけだと、解除したときに鳴りかけの音の続きが鳴る
+      if (muted) {
+        for (const { voice } of playing) voice.stop();
+        playing = [];
+      }
       applyVolumes(0.05);
       call(value || hidden() ? 'suspend' : 'resume');
     },

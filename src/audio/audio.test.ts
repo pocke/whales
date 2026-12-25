@@ -250,4 +250,14 @@ describe('muting', () => {
     expect(context.state).toBe('suspended');
     expect(audio.playEffect('blow')).toBeNull();
   });
+
+  it('drops the sounds which were playing, so that unmuting does not resume them', () => {
+    fakeDocument();
+    const audio = createAudio({ createContext: use(fakeContext()) });
+    audio.unlock();
+    audio.playEffect('blow');
+    expect(audio.stats().voices).toBe(1);
+    audio.setMuted(true);
+    expect(audio.stats().voices).toBe(0);
+  });
 });

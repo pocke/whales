@@ -1,4 +1,5 @@
 import type { MessageKey } from '../i18n/dictionary';
+import { DEFAULT_VOLUMES } from '../audio/audio';
 import type { GetStorage } from '../i18n/language';
 import { clamp } from '../sim/math';
 
@@ -13,10 +14,10 @@ const sensitivity = { type: 'range', min: 0.25, max: 3, step: 0.25, unit: 'times
 
 /** 項目を足すと、設定画面に現れて保存される。値を使う側は subscribe で受け取る */
 export const SETTINGS = [
-  { key: 'master', label: 'masterVolume', initial: 0.8, ...volume },
-  { key: 'music', label: 'musicVolume', initial: 0.6, ...volume },
-  { key: 'ambience', label: 'ambienceVolume', initial: 0.8, ...volume },
-  { key: 'voices', label: 'voiceVolume', initial: 0.9, ...volume },
+  { key: 'master', label: 'masterVolume', initial: DEFAULT_VOLUMES.master, ...volume },
+  { key: 'music', label: 'musicVolume', initial: DEFAULT_VOLUMES.music, ...volume },
+  { key: 'ambience', label: 'ambienceVolume', initial: DEFAULT_VOLUMES.ambience, ...volume },
+  { key: 'voices', label: 'voiceVolume', initial: DEFAULT_VOLUMES.voices, ...volume },
   { key: 'muted', label: 'muted', type: 'toggle', initial: false, group: 'soundGroup' },
   { key: 'mouseSensitivity', label: 'mouseSensitivity', initial: 1, ...sensitivity },
   { key: 'touchSensitivity', label: 'touchSensitivity', initial: 1, ...sensitivity },
@@ -93,5 +94,3 @@ export function createSettings<const D extends readonly SettingDefinition[] = ty
     },
   };
 }
-
-export const DEFAULT_SETTINGS = Object.fromEntries(SETTINGS.map((d) => [d.key, d.initial])) as SettingsValues;

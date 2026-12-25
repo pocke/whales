@@ -15,6 +15,11 @@ describe('loadChoice', () => {
     expect(loadChoice(storage, none)).toEqual({ species: 'orca', seed: 7 });
   });
 
+  it('does not take an empty seed in the query as seed 0', () => {
+    const storage = memory(JSON.stringify({ species: 'orca', seed: 7 }));
+    expect(loadChoice(storage, new URLSearchParams('seed='))).toEqual({ species: 'orca', seed: 7 });
+  });
+
   it('lets the query override the saved values one by one', () => {
     const storage = memory(JSON.stringify({ species: 'orca', seed: 7 }));
     expect(loadChoice(storage, new URLSearchParams('species=blue'))).toEqual({ species: 'blue', seed: 7 });

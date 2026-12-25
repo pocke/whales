@@ -20,7 +20,7 @@ export function loadChoice(storage: GetStorage, query: URLSearchParams): Choice 
     saved = JSON.parse(storage().getItem(KEY) ?? '{}') ?? {};
   } catch {}
   const species = [query.get('species'), saved.species].find(isSpeciesId) ?? DEFAULT_SPECIES;
-  const requested = query.has('seed') ? Number(query.get('seed')) : undefined;
+  const requested = query.get('seed') ? Number(query.get('seed')) : undefined;
   const seed = [requested, saved.seed].find(isSeed) ?? 1;
   return { species, seed };
 }

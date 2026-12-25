@@ -71,11 +71,13 @@ test.describe('in Japanese', () => {
     await expect(page.locator('#hud')).not.toHaveClass(/faded/);
   });
 
-  test('switches the language from the menu and remembers it', async ({ page }) => {
+  test('switches the language from the settings and remembers it', async ({ page }) => {
     await page.goto('./');
     await play(page);
     await releasePointer(page);
+    await page.locator('#menu-settings').click();
     await page.getByRole('button', { name: 'English' }).click();
+    await page.getByRole('button', { name: 'Back' }).click();
     await expect(page.locator('#resume')).toHaveText('Resume');
     await page.reload();
     await expect(startButton(page)).toHaveText('Swim');
@@ -97,8 +99,9 @@ test.describe('in another language', () => {
     await expect(startButton(page)).toHaveText('Swim');
     await play(page);
     await releasePointer(page);
+    await page.locator('#menu-settings').click();
     await page.getByRole('button', { name: '日本語' }).click();
-    await expect(page.locator('#resume')).toHaveText('再開');
+    await expect(page.locator('#menu-settings')).toHaveText('設定');
   });
 });
 

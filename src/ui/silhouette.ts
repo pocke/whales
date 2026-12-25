@@ -8,7 +8,7 @@ const STEPS = 12;
 const FLUKE_TILT = 0.45;
 
 /** 横から見た輪郭。メートルで、x が前、y が上 */
-export function whaleOutline(shape: Shape): Point[][] {
+export function whaleOutline(shape: Shape, tusk = 1): Point[][] {
   const L = shape.length;
   const row = (index: 1 | 2) => shape.body.map((r): Point => [xOf(shape, r[0]), r[index] * L]);
   const outlines = [[...row(1), ...row(2).reverse()]];
@@ -25,7 +25,7 @@ export function whaleOutline(shape: Shape): Point[][] {
   }
   if (shape.tusk) {
     const { origin, axis } = tuskAxis(shape);
-    const length = shape.tusk.length * L;
+    const length = shape.tusk.length * L * tusk;
     const radius = shape.tusk.radius * L;
     outlines.push([
       [origin[0], origin[1] + radius],

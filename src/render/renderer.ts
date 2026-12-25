@@ -25,6 +25,13 @@ function supportsClipControl() {
   return supported;
 }
 
+export interface Framing {
+  /** 映す範囲をずらす量 (CSS ピクセル)。正なら被写体は左や上へ寄る */
+  offsetX: number;
+  offsetY: number;
+  zoom: number;
+}
+
 export function createRenderer(canvas: HTMLCanvasElement) {
   // 反転深度には EXT_clip_control が要る。無いブラウザは対数深度で遠景の分解能を確保する
   const reversed = supportsClipControl();
@@ -75,6 +82,15 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const screenCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
   const { reversedDepthBuffer, logarithmicDepthBuffer } = renderer.capabilities;
+  let size = { width: 1, height: 1 };
+  let framing: Framing | null = null;
+  const project = () => {
+    const { width, height } = size;
+    camera.zoom = framing?.zoom ?? 1;
+    if (framing) camera.setViewOffset(width, height, framing.offsetX, framing.offsetY, width, height);
+    else camera.clearViewOffset();
+    camera.updateProjectionMatrix();
+  };
 
   const gl = renderer.getContext() as WebGL2RenderingContext;
 
@@ -87,7 +103,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       target.setSize(Math.floor(width * pixelRatio), Math.floor(height * pixelRatio));
       camera.aspect = width / height;
       camera.fov = verticalFov(camera.aspect);
-      camera.updateProjectionMatrix();
+      size = { width, height };
+      project();
+    },
+    /** 画面の一部がパネルで隠れるときに、残りの場所へ被写体を寄せる */
+    setFraming(next: Framing | null) {
+      framing = next;
+      project();
     },
     render(view: View, state: CameraState) {
       camera.position.set(state.position.x, state.position.y, state.position.z);

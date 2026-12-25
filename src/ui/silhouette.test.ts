@@ -21,4 +21,10 @@ describe('whaleOutline', () => {
   it('includes the tusk of a male narwhal', () => {
     expect(bounds('narwhal', 'male').length).toBeGreaterThan(bounds('narwhal', 'female').length + 1.5);
   });
+
+  it('draws the tusk as long as that of the individual', () => {
+    const shape = shapeOf('narwhal', 'male');
+    const length = (tusk: number) => Math.max(...whaleOutline(shape, tusk).flat().map(([x]) => x));
+    expect(length(1) - length(0.5)).toBeCloseTo((shape.tusk!.length * shape.length) / 2, 0);
+  });
 });

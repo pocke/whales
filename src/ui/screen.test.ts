@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { INITIAL_SCREEN, nextScreen, type Screen, type ScreenEvent } from './screen';
+import { INITIAL_SCREEN, isMuffled, nextScreen, type Screen, type ScreenEvent } from './screen';
 
 const after = (...events: ScreenEvent[]) => events.reduce<Screen>(nextScreen, INITIAL_SCREEN);
 const playing: ScreenEvent[] = ['request', 'granted'];
@@ -28,7 +28,40 @@ describe('screen', () => {
     expect(after('request', 'toTitle', 'refused').name).toBe('title');
   });
 
+  it('returns from the selection and the settings to where they were opened', () => {
+    expect(after('openSelect').name).toBe('select');
+    expect(after('openSelect', 'back').name).toBe('title');
+    expect(after(...playing, 'paused', 'openSettings').name).toBe('settings');
+    expect(after(...playing, 'paused', 'openSettings', 'back').name).toBe('menu');
+  });
+
+  it('goes back one step from the menu to swimming', () => {
+    expect(after(...playing, 'paused', 'back').name).toBe('playing');
+  });
+
+  it('has nowhere to go back to from the title or while swimming', () => {
+    expect(after('back').name).toBe('title');
+    expect(after(...playing, 'back').name).toBe('playing');
+  });
+
+  it('opens neither screen while swimming, and forgets a pending request on leaving', () => {
+    expect(after(...playing, 'openSelect').name).toBe('playing');
+    expect(after('request', 'openSettings', 'granted').name).toBe('settings');
+  });
+
   it('goes back to the title from the menu', () => {
     expect(after(...playing, 'paused', 'toTitle', 'paused').name).toBe('title');
+  });
+
+  it('muffles the sound in the menu and in the screens opened from it', () => {
+    expect(isMuffled(after(...playing, 'paused'))).toBe(true);
+    expect(isMuffled(after('request', 'refused'))).toBe(true);
+    expect(isMuffled(after(...playing, 'paused', 'openSettings'))).toBe(true);
+    expect(isMuffled(after('openSettings'))).toBe(false);
+    expect(isMuffled(after(...playing, 'paused', 'back'))).toBe(false);
+  });
+
+  it('still offers to play without the lock after a visit to the settings', () => {
+    expect(after('request', 'refused', 'openSettings', 'back').lockFailed).toBe(true);
   });
 });

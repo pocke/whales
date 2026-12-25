@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createSettings, DEFAULT_SETTINGS } from './settings';
+import { createSettings, SETTINGS } from './settings';
+
+const DEFAULT_SETTINGS = Object.fromEntries(SETTINGS.map((d) => [d.key, d.initial]));
 
 function memory(initial?: string) {
   let value = initial ?? null;

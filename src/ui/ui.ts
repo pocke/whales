@@ -10,7 +10,13 @@ import {
   type BindHold,
   type ButtonSpec,
 } from './buttons';
+import { previewFraming } from './framing';
+import type { Framing } from '../render/renderer';
 import type { Screen } from './screen';
+import { createSelectView, type LoadState } from './selectView';
+import { fillSettings } from './settingsView';
+import type { createSettings } from '../settings/settings';
+import type { Choice } from '../whale/choice';
 
 type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | 'Esc';
 
@@ -43,6 +49,11 @@ export interface UiActions {
   toTitle(): void;
   chooseLanguage(language: Language): void;
   bindHold: BindHold;
+  openSelect(): void;
+  openSettings(): void;
+  back(): void;
+  chooseWhale(choice: Choice): void;
+  settings: ReturnType<typeof createSettings>;
 }
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -56,6 +67,14 @@ export function createUi(actions: UiActions) {
   const status = element('status');
   const lockNotice = element('lock-notice');
   const playButtons = element('play-buttons');
+  const select = element('select');
+  const settings = element('settings');
+  const titleSelect = element<HTMLButtonElement>('title-select');
+  const titleSettings = element('title-settings');
+  const menuSelect = element<HTMLButtonElement>('menu-select');
+  const menuSettings = element('menu-settings');
+  const selectView = createSelectView(actions.chooseWhale);
+  fillSettings(element('settings-list'), actions.settings);
   // 上の列は右端から左へ並ぶので、先頭のメニューがいつも右上の角に来る。画風などの項目はここへ足す
   const toolbar: (ButtonSpec | undefined)[] = [
     { id: 'open-menu', label: 'pause', icon: ICONS.menu, press: () => actions.openMenu() },
@@ -82,6 +101,9 @@ export function createUi(actions: UiActions) {
   resume.addEventListener('click', actions.requestPlay);
   unlockedButton.addEventListener('click', actions.playUnlocked);
   element('to-title').addEventListener('click', actions.toTitle);
+  for (const button of [titleSelect, menuSelect]) button.addEventListener('click', actions.openSelect);
+  for (const button of [titleSettings, menuSettings]) button.addEventListener('click', actions.openSettings);
+  for (const id of ['select-back', 'settings-back']) element(id).addEventListener('click', actions.back);
   for (const button of languageButtons) {
     button.addEventListener('click', () => actions.chooseLanguage(button.dataset.language as Language));
   }
@@ -120,29 +142,49 @@ export function createUi(actions: UiActions) {
       }
       setStatus(statusKey);
       listControls();
+      selectView.setLanguage(language);
       for (const button of languageButtons) {
         button.setAttribute('aria-pressed', String(button.dataset.language === language));
       }
     },
     show(screen: Screen) {
+      const previous = screenName;
       screenName = screen.name;
       document.body.dataset.screen = screen.name;
       title.hidden = screen.name !== 'title';
       menu.hidden = screen.name !== 'menu';
+      select.hidden = screen.name !== 'select';
+      settings.hidden = screen.name !== 'settings';
       hud.hidden = screen.name !== 'playing';
       lockNotice.hidden = !screen.lockFailed;
       unlockedButton.hidden = !screen.lockFailed;
       playButtons.hidden = screen.name !== 'playing';
       showMenuButton();
       if (screen.name === 'title') helpRemaining = HELP_SECONDS;
+      // 戻ったときは、その画面を開いたボタンにフォーカスを返す
+      const opener = (fromSelect: HTMLElement, fromSettings: HTMLElement, otherwise: HTMLElement) =>
+        previous === 'select' ? fromSelect : previous === 'settings' ? fromSettings : otherwise;
       if (screen.name === 'playing') {
         (document.activeElement as HTMLElement | null)?.blur();
         hud.classList.toggle('faded', helpRemaining <= 0);
+      } else if (screen.name === 'select') {
+        selectView.focus();
+      } else if (screen.name === 'settings') {
+        settings.querySelector('input')?.focus();
       } else if (screen.name === 'menu') {
-        resume.focus();
-      } else if (!start.disabled) {
-        start.focus();
+        opener(menuSelect, menuSettings, resume).focus();
+      } else {
+        opener(titleSelect, titleSettings, start).focus();
       }
+    },
+    showChoice: selectView.show,
+    /** ロックできていないときだけ出すボタンを、状態に合わせる */
+    lockChanged: showMenuButton,
+    setSelectionState: (state: LoadState) => selectView.setState(state),
+    /** パネルがクジラに重なる画面では、映す範囲のずらし方 */
+    framing(): Framing | null {
+      if (screenName !== 'select') return null;
+      return previewFraming(innerWidth, innerHeight, select.getBoundingClientRect());
     },
     setInputMode(next: InputMode) {
       mode = next;
@@ -153,10 +195,13 @@ export function createUi(actions: UiActions) {
     ready() {
       start.disabled = false;
       setStatus(null);
-      if (screenName === 'title') start.focus();
+      // 読み込み中に別のボタンへ移っていたら、フォーカスを奪わない
+      if (screenName === 'title' && document.activeElement === document.body) start.focus();
     },
     fail(key: 'meshError' | 'terrainError' | 'webglError') {
       start.disabled = true;
+      // メッシュの失敗は、別のクジラを選べば直ることがある
+      if (key === 'webglError') titleSelect.disabled = menuSelect.disabled = true;
       setStatus(key);
     },
     tick(dt: number) {
