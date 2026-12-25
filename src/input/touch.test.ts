@@ -4,7 +4,6 @@ import { createTouchInput, mergeInputs } from './touch';
 
 const element = () =>
   Object.assign(new EventTarget(), {
-    held: false,
     setPointerCapture: () => {},
     classList: { toggle: () => {} },
   });
@@ -180,6 +179,16 @@ describe('createTouchInput', () => {
     interrupt(s);
     s.move(2, 60, 0);
     expect(s.input.read()).toEqual(IDLE_INPUT);
+  });
+
+  it('drops the drag but not the buttons when the pointer lock changes', () => {
+    const { input, button, send, down, move, doc } = setup();
+    send(button('climb', 1), 'pointerdown', 1);
+    down(2, 100, 100);
+    // ロック中は指の clientX が固定されるので、解除の直後に座標が飛ぶ
+    doc.dispatchEvent(new Event('pointerlockchange'));
+    move(2, 500, 100);
+    expect(input.read()).toEqual({ ...IDLE_INPUT, climb: 1 });
   });
 
   it('ignores fingers put down outside play', () => {

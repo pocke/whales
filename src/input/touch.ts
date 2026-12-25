@@ -42,6 +42,10 @@ export function createTouchInput(surface: HTMLElement, actions: { isPlaying(): b
     fingers.delete(id);
     if (fingers.size === 0) lookingAround = false;
   };
+  const liftAllFingers = () => {
+    fingers.clear();
+    lookingAround = false;
+  };
   const releaseButton = (id: number) => {
     const hold = holds.get(id);
     if (!hold) return;
@@ -51,12 +55,11 @@ export function createTouchInput(surface: HTMLElement, actions: { isPlaying(): b
   };
   const releaseAll = () => {
     for (const id of [...holds.keys()]) releaseButton(id);
-    fingers.clear();
-    lookingAround = false;
+    liftAllFingers();
     steerYaw = steerPitch = lookYaw = lookPitch = zoom = 0;
   };
 
-  // 指を動かしても要素の外へ出ても、離すまで同じ要素がイベントを受け取るようにする
+  // capture しないと、要素の外へ出た指の pointerup が別の要素に届いて押しっぱなしになる
   const capture = (element: HTMLElement, event: PointerEvent) => {
     // 合成したイベントのように、ブラウザが知らないポインタでは例外になる
     try {
@@ -73,7 +76,7 @@ export function createTouchInput(surface: HTMLElement, actions: { isPlaying(): b
 
   listen(surface, 'pointerdown', (event) => {
     if (event.pointerType === 'mouse' || !actions.isPlaying()) return;
-    // タッチから合成されるマウスのイベントが、マウス操作として扱われないようにする
+    // preventDefault しないと、タッチの後に合成されたマウスのイベントが desktop.ts に届く
     event.preventDefault();
     capture(surface, event);
     fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -99,6 +102,8 @@ export function createTouchInput(surface: HTMLElement, actions: { isPlaying(): b
   });
   releaseOn(surface, liftFinger);
 
+  // Pointer Lock 中は指の clientX が固定されていて、解除の直後に座標が飛ぶ
+  document.addEventListener('pointerlockchange', liftAllFingers);
   addEventListener('blur', releaseAll);
   addEventListener('orientationchange', releaseAll);
   document.addEventListener('visibilitychange', () => {

@@ -90,10 +90,17 @@ export function createDesktopInput(canvas: HTMLCanvasElement, actions: InputActi
     spaceHeldInPlay = false;
   });
 
+  // ペンやタッチでもブラウザは mousemove を合成するので、直前のポインタがマウスでなければ読まない
+  let otherPointer = false;
+  const trackPointer = (event: Event) => (otherPointer = (event as PointerEvent).pointerType !== 'mouse');
+  addEventListener('pointerdown', trackPointer, true);
+  addEventListener('pointermove', trackPointer, true);
+
   addEventListener('mousemove', (event) => {
-    if (!actions.isPlaying()) return;
-    const yaw = event.movementX * LOOK_SENSITIVITY;
-    const pitch = -event.movementY * LOOK_SENSITIVITY;
+    if (!actions.isPlaying() || otherPointer) return;
+    // iOS 16 以前の Safari には movementX が無い
+    const yaw = (event.movementX || 0) * LOOK_SENSITIVITY;
+    const pitch = -(event.movementY || 0) * LOOK_SENSITIVITY;
     if (lookingAround) {
       lookYaw += yaw;
       lookPitch += pitch;

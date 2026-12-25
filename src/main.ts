@@ -27,12 +27,15 @@ const query = new URLSearchParams(location.search);
 const requested = query.get('species');
 const player = individualOf(isSpeciesId(requested) ? requested : DEFAULT_SPECIES, Number(query.get('seed') ?? 1));
 const camera = createCamera(world.whale);
-// 画面テストとデバッグで状態を読めるようにする
 if (query.has('debug')) Object.assign(window, { whales: { world, camera } });
 let screen = INITIAL_SCREEN;
 const audio = createAudio();
 
-const mode = watchInputMode(matchMedia('(pointer: coarse)').matches, (next) => ui.setInputMode(next));
+const mode = watchInputMode(matchMedia('(pointer: coarse)').matches, (next) => {
+  ui.setInputMode(next);
+  // Pointer Lock 中は指を動かしても clientX が変わらない
+  if (next === 'touch') input.exitLock();
+});
 const touch = createTouchInput(canvas, { isPlaying: () => screen.name === 'playing' });
 
 const dispatch = (event: ScreenEvent) => {
@@ -73,7 +76,9 @@ const input = createDesktopInput(canvas, {
   isPlaying: () => screen.name === 'playing',
   openMenu,
   lockChanged(locked) {
-    if (!locked) dispatch('paused');
+    if (!locked) {
+      if (mode.current !== 'touch') dispatch('paused');
+    }
     else if (screen.pending) dispatch('granted');
     else input.exitLock();
   },

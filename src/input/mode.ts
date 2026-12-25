@@ -8,11 +8,27 @@ export function watchInputMode(coarse: boolean, changed: (mode: InputMode) => vo
     current = mode;
     changed(mode);
   };
-  const usePointer = (event: Event) => use((event as PointerEvent).pointerType === 'mouse' ? 'desktop' : 'touch');
-  // ボタンの click より先に切り替わるように capture で受ける
+  const fingers = new Set<number>();
+  const usePointer = (event: Event) => {
+    const { type, pointerType, pointerId } = event as PointerEvent;
+    if (pointerType !== 'mouse') {
+      if (type === 'pointerdown') fingers.add(pointerId);
+      use('touch');
+    } else if (type === 'pointerdown' || fingers.size === 0) {
+      // 指でボタンを押している最中にマウスが揺れても、ボタンを消さない
+      use('desktop');
+    }
+  };
+  const lift = (event: Event) => fingers.delete((event as PointerEvent).pointerId);
+  // 後から登録される click や pointerdown の処理は、切り替え後の値を読む。そのため capture で受ける
   addEventListener('pointerdown', usePointer, true);
   addEventListener('pointermove', usePointer, true);
-  addEventListener('keydown', () => use('desktop'), true);
+  addEventListener('pointerup', lift, true);
+  addEventListener('pointercancel', lift, true);
+  addEventListener('blur', () => fingers.clear());
+  addEventListener('keydown', (event) => {
+    if (!(event as KeyboardEvent).repeat) use('desktop');
+  }, true);
   return {
     get current() {
       return current;

@@ -6,8 +6,8 @@ function setup(coarse: boolean) {
   vi.stubGlobal('addEventListener', page.addEventListener.bind(page));
   const changes: InputMode[] = [];
   const mode = watchInputMode(coarse, (next) => changes.push(next));
-  const send = (type: string, pointerType?: string) =>
-    page.dispatchEvent(Object.assign(new Event(type), { pointerType }));
+  const send = (type: string, pointerType?: string, properties: object = {}) =>
+    page.dispatchEvent(Object.assign(new Event(type), { pointerType, pointerId: 1, ...properties }));
   return { mode, send, changes };
 }
 
@@ -23,10 +23,28 @@ describe('watchInputMode', () => {
     const { mode, send, changes } = setup(false);
     send('pointerdown', 'touch');
     send('pointermove', 'touch');
+    send('pointerup', 'touch');
     send('keydown');
     send('pointerdown', 'pen');
+    send('pointerup', 'pen');
     send('pointermove', 'mouse');
     expect(mode.current).toBe('desktop');
     expect(changes).toEqual(['touch', 'desktop', 'touch', 'desktop']);
+  });
+
+  it('ignores a mouse that moves while a finger is down', () => {
+    const { mode, send } = setup(true);
+    send('pointerdown', 'touch');
+    send('pointermove', 'mouse', { pointerId: 2 });
+    expect(mode.current).toBe('touch');
+    send('pointercancel', 'touch');
+    send('pointermove', 'mouse', { pointerId: 2 });
+    expect(mode.current).toBe('desktop');
+  });
+
+  it('ignores the auto repeat of a key held down', () => {
+    const { mode, send } = setup(true);
+    send('keydown', undefined, { repeat: true });
+    expect(mode.current).toBe('touch');
   });
 });
