@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createCamera } from './camera';
 import { createWhale } from './flight';
-import { applyPlayerInput, IDLE_INPUT } from './input';
+import { applyPlayerInput, IDLE_INPUT, tuneInput } from './input';
 
 const apply = (input: Partial<typeof IDLE_INPUT>) => {
   const whale = createWhale();
@@ -39,5 +39,17 @@ describe('applyPlayerInput', () => {
   it('changes the camera distance', () => {
     const { camera } = apply({ zoom: 0.1 });
     expect(camera.targetDistance).toBeCloseTo(30 * Math.exp(0.1));
+  });
+});
+
+describe('tuneInput', () => {
+  const input = { ...IDLE_INPUT, steerYaw: 1, steerPitch: 1, lookYaw: 1, lookPitch: 1, zoom: 1, turn: 1, climb: 1 };
+
+  it('scales how far a mouse or a finger turns, and nothing else', () => {
+    expect(tuneInput(input, 2, false)).toEqual({ ...input, steerYaw: 2, steerPitch: 2, lookYaw: 2, lookPitch: 2 });
+  });
+
+  it('inverts up and down of the drag but not of the climb control', () => {
+    expect(tuneInput(input, 1, true)).toEqual({ ...input, steerPitch: -1, lookPitch: -1 });
   });
 });

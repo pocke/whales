@@ -36,6 +36,42 @@ const ja = {
   twoFingerKey: '2本指でドラッグ',
   pinchKey: 'ピンチ',
   menuButtonKey: '右上のボタン',
+  chooseWhale: 'クジラを選ぶ',
+  settings: '設定',
+  back: 'もどる',
+  nextIndividual: '別の個体',
+  individual: '個体',
+  bodyLength: '体長',
+  speciesLength: 'この種の体長',
+  humanHeight: '人影は 1.7m',
+  loadingWhale: '読み込み中…',
+  whaleFailed: '読み込めませんでした。もう一度選んでください。',
+  male: '雄',
+  female: '雌',
+  blueName: 'シロナガスクジラ',
+  humpbackName: 'ザトウクジラ',
+  spermName: 'マッコウクジラ',
+  orcaName: 'シャチ',
+  narwhalName: 'イッカク',
+  blueAbout:
+    '細長い流線形の体で、背と脇に青灰色のまだら模様がある。胸びれは長く尖り、背びれはごく小さい。喉には 55〜88 本の溝がある。潮は細く高く、9m を超える。',
+  humpbackAbout:
+    'ずんぐりした体に、長さが体の 3 分の 1 にもなる胸びれ。胸びれの前の縁と頭にはこぶが並ぶ。腹や尾びれの裏の白さは、一頭ずつ違う。',
+  spermAbout:
+    '体の 4 分の 1 から 3 分の 1 を占める、四角い大きな頭。背びれは無く、背の後ろに低いこぶが並ぶ。頭の後ろの皮膚はしわだらけ。潮は前の左へ斜めに上がる。',
+  orcaAbout:
+    '黒と白のくっきりした体。目の後ろの白い斑と、背びれの後ろの灰色の模様が目印。雄の背びれは 1.8m にもなる。群れで暮らす。',
+  narwhalAbout:
+    '背びれの無い太い胴と、小さく丸い頭。雄の左の歯は、長いと 3m の牙になる。若いころは灰色で、年をとるほどまだらになり、やがて白くなる。',
+  soundGroup: '音',
+  masterVolume: '全体の音量',
+  musicVolume: '音楽',
+  ambienceVolume: '環境音',
+  voiceVolume: '鳴き声',
+  muted: '消音',
+  mouseSensitivity: 'マウスの感度',
+  touchSensitivity: 'タッチの感度',
+  invertY: '上下を反転',
 };
 
 export type MessageKey = keyof typeof ja;
@@ -76,6 +112,42 @@ const en: Record<MessageKey, string> = {
   twoFingerKey: 'Two-finger drag',
   pinchKey: 'Pinch',
   menuButtonKey: 'Top right button',
+  chooseWhale: 'Choose a whale',
+  settings: 'Settings',
+  back: 'Back',
+  nextIndividual: 'Another one',
+  individual: 'Individual',
+  bodyLength: 'Length',
+  speciesLength: 'Length of the species',
+  humanHeight: 'The figure is 1.7 m tall',
+  loadingWhale: 'Loading…',
+  whaleFailed: 'Could not load it. Please choose again.',
+  male: 'Male',
+  female: 'Female',
+  blueName: 'Blue whale',
+  humpbackName: 'Humpback whale',
+  spermName: 'Sperm whale',
+  orcaName: 'Orca',
+  narwhalName: 'Narwhal',
+  blueAbout:
+    'A long, streamlined body mottled blue-grey on the back and sides, with long pointed flippers and a tiny dorsal fin. 55 to 88 grooves run along the throat. Its blow is a slender column over 9 m high.',
+  humpbackAbout:
+    'A stocky body with flippers up to a third of its length. Knobs line their leading edges and the head. How white the belly and the underside of the tail are differs from whale to whale.',
+  spermAbout:
+    'A huge square head, a quarter to a third of the body. Instead of a dorsal fin it has a row of low humps, and the skin behind the head is wrinkled. It blows forward and to the left.',
+  orcaAbout:
+    'Crisp black and white, with a white patch behind the eye and a grey saddle behind the dorsal fin. The fin of a male can reach 1.8 m. Orcas live in pods.',
+  narwhalAbout:
+    'A thick body without a dorsal fin and a small round head. The left tooth of a male grows into a tusk of up to 3 m. Young ones are grey; they become mottled and then white with age.',
+  soundGroup: 'Sound',
+  masterVolume: 'Master volume',
+  musicVolume: 'Music',
+  ambienceVolume: 'Ambience',
+  voiceVolume: 'Whale calls',
+  muted: 'Mute',
+  mouseSensitivity: 'Mouse sensitivity',
+  touchSensitivity: 'Touch sensitivity',
+  invertY: 'Invert up and down',
 };
 
 export const DICTIONARY: Record<Language, Record<MessageKey, string>> = { ja, en };
