@@ -9,7 +9,9 @@ import { applyPlayerInput, IDLE_INPUT } from './sim/input';
 import { createWorld, stepWorld } from './sim/world';
 import { INITIAL_SCREEN, nextScreen, type ScreenEvent } from './ui/screen';
 import { createUi } from './ui/ui';
-import { loadWhaleMesh } from './whale/loadMesh';
+import { individualOf } from './whale/individual';
+import { createWhaleMeshes } from './whale/loadMesh';
+import { DEFAULT_SPECIES, isSpeciesId } from './whale/species';
 
 // TODO: 地形を作ったら、地形の高さを返す関数に差し替える
 const seaLevel = () => 0;
@@ -17,6 +19,10 @@ const seaLevel = () => 0;
 const canvas = document.getElementById('view') as HTMLCanvasElement;
 const storage = () => window.localStorage;
 const world = createWorld();
+// TODO: 種の選択画面ができたら、そこで選んだ値に置き換える
+const query = new URLSearchParams(location.search);
+const requested = query.get('species');
+const player = individualOf(isSpeciesId(requested) ? requested : DEFAULT_SPECIES, Number(query.get('seed') ?? 1));
 const camera = createCamera(world.whale);
 let screen = INITIAL_SCREEN;
 
@@ -68,7 +74,8 @@ ui.show(screen);
 function start() {
   const renderer = createRenderer(canvas);
   document.body.dataset.depth = renderer.depthMode;
-  const view = createPictureBook(world);
+  const meshes = createWhaleMeshes();
+  const view = createPictureBook(world, player, meshes);
 
   // メニュー中は世界が止まっているので、画面が変わるときだけ描き直す
   let needsRender = true;
@@ -80,11 +87,10 @@ function start() {
   addEventListener('resize', resize);
   resize();
 
-  loadWhaleMesh().then(
-    (mesh) => {
-      view.setWhaleMesh(mesh);
-      needsRender = true;
-      document.body.dataset.meshMilliseconds = String(Math.round(mesh.milliseconds));
+  meshes.onLoad(() => (needsRender = true));
+  meshes.load(player.species, player.variant, 'near').then(
+    ({ milliseconds }) => {
+      document.body.dataset.meshMilliseconds = String(Math.round(milliseconds));
       ui.ready();
     },
     (error: unknown) => {
@@ -107,7 +113,7 @@ function start() {
       needsRender = true;
     }
     if (needsRender) {
-      view.update(world);
+      view.update(world, camera.position);
       renderer.render(view.scene, camera);
       needsRender = false;
     }
