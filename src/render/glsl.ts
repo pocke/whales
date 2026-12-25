@@ -54,7 +54,7 @@ vec3 applyFog(vec3 color, vec3 worldPosition) {
   return mix(color, cloudFogColor, cameraCloud * (1. - exp(-l * .012)));
 }
 
-/** 光源の向きにある雲の濃さ (0〜1)。太陽や月の映り込みは 1 - cloudCover(p) をかけて消す */
+/** 光源の向きにある雲の濃さ (0〜1)。影の濃さは掛けていない */
 float cloudCover(vec3 worldPosition) {
   // 雲の代表の高さ (1000m) まで光源の向きにたどる
   float height = 1000. - worldPosition.y;
