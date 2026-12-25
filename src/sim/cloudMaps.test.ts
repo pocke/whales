@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addCloud, createCloudField } from './clouds';
+import { addCloud, ADDED_CLOUD_TOP, createCloudField } from './clouds';
 import { CLOUD_FADE, createRebuildCheck, decodeSkip, REBUILD_DISTANCE, SKIP, skipMap, distanceVolume, distanceVolumeSteps, decodeDistance, shadowMap, SHADOW, snapShadowCenter, VOLUME } from './cloudMaps';
 import { CEILING } from './flight';
 
@@ -121,5 +121,11 @@ describe('rebuilding the shadow map at another place', () => {
       }
     }
     expect(largest).toBe(0);
+  });
+});
+
+describe('the range of the distance volume for added clouds', () => {
+  it('leaves room above them for the noise which swells the surface', () => {
+    expect(VOLUME.top).toBeGreaterThanOrEqual(ADDED_CLOUD_TOP + 130);
   });
 });

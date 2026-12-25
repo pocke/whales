@@ -6,6 +6,8 @@ export const WIND = { x: 7, z: 2.5 };
 export const CLOUD_TOP = 1900;
 /** 球を縦につぶす割合 */
 export const PUFF_SQUASH = 0.82;
+/** 後から足す雲はここまで。描ける範囲の上端より、ノイズで膨らむ分だけ低くする */
+export const ADDED_CLOUD_TOP = 2220;
 
 export interface Puff {
   /** x と z は雲の中心からの差、y は高度 */
@@ -63,9 +65,12 @@ export function setCloudStrength(field: CloudField, id: string, strength: number
   field.revision++;
 }
 
+/** ADDED_CLOUD_TOP からはみ出す球は下げる */
 export function addCloud(field: CloudField, shape: Pick<Cloud, 'x' | 'z' | 'base' | 'puffs'>): string {
   const id = `added-${field.addedCount++}`;
-  field.added.push({ ...shape, id, radius: horizontalRadius(shape.puffs) });
+  const puffs = shape.puffs.map((puff) => ({ ...puff, y: puffUnder(ADDED_CLOUD_TOP, puff.y, puff.radius) }));
+  const base = Math.min(shape.base, ...puffs.map((puff) => puff.y));
+  field.added.push({ id, x: shape.x, z: shape.z, base, puffs, radius: horizontalRadius(puffs) });
   field.revision++;
   return id;
 }
