@@ -162,5 +162,16 @@ describe('calling', () => {
     expect(heard.filter((s) => silent.has(s.seed) && !active.has(s.seed))).toEqual([]);
     expect(chorus.rings.every((r) => r.kind !== 'distant' || whales.every((w) => w.position !== r.follow))).toBe(true);
   });
+
+  it('has one of a pod call once when it takes the player in, without drawing the pod', () => {
+    const { herd, around, chorus, pod } = scene('orca', 'orca', 60);
+    chorus.turns.set(pod, Infinity);
+    expect(listen(chorus, herd, around, 5)).toEqual([]);
+    pod.company = { slot: { x: 0, y: 0, z: 0 }, strayed: 0 };
+    const heard = listen(chorus, herd, around, 20);
+    expect(heard.map((s) => s.kind)).toEqual(['reply']);
+    expect(chorus.rings.some((r) => r.kind === 'reply')).toBe(true);
+    expect(pod.drawnUntil).toBeLessThanOrEqual(herd.time);
+  });
 });
 

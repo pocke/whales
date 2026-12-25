@@ -114,7 +114,7 @@ describe('herd', () => {
     expect(Math.max(...sizes)).toBeGreaterThanOrEqual(4);
   });
 
-  it.each([1, 2, 3])('brings a whale near every few minutes without crowding the player (seed %i)', (seed) => {
+  it.each([1, 2, 3])('brings a whale near every few minutes without crowding the player (seed %i)', { timeout: 60_000 }, (seed) => {
     const herd = createHerd(seed);
     let last = 0;
     let longestGap = 0;

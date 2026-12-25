@@ -236,7 +236,9 @@ function requestPlay() {
   playingUnlocked = false;
   dispatch('request');
   // タッチの端末でロックを要求すると、拒否されてメニューに戻ることがある
-  if (input.canLockPointer && mode.current !== 'touch') void input.requestLock();
+  // 処理が数秒遅れたクリックでもロックは拒否されるので、固定せずに始めて次のクリックで固定する
+  const inTime = navigator.userActivation?.isActive ?? true;
+  if (input.canLockPointer && mode.current !== 'touch' && inTime) void input.requestLock();
   else dispatch('granted');
 }
 
