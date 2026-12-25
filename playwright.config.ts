@@ -15,7 +15,15 @@ export default defineConfig({
   use: {
     baseURL: url,
     viewport: { width: 640, height: 360 },
-    launchOptions: { args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] },
+    launchOptions: {
+      args: [
+        '--enable-unsafe-swiftshader',
+        '--use-angle=swiftshader',
+        '--ignore-gpu-blocklist',
+        // WSL2 の音声出力につなぐと、2 画面目から AudioContext が進まずにエラーになることがある
+        '--disable-audio-output',
+      ],
+    },
   },
   webServer: {
     command: process.env.SKIP_BUILD ? 'node e2e/serve.js' : 'npm run build && node e2e/serve.js',
