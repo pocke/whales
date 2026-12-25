@@ -122,10 +122,15 @@ export const createWaterFx = (): WaterFx => ({
   next: 0,
 });
 
-function emit(fx: WaterFx, kind: SplashKind, body: Body, y: number, strength: number) {
+function emit(fx: WaterFx, kind: SplashKind, body: Pick<Body, 'x' | 'z' | 'length'>, y: number, strength: number) {
   const slot = fx.splashes[fx.next % POOL];
   Object.assign(slot, { kind, x: body.x, y, z: body.z, size: body.length, strength, start: fx.time, seed: fx.next % 997 });
   fx.next++;
+}
+
+/** 水面の上に出た尾びれから落ちる滴。span は尾びれの幅 */
+export function dripFrom(fx: WaterFx, x: number, y: number, z: number, span: number): void {
+  emit(fx, 'drip', { x, z, length: span }, y, 1);
 }
 
 export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): SplashEvent[] {
