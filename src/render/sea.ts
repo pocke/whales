@@ -248,12 +248,39 @@ void main() {
   float lit = 1. - cover * cloudShadowFrame.w;
   // 映り込みは雲に隠れると消える。太陽が低いと影の位置が実際の雲からずれるので、影の濃さと一緒に弱める
   float unclouded = (1. - cover * min(cloudShadowFrame.w * 2., 1.)) * (1. - sunVeil);
-  vec3 color = mix(shallow, deep, depth) * (sunColor * max(sunDir.y, .15) * .7 * lit + ambientColor * .8);
+#if STYLE == 0
+  // 筆の跡。軸に沿わない向きに、曲がった色むらを重ねる
+  vec2 bent = p + 40. * (texture(detailMap, p / 256.).ba - .5);
+  float stroke = texture(detailMap, mat2(2., 1., -1., 2.) * bent / vec2(512., 128.)).g;
+  float wide = texture(detailMap, mat2(2., -1., 1., 2.) * bent / vec2(1024., 512.)).r;
+#elif STYLE == 2
+  // 絵の具が溜まった濃い所と、紙の目に残る粒
+  float wash = texture(detailMap, p / 512.).g + .35 * (texture(detailMap, p / 64.).r - .5);
+  float grain = texture(detailMap, mat2(2., 1., -1., 2.) * p / 64.).r;
+#endif
+  vec3 sunlight = sunColor * max(sunDir.y, .15) * .7 * lit + ambientColor * .8;
+  vec3 color = mix(shallow, deep, depth) * sunlight;
+#if STYLE == 0
+  float painted = 1. - smoothstep(600., 2500., dist);
+  color *= 1. + (smoothstep(.56, .62, stroke) * .1 - smoothstep(.56, .62, wide) * .07) * painted;
+#elif STYLE == 2
+  float pooled = smoothstep(.04, .0, abs(wash - .52));
+  color *= 1. + ((smoothstep(.48, .56, wash) - .5) * .1 - pooled * .09) * (1. - smoothstep(1500., 6000., dist))
+    + (grain - .5) * .12 * (1. - smoothstep(100., 500., dist));
+#endif
+
+  // 雲の影の中は、空の色だけが届くので冷たくする
+  color *= mix(vec3(1.), vec3(.7, .86, 1.05), cover * cloudShadowFrame.w);
 
   vec3 R = reflect(-V, n);
   R.y = abs(R.y);
   float fresnel = min(.02 + .98 * pow(1. - max(dot(n, V), 0.), 5.), STYLE == 3 ? .75 : .5);
   color = mix(color, skyColor(R), fresnel);
+#if STYLE == 3
+  // 太陽の側の波は、光が抜けて緑がかる
+  float toward = max(dot(normalize(-V.xz + 1e-5), normalize(sunDir.xz + 1e-5)), 0.);
+  color += vec3(.004, .07, .055) * sunColor * pow(toward, 3.) * smoothstep(.02, .2, length(slope)) * (1. - fresnel) * lit;
+#endif
   float highlight = max(dot(n, normalize(V + sunDir)), 0.);
 #if STYLE == 3
   // 遠くは法線のばらつきを指数の小ささに置き換えて、ちらつきを防ぐ
