@@ -8,6 +8,8 @@ export default defineConfig({
   // SwiftShader での描画は CPU を使い切るので、並列にすると時間切れになる
   workers: 1,
   fullyParallel: true,
+  // 外から強制終了すると配信サーバーが残るので、長すぎるときは Playwright 自身に止めさせる
+  globalTimeout: 10 * 60_000,
   timeout: 90_000,
   expect: { timeout: 30_000 },
   use: {
