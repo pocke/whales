@@ -179,6 +179,8 @@ ${RIFT_CLIP_PARS}
 ${skinGlsl(species)}
 uniform float bodyLength, eyeRadius;
 uniform vec3 backColor, bellyColor, midColor, scarColor;
+uniform vec4 wetBody[2];
+uniform vec2 wetAmount;
 in vec3 vObject, vObjectNormal, vNormal, vWorld;
 in vec4 vFin;
 flat in vec4 vTraits;
@@ -280,6 +282,16 @@ void main() {
   color += skyColor(normalize(vec3(R.x, abs(R.y) + .02, R.z))) * fresnel * .5 * occlusion;
   float nh = max(dot(N, H), 0.);
   color += sun * step(0., l) * (pow(nh, 45.) * .08 + pow(nh, 160.) * .07);
+  float wet = max(
+    wetAmount.x * (1. - smoothstep(.45, .6, distance(vWorld, wetBody[0].xyz) / max(wetBody[0].w, 1.))),
+    wetAmount.y * (1. - smoothstep(.45, .6, distance(vWorld, wetBody[1].xyz) / max(wetBody[1].w, 1.))));
+  if (wet > 0.) {
+    // 表面を覆う水の膜は空をよく映し、背から脇へ筋になって流れる
+    float rill = smoothstep(.55, .85, noise3(vec3(q.x * 90., q.y * 9. + waterTime * 1.7, q.z * 90.)));
+    float film = wet * (.6 + 1.4 * rill);
+    color += skyColor(normalize(vec3(R.x, abs(R.y) + .02, R.z))) * fresnel * .55 * film * occlusion
+      + sun * step(0., l) * (pow(nh, 320.) * .9 + pow(nh, 40.) * rill * .12) * wet;
+  }
 #endif
   color = mix(color, sun * .4 + ambientColor * .5, eye * glint);
 #if SPECIES == 0

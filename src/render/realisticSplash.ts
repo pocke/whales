@@ -21,6 +21,9 @@ import { styleDefines, type StyleId } from './style';
 /** detail 1 のときの 1 回の着水の滴の数 */
 const DROPLETS = 4200;
 const DRIPS = 40;
+/** 濡れた体 1 頭から流れ落ちる水の粒と、同時に描く頭数 */
+const STREAM_DROPS = 2600;
+const MAX_WET = 2;
 const MAX_PUFFS = 2000;
 /** 同時に描く着水と飛び出しの数。古いものから諦める */
 const MAX_BURSTS = 6;
@@ -282,6 +285,88 @@ void main() {
   outColor = vec4(applyFog(color, vWorld), alpha);
 }`;
 
+const streamVertex = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+${COMMON}
+${SPRAY_PARS}
+uniform float pixelAngle;
+in vec2 corner;
+in float particle;
+in vec4 iPlace; // xyz: 体の中心, w: 秒
+in vec4 iForm; // x: 体長, y: 濡れ具合, z: 向き, w: 上下の傾き
+in vec4 iShape; // xyz: 体の速度
+out vec3 vWorld, vSunLight;
+out vec2 vUv;
+out float vAlpha, vGlint;
+flat out float vBubble;
+
+void main() {
+  int i = int(particle);
+  float h1 = hash2(ivec2(i, 1)), h2 = hash2(ivec2(i, 2)), h3 = hash2(ivec2(i, 3)), h4 = hash2(ivec2(i, 4));
+  float L = iForm.x, amount = iForm.y, yaw = iForm.z, pitch = iForm.w;
+  vec3 forward = vec3(cos(pitch) * cos(yaw), sin(pitch), cos(pitch) * sin(yaw));
+  vec3 side = vec3(-sin(yaw), 0., cos(yaw));
+  vec3 up = cross(side, forward);
+  // 水は決まった所から筋になって落ちる。尾びれ、胸びれ、胴の下側と背
+  int stream = int(h1 * 44.);
+  float s1 = hash2(ivec2(stream, 11)), s2 = hash2(ivec2(stream, 12)), s3 = hash2(ivec2(stream, 13));
+  float along, across, lift;
+  if (stream < 12) {
+    along = -.47 - .03 * s1;
+    across = (s2 - .5) * .28;
+    lift = 0.;
+  } else if (stream < 20) {
+    float out_ = .09 + .2 * s2;
+    along = .16 - out_ * .45;
+    across = out_ * (s1 > .5 ? 1. : -1.);
+    lift = -.05 - out_ * .12;
+  } else {
+    along = -.4 + .8 * s1;
+    float girth = .088 * sqrt(max(1. - 3. * along * along, .1));
+    float a = -1.5708 + (s2 - .5) * (s3 > .8 ? 6.2832 : 3.2);
+    across = cos(a) * girth;
+    lift = sin(a) * girth;
+  }
+  vec3 source = iPlace.xyz + (forward * (along + (h3 - .5) * .012) + side * (across + (h4 - .5) * .01) + up * lift) * L;
+  float age = fract(iPlace.w * (.75 + .3 * s3) + h2) * 1.3;
+  const float k = .9;
+  float fade_ = exp(-k * age);
+  // 体の速度を受け継いで離れ、空気に遅れていく
+  float lag = age - (1. - fade_) / k;
+  vec3 center = source - iShape.xyz * lag * .8;
+  center.y -= 9.8 / k * lag;
+  // 筋はまっすぐな線にならないように、落ちながら揺れて広がる
+  center += (vec3(h3, h4, fract(h3 * 17.)) - .5) * age * (.8 + 1.8 * h2);
+  center += side * sin(age * 6. + s1 * 40. + iPlace.w * 3.) * age * .5 + forward * sin(age * 9. + s2 * 50.) * age * .25;
+  vec3 velocity = -iShape.xyz * (1. - fade_) * .8 - vec3(0., 9.8 / k * (1. - fade_), 0.);
+  float radius = (.012 + .05 * h4 * h4 * h4) * clamp(L / 14., .4, 1.25) * (1. + age * .4);
+  // 水はひと続きには落ちず、塊になって切れる
+  float gush = smoothstep(-.5, .6, sin((iPlace.w - age) * (7. + 5. * s2) + s3 * 40.));
+  float alpha = smoothstep(0., .25, amount) * step(h3, .35 + amount) * smoothstep(0., .06, age) * (1. - smoothstep(.8, 1.3, age))
+    * smoothstep(-.2, .4, source.y) * smoothstep(-.1, .3, center.y) * (.2 + .8 * gush);
+  float distance_ = length(center - cameraPosition);
+  float thin = max(radius, distance_ * pixelAngle * .75);
+  alpha *= radius / thin * .5 + .5 * min(radius * radius / (thin * thin) * 3., 1.);
+  alpha *= smoothstep(2., 7., distance_);
+  vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+  vec3 top = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  vec2 motion = vec2(dot(velocity, right), dot(velocity, top));
+  float speed = length(motion);
+  vec2 axis = speed > .3 ? motion / speed : vec2(0., 1.);
+  float stretch = min(speed / 50., .3);
+  vec2 offset = axis * corner.x * (thin + stretch) + vec2(-axis.y, axis.x) * corner.y * thin;
+  vec3 world = center + right * offset.x + top * offset.y;
+  vUv = corner;
+  vAlpha = alpha * .85 * thin / (thin + stretch * .35);
+  vWorld = world;
+  vSunLight = spraySun(center);
+  vGlint = step(.9, h2) * (.5 + .5 * sin(age * 23. + h3 * 40.));
+  vBubble = 0.;
+  gl_Position = alpha > .004 ? projectionMatrix * viewMatrix * vec4(world, 1.) : vec4(2., 2., 2., 1.);
+  #include <logdepthbuf_vertex>
+}`;
+
 const sheetVertex = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
@@ -401,6 +486,8 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
   const sprays = instances(spray, names, MAX_BURSTS);
   const drip = particleGeometry(DRIPS);
   const drips = instances(drip, names, fx.splashes.length);
+  const stream = particleGeometry(Math.round(STREAM_DROPS * Math.min(detail, 1)));
+  const streams = instances(stream, names, MAX_WET);
   const dropletMaterial = material(dropletVertex, dropletFragment);
 
   const meshes = [
@@ -408,13 +495,14 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
     new THREE.Mesh(puffGeometry, material(puffVertex, puffFragment)),
     new THREE.Mesh(spray, dropletMaterial),
     new THREE.Mesh(drip, dropletMaterial),
+    new THREE.Mesh(stream, material(streamVertex, dropletFragment)),
   ];
   const drawingSize = new THREE.Vector2();
   meshes.forEach((mesh, i) => {
     mesh.frustumCulled = false;
     mesh.visible = false;
     // 雲の層 (clouds.ts の 1 と 2) より後に描く
-    mesh.renderOrder = [4, 3, 5, 5][i]!;
+    mesh.renderOrder = [4, 3, 5, 5, 5][i]!;
     mesh.onBeforeRender = (renderer, _scene, camera) => {
       const height = renderer.getRenderTarget()?.height ?? renderer.getDrawingBufferSize(drawingSize).y;
       uniforms.pixelAngle.value = 2 / (camera.projectionMatrix.elements[5]! * height);
@@ -494,7 +582,17 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
       }
       show(meshes[0], sheet, sheets.buffer, shown);
       show(meshes[2], spray, sprays.buffer, shown);
-      show(meshes[3], drip, drips.buffer, dripCount);
+      show(meshes[3]!, drip, drips.buffer, dripCount);
+      const wet = Math.min(fx.wet.length, MAX_WET);
+      for (let i = 0; i < wet; i++) {
+        const body = fx.wet[i]!;
+        const x = body.x - origin.x;
+        const z = body.z - origin.z;
+        streams.array.set([x, body.y, z, fx.time % 600, body.length, body.amount, body.yaw, body.pitch, body.vx, body.vy, body.vz, 0], i * 12);
+        lighting.wetBody.value[i]!.set(x, body.y, z, body.length);
+      }
+      lighting.wetAmount.value.set(wet > 0 ? fx.wet[0]!.amount : 0, wet > 1 ? fx.wet[1]!.amount : 0);
+      show(meshes[4]!, stream, streams.buffer, wet);
     },
   };
 }
