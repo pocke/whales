@@ -24,15 +24,17 @@ export function createBedtime(
   actions: BedtimeActions,
 ) {
   const sleep = createSleep();
-  /** 選んだが、まだ眠り始めていない長さと、選んだ時刻 */
+  /** 選んだが、まだ眠り始めていない長さと、選んだ時刻。眠り始める前に押されたら hurried */
   let chosen: { hours: number; at: number; hurried: boolean } | null = null;
   let startedAt = 0;
+  const notice = document.getElementById('sleep-notice')!;
   let distance = 0;
 
   const view = createSleepView({
     start(hours) {
       chosen = { hours, at: world.clock.hour, hurried: false };
       startedAt = performance.now();
+      notice.hidden = false;
       actions.dispatch('sleep');
     },
     cancel: () => actions.dispatch('back'),
@@ -48,6 +50,7 @@ export function createBedtime(
 
   const interrupt = () => {
     if (actions.screen() !== 'sleeping') return;
+    notice.hidden = true;
     if (chosen) chosen.hurried = true;
     else wake(sleep, world.clock);
   };

@@ -3,6 +3,8 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CLOUD_FADE, createRebuildCheck } from '../sim/cloudMaps';
 import { asFloats } from '../sim/cloudBake';
 import { cloudSpaceOffset } from '../sim/clouds';
+import { createPuffCuller } from '../sim/puffCull';
+import type { PuffInstances } from '../sim/puffInstances';
 import type { World } from '../sim/world';
 import { BAKE_WAIT, cloudBaker } from './cloudBaker';
 import { COMMON } from './glsl';
@@ -27,6 +29,8 @@ export interface CloudsView {
   warmUp?(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera): Promise<void>;
   update(world: World): void;
   prepare(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera): void;
+  /** 描かない間は持たなくてよいバッファを手放す */
+  release?(): void;
   composite?(
     renderer: THREE.WebGLRenderer,
     camera: THREE.PerspectiveCamera,
@@ -37,6 +41,9 @@ export interface CloudsView {
 export function createClouds(lighting: Lighting, style: StyleId, overlay: Overlay | null = null): CloudsView {
   return style === 'realistic' ? createRealisticClouds(lighting, overlay) : createMeshClouds(lighting, style);
 }
+
+/** lumpySphere の 2 つの波を足した値の上限 */
+const LUMP_PEAK = 1.5;
 
 /** 球をでこぼこにする。形は起動時に決め、頂点シェーダーではノイズを計算しない */
 function lumpySphere(detail: number, lumpiness: number) {
@@ -192,9 +199,11 @@ function createLayer(lighting: Lighting, style: StyleId, detail: number, lumpine
     });
   }
   const mesh = new THREE.InstancedMesh(geometry, material, capacity);
+  // 球は 1 つの mesh にまとめているので、視界の外の球は three.js ではなく culler が除く
   mesh.frustumCulled = false;
   mesh.count = 0;
-  return { mesh, cloud, height, capacity };
+  const reach = 1 + LUMP_PEAK * lumpiness;
+  return { mesh, cloud, height, capacity, culler: createPuffCuller(reach), puffs: null as PuffInstances | null };
 }
 
 function createMeshClouds(lighting: Lighting, style: StyleId): CloudsView {
@@ -215,18 +224,39 @@ function createMeshClouds(lighting: Lighting, style: StyleId): CloudsView {
   let world: World;
 
   function fill(layer: typeof near, [matrices, clouds, heights]: Float32Array<ArrayBuffer>[]) {
-    const count = heights!.length;
-    layer.mesh.count = count;
-    for (const [attribute, values] of [
-      [layer.mesh.instanceMatrix, matrices!],
-      [layer.cloud, clouds!],
-      [layer.height, heights!],
-    ] as const) {
-      attribute.array.set(values);
-      // 使っている分だけを送る
-      attribute.clearUpdateRanges();
-      attribute.addUpdateRange(0, values.length);
-      attribute.needsUpdate = true;
+    layer.puffs = { matrices: matrices!, clouds: clouds!, heights: heights! };
+  }
+
+  const frustum = new THREE.Frustum();
+  const projection = new THREE.Matrix4();
+  const eye = new THREE.Vector3();
+  const ahead = new THREE.Vector3();
+  const up = new THREE.Vector3();
+
+  function cull(camera: THREE.PerspectiveCamera) {
+    projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(object.matrixWorld);
+    frustum.setFromProjectionMatrix(projection, camera.coordinateSystem, camera.reversedDepth);
+    // 左右と上下の面だけを使う。手前と奥は雲の配る範囲が決めている
+    const planes = frustum.planes.slice(0, 4).map((p) => ({ x: p.normal.x, y: p.normal.y, z: p.normal.z, w: p.constant }));
+    eye.setFromMatrixPosition(camera.matrixWorld).sub(object.position);
+    camera.getWorldDirection(ahead);
+    up.setFromMatrixColumn(camera.matrixWorld, 1);
+    const [e0, , , , , e5, , , e8, e9] = camera.projectionMatrix.elements;
+    const lens = [e0!, e5!, e8!, e9!];
+    for (const { mesh, cloud, height, culler, puffs } of [near, far]) {
+      if (!puffs) continue;
+      const out = { matrices: mesh.instanceMatrix.array as Float32Array<ArrayBuffer>, clouds: cloud.array as Float32Array<ArrayBuffer>, heights: height.array as Float32Array<ArrayBuffer> };
+      const count = culler.cull(puffs, out, { planes, eye, ahead, up, lens });
+      if (count === null) continue;
+      mesh.count = count;
+      // 長さ 0 の範囲は、WebGL2 では配列の終わりまでを意味する
+      if (count === 0) continue;
+      for (const attribute of [mesh.instanceMatrix, cloud, height]) {
+        // 使っている分だけを送る
+        attribute.clearUpdateRanges();
+        attribute.addUpdateRange(0, count * attribute.itemSize);
+        attribute.needsUpdate = true;
+      }
     }
   }
 
@@ -248,7 +278,7 @@ function createMeshClouds(lighting: Lighting, style: StyleId): CloudsView {
     );
   }
 
-  function arrange(camera: THREE.Camera) {
+  function arrange(camera: THREE.PerspectiveCamera) {
     const offset = cloudSpaceOffset(world.origin, world.clock.weatherSeconds);
     const x = camera.position.x + offset.x;
     const y = camera.position.y;
@@ -256,6 +286,7 @@ function createMeshClouds(lighting: Lighting, style: StyleId): CloudsView {
     sort(x, y, z);
     object.position.set(anchor.x - offset.x, 0, anchor.z - offset.z);
     object.updateMatrixWorld();
+    cull(camera);
   }
 
   return {

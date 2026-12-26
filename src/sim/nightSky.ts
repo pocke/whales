@@ -174,7 +174,9 @@ export function stepNightSky(sky: NightSky, dt: number, { weatherSeconds, darkne
   const target = Math.max(natural, sky.summoned.left > 0 ? sky.summoned.strength : 0) * darkness * clearness;
   const gap = target - sky.aurora;
   const share = dt / AURORA_RISE;
-  sky.aurora = Math.abs(gap) <= share ? target : sky.aurora + Math.sign(gap) * share;
+  const aurora = Math.abs(gap) <= share ? target : sky.aurora + Math.sign(gap) * share;
+  // 時刻を早送りすると、消えきる前に朝になる
+  sky.aurora = Math.min(aurora, darkness);
 
   for (const point of sky.trail) point.age += dt;
   sky.trail = sky.trail.filter((point) => point.age < TRAIL_LIFE);

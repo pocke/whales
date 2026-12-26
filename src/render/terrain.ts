@@ -4,6 +4,7 @@ import { chunkSize, SAMPLES, TEXELS } from '../sim/terrainChunk';
 import { crestHeight, PATTERN_PERIOD, setSwell, swellFor } from '../sim/terrainWaves';
 import { MAX_LEVEL } from '../sim/terrainLod';
 import type { World } from '../sim/world';
+import { forestSource } from './forestSource';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
 import { createRealisticSea, type SeaQuality } from './realisticSea';
@@ -133,6 +134,22 @@ ${COMMON}
 uniform sampler2DArray heightMap;
 uniform sampler2D detailMap;
 uniform vec2 patternOffset;
+uniform sampler2D canopyMap;
+uniform vec3 canopyFrame;
+
+/** 木の影の色。地面の色に掛ける */
+const vec3 TREE_SHADE = STYLE == 0 ? vec3(.62, .62, .82) : STYLE == 1 ? vec3(.55, .5, .8) : STYLE == 2 ? vec3(.55, .6, .9) : vec3(.42, .46, .5);
+
+/** 木が地面に落とす影と、樹冠の下の暗さ (0〜1) */
+float treeShade(vec3 p, float lit) {
+  vec2 uv = (p.xz - canopyFrame.xy) * canopyFrame.z;
+  // 影は樹冠の高さ (約 8m) の分だけ、太陽と反対へ伸びる
+  vec2 thrown = uv + sunDir.xz / max(sunDir.y, .35) * 8. * canopyFrame.z;
+  // 地図は 128 m 動くまで描き直さないので、縁のぼかしは地図でなくカメラからの距離で決める。
+  // 地図の中心から測ると、描き直すたびに影の届く所が跳ぶ。350 m までは、どの向きも地図に収まる
+  float inside = 1. - smoothstep(280., 350., distance(p.xz, cameraPosition.xz));
+  return max(textureLod(canopyMap, uv, 0.).r * .65, textureLod(canopyMap, thrown, 0.).r * lit) * inside * step(0., p.y);
+}
 #if STYLE == 0
 uniform float seaDarkness;
 #endif
@@ -236,12 +253,11 @@ void main() {
   vec3 broad = vec3(vCoarseNormal.x, sqrt(max(0., 1. - dot(vCoarseNormal, vCoarseNormal))), vCoarseNormal.y);
   n = normalize(mix(n, broad, .75));
   sl = n.y;
-  float woods = moisture + (texture(detailMap, p / 8192.).r - .5) * .35;
-#else
+#endif
+  // 森の範囲は、木を生やす sim/forest.ts の soil と同じ式
   float woods = moisture + (nz - .5) * .3;
 #if STYLE == 1
   woods += (jitter - .5) * .14;
-#endif
 #endif
   vec3 color = mix(grass, forest, smoothstep(.5 - edge, .5 + edge, woods));
 #if STYLE == 2
@@ -278,7 +294,8 @@ void main() {
 #if STYLE == 0
   // 森は、上が明るく下に影の付いた丸い木を並べて描く
   float wooded = smoothstep(.5 - edge, .5 + edge, woods) * smoothstep(12., 30., h) * (1. - smoothstep(520., 700., h));
-  float grove = (1. - smoothstep(1800., 3200., dist)) * wooded;
+  // 近くは立体の木があるので、描いた木は遠くだけ
+  float grove = smoothstep(500., 1200., dist) * (1. - smoothstep(1800., 3200., dist)) * wooded;
   if (grove > 0.) {
     vec2 q = p / 32.;
     q.x += .5 * mod(floor(q.y), 2.);
@@ -349,6 +366,7 @@ void main() {
   color *= sunColor * l * lit * (STYLE == 3 ? 1. : .85) + ambientColor * (.55 + .45 * shadingNormal.y);
 #endif
   color *= 1. + glimmer * 2.2 * clamp(shadingNormal.y, 0., 1.);
+  color *= mix(vec3(1.), TREE_SHADE, treeShade(vWorld, lit));
 #if STYLE == 1
   // LOD が替わるところでもやの濃さが跳ばないように、粗い面の中心へ寄せる
   vec3 hazy = applyFog(color, vWorld, mix(faceAt, vec3(coarseP.x - patternOffset.x, faceAt.y, coarseP.y - patternOffset.y), morph));
@@ -410,7 +428,7 @@ function createLand(source: TerrainSource, origin: World['origin'], uniforms: Te
       chunkGrid(TEXELS / stride, true),
       shader({
         defines: styleDefines(style),
-        uniforms: { ...uniforms, meshStride: { value: meshStride } },
+        uniforms: { ...uniforms, ...forestSource(source).canopy, meshStride: { value: meshStride } },
         vertexShader,
         fragmentShader,
       }),
