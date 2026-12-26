@@ -369,6 +369,34 @@ describe('dash', () => {
     expect(whale.speed).toBeLessThan(CRUISE_SPEED + 3);
   });
 
+  it.each([
+    [500, 0],
+    [19, 0],
+    [16, 0],
+    [10, 0],
+    [6, 0],
+    [16, 1],
+  ])('does not snap the body over on landing in water %d m deep (climb %d)', (depth, climb) => {
+    const floor = () => -depth;
+    for (const length of [5, 14, 26]) {
+      for (const speed of [8, 14, 30]) {
+        const whale = createWhale(1);
+        whale.bodyLength = length;
+        whale.speed = speed;
+        const launch = 10 + speed / 2;
+        whale.pitch = Math.atan2(launch, speed);
+        whale.leap = { x: speed, y: launch, z: 0, launch };
+        let jolt = 0;
+        let before = bodyPitch(whale);
+        run(whale, { climb }, 6, 1 / 60, () => {
+          jolt = Math.max(jolt, Math.abs(bodyPitch(whale) - before));
+          before = bodyPitch(whale);
+        }, floor);
+        expect(jolt).toBeLessThan(0.07);
+      }
+    }
+  });
+
   it.each([1, 2, 3])('does not run into mountains or the sea floor (world %i)', (seed) => {
     const terrain = createTerrain(seed);
     const floor = (x: number, z: number) => terrain.height(x, z);

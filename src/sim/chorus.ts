@@ -69,6 +69,8 @@ interface Pending {
   kind: Sound['kind'];
   /** 呼ばれた返事ではなく、群れに迎えた合図 */
   greeting?: boolean;
+  /** 歌い終わりを待って返す声。輪と弧は出し、群れはもう呼び寄せてある */
+  late?: boolean;
 }
 
 export interface Chorus {
@@ -244,8 +246,11 @@ function utter(chorus: Chorus, herd: Herd, around: Surroundings, pending: Pendin
   const free = (whale: Npc) => !isSinging(chorus, herd, whale) && (kind !== 'song' || !isCalling(chorus, herd, whale));
   const npc = free(pending.npc) ? pending.npc : pod.whales.find(free);
   if (!npc) {
-    // 歌っている最中は声を返さないので、輪と方向の弧、同じ種の群れの呼び寄せだけをする
-    if (toPlayer && kind === 'reply' && !greeting) respond(chorus, herd, around, pending, pending.npc);
+    // 歌っている最中は声を返せないので、先に輪と方向の弧、同じ種の群れの呼び寄せをして、声は歌い終えた 1 頭が後で返す
+    if (toPlayer && kind === 'reply' && !greeting) {
+      respond(chorus, herd, around, pending, pending.npc);
+      replyLater(chorus, pod);
+    } else if (pending.late) replyLater(chorus, pod);
     return;
   }
   const sound: Sound = { species: pod.species, kind, position: copy(npc.position), seed: voiceSeed(npc), follow: npc.position };
@@ -258,6 +263,15 @@ function utter(chorus: Chorus, herd: Herd, around: Surroundings, pending: Pendin
   chorus.sounds.push(sound);
   if (toPlayer) respond(chorus, herd, around, pending, npc);
   else addRing(chorus, 'distant', herd.time, npc.position, npc.individual.length, npc.position);
+}
+
+function replyLater(chorus: Chorus, pod: Pod): void {
+  if (chorus.pending.some((p) => p.late && p.pod === pod)) return;
+  const end = (npc: Npc) => chorus.singing.get(npc) ?? 0;
+  const npc = pod.whales.reduce((soonest, other) => (end(other) < end(soonest) ? other : soonest));
+  const at = end(npc) + between(chorus, VOICES[pod.species].think);
+  // greeting にすると、呼び直しを止めず、群れを呼び寄せ直しもしない
+  chorus.pending.push({ at, npc, pod, toPlayer: true, kind: 'reply', greeting: true, late: true });
 }
 
 function sing(chorus: Chorus, herd: Herd, npc: Npc): void {
@@ -303,7 +317,10 @@ export function stepChorus(chorus: Chorus, herd: Herd, around: Surroundings, dt:
     const pending = chorus.pending[i];
     if (herd.time < pending.at) continue;
     chorus.pending.splice(i, 1);
-    if (herd.pods.includes(pending.pod) && !pending.pod.leaving) utter(chorus, herd, around, pending);
+    const { pod, late } = pending;
+    // 歌の長さだけ待つ間に、声が届かない所まで離れていることがある
+    if (late && distanceTo(pending.npc.position, around.player) > VOICES[pod.species].range) continue;
+    if (herd.pods.includes(pod) && !pod.leaving) utter(chorus, herd, around, pending);
   }
   greet(chorus, herd, around);
   converse(chorus, herd, around);

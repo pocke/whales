@@ -8,7 +8,7 @@ import { createHerd, createPod, createSurroundings, isHidden, MAX_WHALES, observ
 import { wrapAngle } from './math';
 import { COMPANIONS, createSleep, startSleep, wake } from './sleep';
 import { steerSleepCamera } from './sleepCamera';
-import { gatherSleepers, rehearse } from './sleepCompany';
+import { eyeAfterWaking, gatherSleepers, rehearse } from './sleepCompany';
 import { createClock } from './time';
 import { createWorld } from './world';
 
@@ -353,6 +353,25 @@ describe.each(['orca', 'sperm'] as const)('%s company in harder places', (specie
     expect(hits).toEqual([]);
   });
 
+  it('does not pass through the camera swinging round from behind when woken early', () => {
+    const hits: string[] = [];
+    for (const look of [Math.PI, -1.57]) {
+      for (const seconds of [3, 3.5, 4, 4.5, 5, 5.5, 6]) {
+        for (const seed of [1, 2, 3, 4, 5, 6]) {
+          const { around, sleep, whales, run } = scene({ species, look, seed });
+          run(seconds);
+          wake(sleep, createClock());
+          let nearest = Infinity;
+          run(8, () => {
+            for (const npc of whales()) nearest = Math.min(nearest, fromBody(around.view, npc));
+          });
+          if (nearest < length * 0.3) hits.push(`look ${look} ${seconds}s seed ${seed}: ${(nearest / length).toFixed(2)}`);
+        }
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+
   it('does not pass through the camera when woken under water after a full sleep', () => {
     const hits: string[] = [];
     for (const degrees of [150, 165, 180]) {
@@ -393,6 +412,85 @@ describe.each(['orca', 'sperm'] as const)('%s company in harder places', (specie
       }
     }
     expect(slid).toEqual([]);
+  });
+
+  it('turns back without sliding sideways when one nearby is ahead', () => {
+    const slid: string[] = [];
+    for (const degrees of [-75, -45, -15, 15, 45, 75]) {
+      for (const far of [2, 5]) {
+        for (const heading of [0, Math.PI]) {
+          const { herd, sleep, whales, run } = scene({ species });
+          const angle = (degrees * Math.PI) / 180;
+          const at = { x: Math.cos(angle) * far * length, y: 100, z: Math.sin(angle) * far * length };
+          createPod(herd, individualOf(species, 20), at, heading);
+          const npc = whales()[0]!;
+          let last: Vec3 | undefined;
+          let time = 0;
+          run(14, () => {
+            if (last) {
+              const dx = npc.position.x - last.x;
+              const dz = npc.position.z - last.z;
+              const off = Math.abs(wrapAngle(Math.atan2(dz, dx) - npc.yaw));
+              if (Math.hypot(dx, dz) > 5 * DT && off > 0.7) time += DT;
+            }
+            last = { ...npc.position };
+          });
+          const rest = sleep.company!.get(npc.individual)!.rest;
+          if (time > 0.35 || rest < 0.5) slid.push(`${degrees} ${far}L ${heading}: ${time.toFixed(2)}s rest ${rest.toFixed(1)}`);
+        }
+      }
+    }
+    expect(slid).toEqual([]);
+  });
+
+  it('gets to its place from whichever way it was heading', () => {
+    const stuck: string[] = [];
+    for (const degrees of [-165, -30, 0, 30, 165]) {
+      for (const far of [1.5, 2, 4]) {
+        for (const [heading, count] of [[Math.PI / 2, 1], [-Math.PI / 2, 1], [Math.PI / 2, 2], [-Math.PI / 2, 2]] as const) {
+          const { herd, sleep, whales, run } = scene({ species });
+          for (let i = 0; i < count; i++) {
+            const angle = (degrees * Math.PI) / 180 + i * 0.5;
+            const at = { x: Math.cos(angle) * far * length, y: 100, z: Math.sin(angle) * far * length };
+            createPod(herd, individualOf(species, 20 + i), at, heading);
+          }
+          const near = whales().slice();
+          run(14);
+          if (near.some((npc) => sleep.company!.get(npc.individual)!.rest < 0.5)) stuck.push(`${degrees} ${far}L ${heading.toFixed(2)} x${count}`);
+        }
+      }
+    }
+    expect(stuck).toEqual([]);
+  });
+
+  it('does not wag from side to side on its way to its place', () => {
+    const wagged: string[] = [];
+    for (const [degrees, far, heading] of [[-135, 3, -Math.PI / 2], [135, 1.5, 0]] as const) {
+      const { herd, whales, run } = scene({ species });
+      for (let i = 0; i < 2; i++) {
+        const angle = (degrees * Math.PI) / 180 + i * 0.5;
+        const at = { x: Math.cos(angle) * far * length, y: 100, z: Math.sin(angle) * far * length };
+        createPod(herd, individualOf(species, 20 + i), at, heading);
+      }
+      const near = whales().slice();
+      const turning = new Map<Npc, { way: number; flips: number[] }>();
+      let time = 0;
+      run(14, () => {
+        time += DT;
+        for (const npc of near) {
+          const state = turning.get(npc) ?? { way: 0, flips: [] };
+          turning.set(npc, state);
+          const way = Math.abs(npc.yawRate) > 0.3 ? Math.sign(npc.yawRate) : 0;
+          if (way !== 0 && state.way !== 0 && way !== state.way) state.flips.push(time);
+          if (way !== 0) state.way = way;
+        }
+      });
+      for (const { flips } of turning.values()) {
+        const most = Math.max(0, ...flips.map((at) => flips.filter((t) => t >= at && t < at + 1).length));
+        if (most > 3) wagged.push(`${degrees} ${far}L: ${most} flips in a second`);
+      }
+    }
+    expect(wagged).toEqual([]);
   });
 
   it('brings the whole company whichever way the camera looks', () => {
@@ -461,6 +559,20 @@ describe.each(['orca', 'sperm'] as const)('%s company in harder places', (specie
 });
 
 describe('gatherSleepers in corners', () => {
+  it.each([0, 1.57, Math.PI])('foresees where the camera goes on waking after looking %d rad aside', (look) => {
+    const { around, sleep, run } = scene({ look });
+    run(3);
+    const eye = () => ({ x: around.view.x - around.player.x, y: around.view.y - around.player.y, z: around.view.z - around.player.z });
+    const from = eye();
+    wake(sleep, createClock());
+    for (const time of [0.5, 1, 1.5]) {
+      run(0.5);
+      const seen = eye();
+      const foreseen = eyeAfterWaking(from, around, time);
+      expect(Math.abs(foreseen.y - seen.y), `${time}s`).toBeLessThan(5);
+    }
+  });
+
   it('tries out the way to leave over the same floor as the herd swims', () => {
     const { around, add } = scene({ y: -13 });
     const npc = add(2, 20, 30);
