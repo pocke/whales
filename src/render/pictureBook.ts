@@ -128,7 +128,7 @@ export function createPictureBook(
       rings.draw(hidesPlayer() ? ringsWithoutPlayer(chorus.rings) : chorus.rings, herd.time, state.origin, camera.position);
       sky.update(state, herd);
       clouds.update(state);
-      watercolor?.update(state);
+      watercolor?.update(state, list, own);
     },
   };
 }

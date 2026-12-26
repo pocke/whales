@@ -1,21 +1,18 @@
 // 水彩の画面全体の加工。半分の解像度で塗り面にまとめ、元の解像度で色溜まりと紙を重ねる
 import * as THREE from 'three';
-import { paperRepeat } from '../sim/paper';
+import { paperRepeat, PAPER_TILE } from '../sim/paper';
 import { rainAt } from '../sim/weather';
 import type { World } from '../sim/world';
+import { ANCHORED, ANCHOR_WRAP, createAnchor } from './anchored';
 import { BAKE_WAIT, cloudBaker } from './cloudBaker';
 import { FULL_SCREEN_VERTEX, fullScreenTriangle, shader } from './material';
 import { noiseTexture } from './noiseTexture';
+import type { WhaleInstance } from './whale';
 
 /** 塗り面を作る解像度の、画面に対する比 */
 const RESOLUTION = 0.5;
 const PAPER_SIZE = 512;
 const RETRY_DELAY = 30_000;
-/** これより奥は空とみなす。地形と海を描く 28km より先 */
-const SKY = 30000;
-/** 原点の移動で模様が動かないように、世界の座標はこの長さで折り返す。ノイズの周期はこれを割り切る 2 の冪にする */
-const WRAP = 32768;
-
 let paper: { texture: THREE.DataTexture; ready: Promise<void> } | null = null;
 
 /** 画風の切り替えのたびに作り直さないように、1 枚を使い回す。中身が届くまでは平らな紙 */
@@ -27,6 +24,8 @@ function paperTexture() {
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.generateMipmaps = true;
+  // 浅い角度で見る海面や地面で、紙の目がぼけて消えない
+  texture.anisotropy = 4;
   texture.needsUpdate = true;
   const ready = new Promise<void>((resolve) => {
     const request = () =>
@@ -45,56 +44,20 @@ function paperTexture() {
 }
 
 const COMMON = /* glsl */ `
-precision highp sampler3D;
-uniform sampler2D source, depthMap;
-uniform sampler3D noiseMap;
-/** x, y: 射影行列の拡大率, z, w: 画面の中心のずれ */
-uniform vec4 lens;
-uniform vec4 depthParams;
-uniform mat4 cameraMatrix;
-/** 原点の移動で模様が動かないように足す、折り返した原点の位置 */
-uniform vec3 originShift;
+precision highp float;
+${ANCHORED}
+uniform sampler2D source;
 /** x: 画面の幅 / 高さ, y: 画面の高さの画素数の逆数 */
 uniform vec2 shape;
 in vec2 vUv;
-
-float viewZ(vec2 uv) {
-  float d = textureLod(depthMap, uv, 0.).r;
-#ifdef USE_LOGARITHMIC_DEPTH_BUFFER
-  return exp2(d * depthParams.z) - 1.;
-#else
-  return depthParams.y / (d + depthParams.x);
-#endif
-}
-
-/**
- * 世界に貼り付いたノイズ。画面での模様の大きさが距離によらないように、距離の 2 の冪ごとに周期を選んで混ぜる。
- * 遠景より奥 (空) は向きだけで決める
- */
-vec4 anchored(vec2 uv, float z, float scale) {
-  vec3 ray = vec3((uv * 2. - 1. + lens.zw) / lens.xy, -1.);
-  vec3 world = mat3(cameraMatrix) * ray;
-  vec3 p;
-  if (z > ${SKY}.) {
-    z = 4096.;
-    p = normalize(world) * z;
-  } else {
-    p = cameraMatrix[3].xyz + originShift + world * z;
-  }
-  float level = log2(max(z, 8.));
-  float size = exp2(floor(level)) * scale;
-  // ミップ 0 で読むと、海面を浅く見る所や輪郭で折り返しが出て、泳ぐ間ちらつく
-  vec3 dx = dFdx(p) / size, dy = dFdy(p) / size;
-  return mix(textureGrad(noiseMap, p / size, dx, dy), textureGrad(noiseMap, p / (size * 2.), dx * .5, dy * .5), fract(level));
-}
 
 vec3 toDisplay(vec3 c) { return pow(clamp(c, 0., 1.), vec3(1. / 2.2)); }
 float luma(vec3 c) { return dot(c, vec3(.3, .6, .1)); }
 
 /** 明るさを数段にまとめて、顔料の色味を寄せる */
-vec3 flatWash(vec3 c, vec2 uv, float z, float ripple, float near) {
+vec3 flatWash(vec3 c, Surface s, float ripple, float near) {
   // 塗り面の境目と色味は、塗り面より大きなうねりで決める
-  vec4 hue = anchored(uv, z, 1.);
+  vec4 hue = anchoredNoise(s, 1.);
   float value = max(luma(c), .001);
   const float STEP = .17;
   float t = value / STEP + (hue.b - .5) * 1.1 * (1. - near * .7) + ripple * .25 - .5;
@@ -114,7 +77,8 @@ out vec4 outColor;
 
 void main() {
   float z = viewZ(vUv);
-  vec4 n = anchored(vUv, z, .25);
+  Surface s = surfaceAt(vUv, z);
+  vec4 n = anchoredNoise(s, .25);
   // 塗り面の外周を、紙の上で水が広がったように揺らす
   float near = 1. - smoothstep(60., 130., z);
   vec2 aspect = vec2(1. / shape.x, 1.) * min(shape.x, 1.);
@@ -141,7 +105,7 @@ void main() {
   }
   vec3 c = total > .001 ? toDisplay(sum.rgb / total) : toDisplay(textureLod(source, vUv, 0.).rgb);
 
-  outColor = vec4(flatWash(c, vUv, z, n.b - .5, near), log2(max(z, 1.)));
+  outColor = vec4(flatWash(c, s, n.b - .5, near), log2(max(z, 1.)));
 }`;
 
 const paintShader = /* glsl */ `
@@ -157,27 +121,45 @@ out vec4 outColor;
 
 const vec3 PAPER = vec3(.97, .95, .9);
 
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float hash(uvec3 c, uint salt) {
+  uint n = (c.x * 1597334677u) ^ (c.y * 3812015801u) ^ (c.z * 2798796415u) ^ (salt * 1979697957u);
+  n = (n ^ (n >> 15)) * 2246822519u;
+  n ^= n >> 13;
+  return float(n >> 8) / 16777215.;
+}
 
-/** 画面の升目ごとに、水滴が落ちて顔料を外へ押しやった跡 (バックラン) を置く。x: 縁, y: 内側 */
-vec2 backrun(vec2 p, float wobble) {
-  vec2 q = p * 6.;
-  vec2 cell = floor(q);
-  if (hash(cell + 7.) > .3) return vec2(0.);
-  vec2 c = fract(q) - .5 - (vec2(hash(cell), hash(cell + 3.)) - .5) * .4;
-  float r = (length(c) + wobble * .16) / (.14 + .2 * hash(cell + 11.));
+/** 空間の升目ごとの球が表面を切った所を、水滴が落ちて顔料を外へ押しやった跡 (バックラン) にする。x: 縁, y: 内側 */
+vec2 droplets(Surface s, float size, float wobble) {
+  vec3 q = (s.shift + s.p) / size;
+  // 折り返しの前後で、同じ升目が同じ値を引く
+  uvec3 cell = uvec3(ivec3(floor(q)) & (int(${ANCHOR_WRAP}. / size) - 1));
+  if (hash(cell, 1u) > .85) return vec2(0.);
+  vec3 c = fract(q) - .5 - (vec3(hash(cell, 2u), hash(cell, 3u), hash(cell, 4u)) - .5) * .2;
+  float r = (length(c) + wobble * .16) / (.22 + .18 * hash(cell, 5u));
   float rim = smoothstep(.72, .95, r) * (1. - smoothstep(.95, 1.08, r));
   return vec2(rim, 1. - smoothstep(.6, 1., r));
+}
+
+/** 画面での跡の大きさが距離によらないように、距離に合わせた 2 段の升目を混ぜる */
+vec2 backrun(Surface s, float wobble) {
+  float level = min(log2(max(s.dist, 8.) * screenSpan(min(shape.x, 1.) / 6.)), 14.);
+  float size = exp2(floor(level));
+  // 2 段を半々に重ねると跡が薄くなるので、入れ替わりは段の中ほどの短い間にする
+  return mix(droplets(s, size, wobble), droplets(s, size * 2., wobble), smoothstep(.35, .65, fract(level)));
 }
 
 void main() {
   vec4 src = texture(source, vUv);
   float z = viewZ(vUv);
   float near = 1. - smoothstep(60., 130., z);
-  vec4 fine = anchored(vUv, z, .0625);
+  Surface s = surfaceAt(vUv, z);
+  vec4 fine = anchoredNoise(s, .0625);
   vec2 aspect = vec2(1. / shape.x, 1.) * min(shape.x, 1.);
+  // 紙の目は表面に貼る。画面に固定すると、泳いだり見回したりする間、汚れたガラス越しに見える
+  vec2 tooth = anchoredTexture(paperMap, s, ${PAPER_TILE} * min(shape.x, 1.)).rg;
+  // 塗り残した縁だけは絵の縁なので、画面の紙を読む
   vec2 sheet = vUv * paperScale;
-  vec2 tooth = texture(paperMap, sheet).rg;
+  float margin = texture(paperMap, sheet).r;
   // 輪郭が紙の目に沿って少し震える
   vec2 wobble = ((fine.rg - .5) * .006 * (1. - near * .8) + (tooth - .5) * .0022) * aspect;
   vec2 uv = vUv + wobble;
@@ -190,7 +172,7 @@ void main() {
   float reserve = 0., pool = 0.;
   vec3 color;
   if (light) {
-    color = flatWash(raw, vUv, z, fine.b - .5, near);
+    color = flatWash(raw, s, fine.b - .5, near);
   } else {
     vec4 wash = textureLod(washMap, uv, 0.);
     // 色溜まりの線の太さは、ところによって変わる
@@ -223,7 +205,7 @@ void main() {
   // 手前は絵の具がたっぷり、遠くは水で薄める
   density += .3 * near - .3 * smoothstep(10., 14.5, range) * (1. - smoothstep(14.8, 15.2, range));
   if (rain > 0.) {
-    vec2 mark = backrun(vUv * vec2(shape.x, 1.), tooth.r - .5);
+    vec2 mark = backrun(s, tooth.r - .5);
     density += (mark.x * .4 - mark.y * .35) * rain;
   }
   color = max(color - (color - color * color) * (density - 1.), 0.);
@@ -239,11 +221,11 @@ void main() {
   vec2 whole = vec2(shape.x, 1.) / min(shape.x, 1.);
   float edge = min(min(pixel.x, whole.x - pixel.x), min(pixel.y, whole.y - pixel.y));
   float ragged = texture(paperMap, sheet * .11).r * .6 + texture(paperMap, sheet * .04 + .37).r * .4;
-  float inset = edge - .002 - ragged * .022 - (tooth.r - .5) * .006;
+  float inset = edge - .002 - ragged * .022 - (margin - .5) * .006;
   float aa = shape.y * 1.5;
   float painted = smoothstep(-aa, aa, inset);
   color = mix(color, color - (color - color * color) * .7, (1. - smoothstep(0., .012, inset)) * painted);
-  color = mix(PAPER * (1. + (tooth.r - .5) * .09), color, painted);
+  color = mix(PAPER * (1. + (margin - .5) * .09), color, painted);
 
   // 裂け目の合成が alpha を被覆率として割るので、色にも掛けて返す
   outColor = vec4(pow(color, vec3(2.2)) * coverage, coverage);
@@ -254,14 +236,11 @@ export function createWatercolor(quality: () => { readonly light: boolean } = ()
   const createTarget = () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
   const wash = createTarget();
   const output = createTarget();
+  const anchor = createAnchor();
   const shared = {
+    ...anchor.uniforms,
     source: { value: null as THREE.Texture | null },
-    depthMap: { value: null as THREE.Texture | null },
     noiseMap: { value: noiseTexture() },
-    lens: { value: new THREE.Vector4() },
-    depthParams: { value: new THREE.Vector4() },
-    cameraMatrix: { value: new THREE.Matrix4() },
-    originShift: { value: new THREE.Vector3() },
     shape: { value: new THREE.Vector2(1, 1) },
   };
   const paint = {
@@ -279,10 +258,12 @@ export function createWatercolor(quality: () => { readonly light: boolean } = ()
   const painting = pass({ ...shared, ...paint }, paintShader);
   const screen = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   let world: World | null = null;
+  let whales: { list: readonly WhaleInstance[]; own: WhaleInstance } | null = null;
 
   return {
-    update(state: World) {
+    update(state: World, list: readonly WhaleInstance[], own: WhaleInstance) {
       world = state;
+      whales = { list, own };
     },
     /** 切り替えの用意が延びないように、アニメーションフレームは待たない。最初の描画は裂け目の用意が通す */
     async warmUp(renderer: THREE.WebGLRenderer) {
@@ -299,18 +280,15 @@ export function createWatercolor(quality: () => { readonly light: boolean } = ()
     composite(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, source: THREE.WebGLRenderTarget) {
       const { width, height } = source;
       output.setSize(width, height);
-      const p = camera.projectionMatrix.elements;
+      anchor.setView(camera, source);
+      if (whales) anchor.setBodies(whales.list, whales.own, camera.position, false);
       shared.source.value = source.texture;
-      shared.depthMap.value = source.depthTexture;
-      shared.lens.value.set(p[0]!, p[5]!, p[8]!, p[9]!);
-      shared.depthParams.value.set(p[10]!, p[14]!, Math.log2(camera.far + 1), 0);
-      shared.cameraMatrix.value.copy(camera.matrixWorld);
       shared.shape.value.set(width / height, 1 / height);
       const repeat = paperRepeat(width, height);
       paint.paperScale.value.set(repeat.x, repeat.y);
       if (world) {
         const { origin, weather } = world;
-        shared.originShift.value.set(origin.x % WRAP, 0, origin.z % WRAP);
+        anchor.setOrigin(origin);
         paint.rain.value = rainAt(weather.rain, camera.position.y);
       }
       const { light } = quality();
