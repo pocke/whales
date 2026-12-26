@@ -236,6 +236,53 @@ test('closes only the open list of hours, then the screen, by pressing outside',
   await shown(page, 'playing');
 });
 
+for (const [way, close] of [
+  ['Escape', (page: Page) => page.keyboard.press('Escape')],
+  ['Enter', (page: Page) => page.keyboard.press('Enter')],
+  ['a second press', (page: Page) => page.locator('#sleep-hours').click()],
+] as const) {
+  test(`closes the bedtime screen by one press outside after the list was closed by ${way}`, async ({ page }) => {
+    await open(page);
+    await page.locator('#start').click();
+    await shown(page, 'playing');
+    await page.keyboard.press('KeyN');
+    await shown(page, 'bed');
+    await page.waitForTimeout(400);
+    await page.locator('#sleep-hours').click();
+    await page.waitForTimeout(400);
+    await close(page);
+    await page.waitForTimeout(400);
+    await shown(page, 'bed');
+    await page.mouse.click(8, 8);
+    await shown(page, 'playing');
+  });
+}
+
+test('drops the second press outside even when it is held for long', async ({ page }) => {
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await page.keyboard.press('Escape');
+  await shown(page, 'menu');
+  await page.locator('#menu-select').click();
+  await shown(page, 'select');
+  await page.waitForTimeout(400);
+  await page.evaluate(async () => {
+    const press = (type: string, id: string, timeStamp: number) => {
+      const event = new (type === 'click' ? MouseEvent : PointerEvent)(type, { bubbles: true, cancelable: true, detail: 1 });
+      Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+      document.getElementById(id)!.dispatchEvent(event);
+    };
+    const now = performance.now();
+    press('pointerdown', 'view', now);
+    press('click', 'view', now + 50);
+    press('pointerdown', 'to-title', now + 150);
+    press('click', 'to-title', now + 900);
+  });
+  await page.waitForTimeout(300);
+  await shown(page, 'menu');
+});
+
 test('stays in the photo mode when the picture is pressed', async ({ page }) => {
   await open(page);
   await page.locator('#start').click();
