@@ -1,10 +1,10 @@
+import { cloudSpaceOffset } from './clouds';
 import type { SpeciesId } from '../whale/species';
 import { CRUISE_SPEED, MIN_SPEED, type Controls, type FloorHeight, type Vec3 } from './flight';
 import { PLAYER_BODY, poseAt, startGesture, type Gesture, type Gestures, type Pose } from './gesture';
 import type { Npc } from './herd';
 import { approach, clamp, smoothstep } from './math';
 import { LEAP_GRAVITY } from './water';
-import { cloudSpaceOffset } from './clouds';
 import { cloudDensityAt, type World } from './world';
 
 /** 0 から立ち上がって rise で 1 になり、fall から 1 に向けて 0 へ戻る */
@@ -57,6 +57,8 @@ interface Held {
   x: number;
   y: number;
   z: number;
+  /** 見回している間に下へ向けようとした量の合計 */
+  lowered: number;
 }
 
 export interface SeaMoves {
@@ -69,6 +71,8 @@ export interface SeaMoves {
   armed: boolean;
   /** この時刻を過ぎて下の操作が無ければ、潜る向きを水平へ戻す */
   levelAt: number | null;
+  /** 尾を上げ終えたときに向けた、潜る向き */
+  diveAim: number;
   /** 次の仕草を始められる時刻 */
   ready: number;
   twisted: boolean;
@@ -81,6 +85,7 @@ export const createSeaMoves = (): SeaMoves => ({
   held: null,
   armed: true,
   levelAt: null,
+  diveAim: 0,
   ready: 0,
   twisted: false,
   inCloud: false,
@@ -112,7 +117,7 @@ export interface MoveContext {
 function atSurface(world: World, ground: FloorHeight, length: number) {
   const { x, y, z } = world.whale.position;
   // 頭から立てて潜る深さが要る
-  if (y > -4 && y < 3) return ground(x, z) < -Math.max(12, length);
+  if (y > -6 && y < 3) return ground(x, z) < -Math.max(12, length);
   if (y < 100) return false;
   return cloudDensityAt(world, { x, y: y - 4, z }) > 0.3 && cloudDensityAt(world, { x, y: y + 8, z }) < 0.1;
 }
@@ -142,7 +147,7 @@ export function stepSeaMoves(
   }
   const lead = whale.targetYaw - whale.yaw;
   const turn = controls.turn || (Math.abs(lead) > LEAD ? Math.sign(lead) : 0);
-  const side = turn < 0 || whale.yawRate < 0 ? -1 : 1;
+  const side = (turn || whale.yawRate) < 0 ? -1 : 1;
   const free = !playing(gestures, PLAYER_BODY, time);
 
   if (!whale.leap) moves.twisted = false;
@@ -165,9 +170,13 @@ export function stepSeaMoves(
 
   const down = controls.climb < 0 || whale.targetPitch < -0.7;
   if (!down) moves.armed = true;
-  if (moves.levelAt !== null && time >= moves.levelAt && controls.climb >= 0) {
-    moves.levelAt = null;
-    whale.targetPitch = Math.max(whale.targetPitch, 0);
+  if (moves.levelAt !== null) {
+    // 自分で向きを変えたら、水平へは戻さない
+    if (whale.targetPitch !== moves.diveAim) moves.levelAt = null;
+    else if (time >= moves.levelAt && controls.climb >= 0) {
+      moves.levelAt = null;
+      whale.targetPitch = Math.max(whale.targetPitch, 0);
+    }
   }
 
   // 通り過ぎるだけ (空から降りる途中など) では、水面に落ち着いたことにしない
@@ -191,6 +200,7 @@ export function stepSeaMoves(
     // 雲の上では、始めた高さに留まる
     y: y < 3 ? -0.5 : y,
     z: z + anchor.z,
+    lowered: 0,
   };
   startGesture(gestures, PLAYER_BODY, gesture, time);
 }
@@ -217,10 +227,12 @@ function hold(
   // 特技に差し替えられたり、種を替えて消されたりした
   if (gestures.get(PLAYER_BODY)?.gesture !== held.gesture) return release(moves, time);
   const raising = held.kind === 'fluke';
+  // 向きは毎フレーム水平へ戻すので、ゆっくり下げる操作は足し合わせて見る
+  held.lowered = Math.min(0, held.lowered + whale.targetPitch);
   const cancelled =
     !controls ||
     controls.throttle > 0 ||
-    (raising ? controls.climb > 0 : controls.climb !== 0 || whale.targetPitch < -0.25);
+    (raising ? controls.climb > 0 : controls.climb !== 0 || held.lowered < -0.25);
   if (cancelled) {
     startGesture(gestures, PLAYER_BODY, letGo(poseAt(gestures, PLAYER_BODY, time)), time - dt);
     return release(moves, time);
@@ -228,8 +240,11 @@ function hold(
   if (time - held.start >= held.gesture.duration * (raising ? FLUKE_HOLD : 1)) {
     if (raising) {
       moves.armed = false;
-      moves.levelAt = held.start + held.gesture.duration + 1;
-      whale.targetPitch = Math.min(whale.targetPitch, DIVE_PITCH);
+      // もっと深く向けている間は、自分で潜っているので戻さない
+      if (whale.targetPitch > DIVE_PITCH) {
+        moves.levelAt = held.start + held.gesture.duration + 1;
+        whale.targetPitch = moves.diveAim = DIVE_PITCH;
+      }
     }
     return release(moves, time);
   }
@@ -240,11 +255,11 @@ function hold(
   const anchor = anchorOffset(world, held.y);
   whale.position.x = held.x - anchor.x;
   whale.position.z = held.z - anchor.z;
-  whale.position.y = approach(whale.position.y, held.y, dt, 0.3);
+  whale.position.y = approach(whale.position.y, held.y, dt, 1);
   whale.pitch = 0;
   whale.lift = whale.avoid = whale.verticalSpeed = 0;
   whale.speed = approach(whale.speed, MIN_SPEED, dt, 0.5);
-  whale.targetPitch = 0;
+  if (!raising) whale.targetPitch = 0;
 }
 
 const FAVORITES: Record<SpeciesId, Array<'fluke' | 'spyhop' | 'twist'>> = {
