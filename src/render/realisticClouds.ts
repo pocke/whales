@@ -110,7 +110,8 @@ vec2 farCumulus(vec3 ro, vec3 rd, float distance, float base, float slice) {
   // CIRRUS.period の整数分の一で割ると、原点が移っても模様が動かない
   float tower = textureLod(noiseMap, vec3(q / ${CIRRUS.period / 2}., slice).xzy, 0.).a;
   vec4 bumps = textureLod(noiseMap, vec3(q.x, y * 1.6, q.y) / ${CIRRUS.period / 16}., 1.);
-  float top = base + smoothstep(.34, .72, tower) * 1100. + (bumps.a - .5) * 420.;
+  // 高さを平方根で立ち上げると、頭が尖らず丸い山になる
+  float top = base + sqrt(smoothstep(.34, .72, tower)) * 850. + (bumps.a - .5) * 500.;
   base += (bumps.g - .5) * 110.;
   float cover = smoothstep(0., 90., top - y) * smoothstep(-25., 35., y - base) * smoothstep(.34, .44, tower);
   return vec2(cover, clamp((y - base) / max(top - base, 1.), 0., 1.));
@@ -232,12 +233,14 @@ void main() {
   // 手前の壁から順に重ねる
   vec3 farColor = vec3(0.);
   float farAlpha = 0.;
-  if (rd.y > -.14 && rd.y < .14 && alpha < 1.) {
+  // 厚みの無い壁は、上や下向きの視線からは切り絵に見えるので、低い所から水平線を見るときだけ描く
+  float horizon = (1. - smoothstep(350., 1300., ro.y)) * smoothstep(-.02, .015, rd.y);
+  if (horizon > 0. && rd.y < .14 && alpha < 1.) {
     for (int i = 0; i < 2; i++) {
       float away = i == 0 ? 15000. : 24000.;
       if (clipDistance < away) break;
       vec2 cloudiness = farCumulus(ro, rd, away, i == 0 ? 750. : 900., i == 0 ? .37 : .81);
-      float cover = cloudiness.x * (i == 0 ? .92 : .8) * (1. - farAlpha) * (1. - alpha);
+      float cover = cloudiness.x * (i == 0 ? .92 : .8) * horizon * (1. - farAlpha) * (1. - alpha);
       if (cover <= 0.) continue;
       vec3 lit = sunColor * mix(.22, .62, cloudiness.y) * (.8 + .2 * phase) + ambientColor * mix(.45, 1., cloudiness.y);
       // 遠いほど空気の色に沈む
