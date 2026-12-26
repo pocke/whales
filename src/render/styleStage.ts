@@ -48,7 +48,7 @@ export interface StageOptions {
 export function createStyleStage(options: StageOptions) {
   const { renderer, createView, load, floor, onEvent, onChange } = options;
   const rift = createRift(options.initial);
-  const portal = createRiftPortal(renderer.depthMode === 'reversed');
+  const portal = createRiftPortal(renderer.depthMode === 'reversed', () => renderer.samples);
   // 一度使った画風の場面は残す。作り直すと、切り替えのたびにシェーダーのコンパイルが要る
   const views = new Map<StyleId, StyleView>();
   const viewOf = (style: StyleId) => {
@@ -80,6 +80,12 @@ export function createStyleStage(options: StageOptions) {
     return wanted(style);
   }
 
+  /** 切り替えないことになった画風の描画先は持ち続けない */
+  function drop(style: StyleId) {
+    const view = views.get(style);
+    if (view !== current) view?.release?.();
+  }
+
   /** 温めるのは 1 度に 1 つ。描画の状態を取り合わないようにする */
   function prepare(style: StyleId, world: World, herd: Herd) {
     preparing = style;
@@ -88,12 +94,14 @@ export function createStyleStage(options: StageOptions) {
       (completed) => {
         preparing = null;
         if (completed && rift.next === style) ready = style;
+        if (rift.next !== style) drop(style);
         if (!rift.next) portal.release();
       },
       (error: unknown) => {
         console.error(error);
         preparing = null;
         if (rift.next === style) cancelRift(rift);
+        drop(style);
         if (!rift.next) portal.release();
       },
     );
@@ -117,6 +125,7 @@ export function createStyleStage(options: StageOptions) {
     },
     requestStyle(style: StyleId) {
       requestStyle(rift, style);
+      if (ready !== null && ready !== rift.next) drop(ready);
       // 取りやめたら、奥の画風を持ち越さない。用意の途中なら、終わりに解放する
       if (rift.phase === 'idle') {
         ready = null;

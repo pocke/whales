@@ -81,6 +81,7 @@ function requestStyle(next: StyleId) {
   if (next !== shownStyle) leaveSharedView();
   shownStyle = next;
   riftHint(stage.rift.phase);
+  ui.showPreparing(stage.rift.phase === 'preparing');
   saveStyle(storage, next);
   ui.showStyle(next);
 }
@@ -326,6 +327,7 @@ const ui = createUi({
     ui.showStartPlace(place);
     if (screen.name === 'title') starting.settle();
   },
+  switchStyle: requestStyle,
   chooseStyle(next) {
     requestStyle(next);
     requestPlay();
@@ -399,7 +401,7 @@ function start() {
   let resized = false;
   const resize = () => {
     resized = true;
-    renderer.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 1.5) * quality.current.scale);
+    renderer.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 1.5) * quality.current.scale, quality.current.samples);
     document.body.dataset.quality = `${settings.values.quality} ${quality.current.scale}`;
     needsRender = true;
   };
@@ -548,6 +550,7 @@ function start() {
       needsRender = true;
     }
     riftHint(rifts.rift.phase, screen.name !== 'photo' && screen.name !== 'select');
+    ui.showPreparing(rifts.rift.phase === 'preparing');
     terrainSource.stream(world, camera);
     if (!terrainReady && terrainSource.isReady()) {
       terrainReady = true;

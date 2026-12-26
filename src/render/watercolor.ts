@@ -281,6 +281,11 @@ export function createWatercolor(quality: () => { readonly light: boolean } = ()
   let world: World | null = null;
 
   return {
+    /** 次に描くときに確保し直される */
+    release() {
+      wash.dispose();
+      output.dispose();
+    },
     update(state: World) {
       world = state;
     },
