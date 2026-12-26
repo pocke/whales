@@ -1,10 +1,13 @@
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createWorld } from '../sim/world';
 import { createLighting } from './material';
 import { createTerrainView } from './terrain';
 import type { TerrainSource } from './terrainSource';
 import type { StyleId } from './style';
+
+// 本物は Worker で木の位置を計算する
+vi.mock('./forestSource', () => ({ forestSource: () => ({ canopy: {} }) }));
 
 /** 目から 1.3 km 先の、全部が海の底にあるチャンクが 1 つ */
 const source = {
