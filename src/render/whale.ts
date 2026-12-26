@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { bodyPitch, swimAmplitude, type Vec3, type WhaleState } from '../sim/flight';
 import type { Npc } from '../sim/herd';
 import { clamp } from '../sim/math';
+import { HEAD_SWELL } from '../whale/headSwell';
 import { HEAD_PIVOT, type Individual } from '../whale/individual';
 import type { Lod, WhaleMeshData } from '../whale/buildMesh';
 import type { WhaleMeshes } from '../whale/loadMesh';
@@ -149,6 +150,11 @@ void main() {
     p.z *= 1. + pouch * .75;
   }
 #endif
+#if STYLE == 0
+  // 口の開き方は元の形で判定するので、頭を大きくするのはその後にする
+  p.yz *= 1. + ${HEAD_SWELL.amount} * smoothstep(${HEAD_SWELL.rise[0]} * L, ${HEAD_SWELL.rise[1]} * L, p.x)
+    * (1. - ${HEAD_SWELL.ease} * smoothstep(${HEAD_SWELL.tip[0]} * L, ${HEAD_SWELL.tip[1]} * L, p.x));
+#endif
   vExtra = iExtra;
 #if STYLE == 1
   // flat の値は三角形の最後の頂点のもので、頂点は面ごとに持つので、面ごとに違う値になる
@@ -187,6 +193,8 @@ ${RIFT_CLIP_PARS}
 ${skinGlsl(species)}
 uniform float bodyLength, eyeRadius;
 uniform vec3 backColor, bellyColor, midColor, scarColor;
+uniform vec4 wetBody[2];
+uniform vec2 wetAmount;
 in vec3 vObject, vObjectNormal, vNormal, vWorld;
 in vec4 vFin;
 flat in vec4 vTraits;
@@ -277,8 +285,15 @@ void main() {
   float ring = onSide * (1. - smoothstep(eyeRadius * 1.55 - aa, eyeRadius * 1.55 + aa, d));
   color = mix(color, mix(color, vec3(.72), .65), ring);
 #endif
+#if STYLE == 0
+  float white = onSide * (1. - smoothstep(eyeRadius * 1.45 - aa, eyeRadius * 1.45 + aa, d)) * (1. - vExtra.z);
+  color = mix(color, vec3(.9, .86, .76), white);
+  float cheek = onSide * (1. - smoothstep(.55, 1., length((at + eyeRadius * vec2(-.4, 2.4)) / (eyeRadius * vec2(2., 1.1)))));
+  color = mix(color, vec3(.85, .24, .22), cheek * .75);
+#endif
   color = mix(color, vec3(.008), eye);
-  float glint = (1. - vExtra.z) * onSide * (1. - smoothstep(eyeRadius * .3 - aa, eyeRadius * .3 + aa, length(at + vec2(eyeRadius * .3, -eyeRadius * .35))));
+  float shine = eyeRadius * (STYLE == 0 ? .42 : .3);
+  float glint = (1. - vExtra.z) * onSide * (1. - smoothstep(shine - aa, shine + aa, length(at + vec2(eyeRadius * .3, -eyeRadius * .35))));
   if (vFin.w > .5) color = scarColor * (.82 + .18 * noise3(q * vec3(40., 200., 200.)));
 #endif
 
@@ -287,10 +302,10 @@ void main() {
   float l = dot(N, sunDir);
   float up = N.y * .5 + .5;
 #if STYLE == 0
-  float toon = smoothstep(.02, .12, l) * .7 + smoothstep(.5, .62, l) * .3;
-  color *= sun * toon * .85 + ambientColor * mix(.75, 1.05, up);
+  float toon = smoothstep(.08, .14, l + (noise3(q * 30.) - .5) * .07);
+  color *= mix(ambientColor * vec3(.95, .92, 1.3) + sunColor * .12, ambientColor * .9 + sunColor * .8, toon);
   float rim = pow(clamp(1. - dot(N, V), 0., 1.), 3.);
-  color += skyColor(vec3(0., .3, .95)) * smoothstep(.35, .5, rim) * .28;
+  color += skyColor(vec3(0., .3, .95)) * smoothstep(.35, .42, rim) * .22;
 #elif STYLE == 1
   color *= sun * max(l, 0.) * .85 + ambientColor * mix(.75, 1.05, up);
 #elif STYLE == 2
@@ -311,6 +326,16 @@ void main() {
   color += skyColor(normalize(vec3(R.x, abs(R.y) + .02, R.z))) * fresnel * .5 * occlusion;
   float nh = max(dot(N, H), 0.);
   color += sun * step(0., l) * (pow(nh, 45.) * .08 + pow(nh, 160.) * .07);
+  float wet = max(
+    wetAmount.x * (1. - smoothstep(.45, .6, distance(vWorld, wetBody[0].xyz) / max(wetBody[0].w, 1.))),
+    wetAmount.y * (1. - smoothstep(.45, .6, distance(vWorld, wetBody[1].xyz) / max(wetBody[1].w, 1.))));
+  if (wet > 0.) {
+    // 表面を覆う水の膜は空をよく映し、背から脇へ筋になって流れる
+    float rill = smoothstep(.55, .85, noise3(vec3(q.x * 90., q.y * 9. + waterTime * 1.7, q.z * 90.)));
+    float film = wet * (.6 + 1.4 * rill);
+    color += skyColor(normalize(vec3(R.x, abs(R.y) + .02, R.z))) * fresnel * .55 * film * occlusion
+      + sun * step(0., l) * (pow(nh, 320.) * .9 + pow(nh, 40.) * rill * .12) * wet;
+  }
 #endif
   color = mix(color, sun * .4 + ambientColor * .5, eye * glint);
 #if SPECIES == 0
@@ -373,7 +398,7 @@ function materialFor(lighting: Lighting, style: StyleId, species: SpeciesId, var
     uniforms: {
       ...lighting,
       bodyLength: { value: L },
-      eyeRadius: { value: EYE_RADIUS[species] * (style === 'realistic' ? 0.65 : 1) },
+      eyeRadius: { value: EYE_RADIUS[species] * (style === 'realistic' ? 0.65 : style === 'pictureBook' ? 1.5 : 1) },
       parts: { value: new THREE.Vector4(dorsal.origin[1], dorsal.length, Math.abs(flipper.origin[2]), flipper.length) },
       tuskRoot: { value: new THREE.Vector3(...tusk.origin) },
       tuskAxis: { value: new THREE.Vector3(...tusk.axis) },

@@ -45,8 +45,8 @@ void main() {
   side *= side;
 
 #if STYLE == 0
-  vec3 horizon = vec3(.80, .94, .97), middle = vec3(.45, .78, .95), zenith = vec3(.16, .47, .83);
-  vec3 nightHorizon = vec3(.24, .37, .61), nightMiddle = vec3(.12, .21, .46), nightZenith = vec3(.05, .09, .28);
+  vec3 horizon = vec3(.99, .93, .81), middle = vec3(.54, .80, .90), zenith = vec3(.22, .52, .82);
+  vec3 nightHorizon = vec3(.36, .45, .68), nightMiddle = vec3(.18, .26, .53), nightZenith = vec3(.09, .12, .36);
 #elif STYLE == 1
   vec3 horizon = vec3(.78, .96, .88), middle = vec3(.26, .78, .88), zenith = vec3(.06, .36, .80);
   vec3 nightHorizon = vec3(.12, .42, .58), nightMiddle = vec3(.10, .12, .44), nightZenith = vec3(.05, .03, .22);

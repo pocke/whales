@@ -3,6 +3,7 @@ import { PATTERN_PERIOD, WAVES, wavePhase } from '../sim/terrainWaves';
 import { SAMPLES, TEXELS } from '../sim/terrainChunk';
 import { COMMON } from './glsl';
 import { SEA_GLOW_SPOTS, shader } from './material';
+import { SEA_SPLASH_PARS } from './seaSplash';
 import { styleDefines, type StyleId } from './style';
 import { CHUNK_VERTEX, chunkGrid, createBatch, type TerrainUniforms } from './terrainBatch';
 import type { TerrainSource } from './terrainSource';
@@ -63,6 +64,7 @@ flat in int vLayer;
 flat in float vSpacing;
 #endif
 out vec4 outColor;
+${SEA_SPLASH_PARS}
 
 // テクスチャの繰り返しの幅が PATTERN_PERIOD を割り切れば、原点の移動で模様は動かない
 vec2 ripple(vec2 p, float period, vec2 speed) {
@@ -134,6 +136,30 @@ vec4 facets(vec2 p, float dist, out float tone) {
     face = mix(face, larger, next);
   }
   return face;
+}
+#endif
+
+#if STYLE == 0
+/**
+ * 段ごとに半分ずらして並べた、波頭の弧。x は線の濃さ、y は弧の下の影の濃さ。
+ * cell は PATTERN_PERIOD を割り切る長さ、share は弧を置く升目の割合
+ */
+vec2 crests(vec2 p, float cell, float share, float blur) {
+  vec2 q = p / vec2(cell, cell * .5);
+  int row = int(floor(q.y));
+  q.x += .5 * float(row & 1) + time * .9 / cell;
+  ivec2 id = ivec2(int(floor(q.x)), row) & ivec2(int(${PATTERN_PERIOD}. / cell) - 1, int(${PATTERN_PERIOD * 2}. / cell) - 1);
+  float chance = hash2(id);
+  if (chance > share) return vec2(0.);
+  // 割合が高さで変わっても、弧が 1 本ずつ急に消えないように薄める
+  float fading = 1. - smoothstep(share - .04, share, chance);
+  vec2 c = vec2(fract(q.x) - .5, (fract(q.y) - .45) * .5);
+  float ring = length(vec2(c.x, c.y * 1.7)) - (.28 + .14 * hash2(id.yx + 5));
+  float arc = smoothstep(-.02, .03, c.y);
+  float width = max(.022, blur);
+  float line = (1. - smoothstep(width * .6, width * 1.4, abs(ring))) * arc;
+  float shade = (1. - smoothstep(0., .11, abs(ring + .07))) * arc;
+  return vec2(line, shade) * fading * (.65 + .35 * sin(time * .8 + chance * 40.)) * min(1., .03 / blur);
 }
 #endif
 
@@ -298,6 +324,10 @@ void main() {
   vec2 slope = turned(p, 32., vec2(1.6, .7), mat2(2., 1., -1., 2.)) * .22 * exp(-dist / 500.)
     + turned(p, 128., vec2(-1.2, 2.3), mat2(2., -1., 1., 2.)) * .3 * exp(-dist / 2500.)
     + turned(p, 1024., vec2(2., -1.), mat2(1., 2., -2., 1.)) * .12;
+  vec2 stirred;
+  float froth, aerated;
+  splashSea(vWorld.xz, footprint, stirred, froth, aerated);
+  slope += stirred;
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
 #else
   vec2 slope = ripple(p, 256., vec2(2.4, 1.1)) * .16 * exp(-dist / 1500.) + ripple(p.yx, 1024., vec2(-2., 3.)) * .08;
@@ -338,16 +368,20 @@ void main() {
 #if STYLE == 3
   vec3 shallow = vec3(.035, .17, .19), deep = vec3(.004, .028, .055);
 #elif STYLE == 0
-  vec3 shallow = lin(vec3(.45, .88, .84)), deep = lin(vec3(.10, .46, .70));
+  vec3 shallow = lin(vec3(.36, .82, .74)), deep = lin(vec3(.05, .34, .62));
 #elif STYLE == 1
   vec3 shallow = lin(vec3(.10, .88, .74)), deep = lin(vec3(.0, .34, .68));
 #else
   vec3 shallow = lin(vec3(.50, .82, .70)), deep = lin(vec3(.10, .26, .58));
 #endif
-#if STYLE == 0 || STYLE == 2
+#if STYLE == 0
+  // 深さの色は 3 枚の色紙にする。境目は大きくうねらせる
+  float banded = depth + .14 * (texture(detailMap, p / 2048.).g - .5);
+  depth = smoothstep(.44, .46, banded) * .5 + smoothstep(.8, .82, banded) * .5;
+#elif STYLE == 2
   // 深さの色を段にする
   float banded = depth + .12 * (texture(detailMap, p / 1024.).g - .5);
-  depth = clamp(mix(floor(banded * 4.) / 4., banded, STYLE == 0 ? .45 : .6), 0., 1.);
+  depth = clamp(mix(floor(banded * 4.) / 4., banded, .6), 0., 1.);
 #endif
 #if STYLE == 1
   float cover = cloudCover(faceAt);
@@ -358,12 +392,6 @@ void main() {
   float lit = 1. - cover * cloudShadowFrame.w;
   // 映り込みは雲に隠れると消える。太陽が低いと影の位置が実際の雲からずれるので、影の濃さと一緒に弱める
   float unclouded = (1. - cover * min(cloudShadowFrame.w * 2., 1.)) * (1. - sunVeil);
-#if STYLE == 0
-  // 筆の跡。軸に沿わない向きに、曲がった色むらを重ねる
-  vec2 bent = p + 40. * (texture(detailMap, p / 256.).ba - .5);
-  float stroke = texture(detailMap, mat2(2., 1., -1., 2.) * bent / vec2(512., 128.)).g;
-  float wide = texture(detailMap, mat2(2., -1., 1., 2.) * bent / vec2(1024., 512.)).r;
-#endif
   vec3 sunlight = sunColor * max(sunDir.y, .15) * .7 * lit + ambientColor * .8;
   vec3 color = mix(shallow, deep, depth) * sunlight;
 #if STYLE == 1
@@ -376,10 +404,6 @@ void main() {
   color = mix(color, lin(vec3(.06, .50, .50)) * sunlight, smoothstep(.3, .85, green) * (.1 + .6 * away));
   color = mix(color, lin(vec3(.07, .17, .50)) * sunlight, (1. - away) * .5 * depth);
 #endif
-#if STYLE == 0
-  float painted = 1. - smoothstep(600., 2500., dist);
-  color *= 1. + (smoothstep(.56, .62, stroke) * .1 - smoothstep(.56, .62, wide) * .07) * painted;
-#endif
 
   // 浅瀬は底の砂が透けて、光の網目が揺れる
 #if STYLE == 1
@@ -388,6 +412,10 @@ void main() {
 #else
   float shoal = exp(min(h, 0.) / 6.) * (1. - smoothstep(600., 1400., dist));
   if (shoal > .02) {
+#if STYLE == 0
+    // 細かい網目は色を段にすると、まだらに割れる
+    float web = 0.;
+#else
     vec2 q = p + swell.xz * 14. - sunDir.xz * h / max(sunDir.y, .35);
     // 太陽が低いほど網目は薄く、線は太くぼやける。場所ごとのぼやけ方の差で、線の太さにむらを付ける
     float high = smoothstep(.15, .9, sunDir.y);
@@ -396,6 +424,7 @@ void main() {
     float a = textureLod(causticMap, q / 16. + vec2(.019, .027) * time, spread).r;
     float b = textureLod(causticMap, mat2(2., 1., -1., 2.) * q / 64. - vec2(.023, .014) * time, spread).r;
     float web = (min(a, b) * 1.6 + a * b * .9) * high * 1.1 * lit * (1. - sunVeil);
+#endif
 #if STYLE == 3
     vec3 sand = vec3(.12, .23, .18);
 #else
@@ -426,7 +455,51 @@ void main() {
   // 段に丸めると、波が動くたびに面の色が一度に切り替わって瞬くので、丸めない
   fresnel = min(fresnel, .375);
 #endif
+#if STYLE == 0
+  // 映り込みは、遠くほど明るい帯を 3 段重ねる
+  float grazing = 1. - max(V.y, 0.) + (texture(detailMap, p / 2048.).g - .5) * .05;
+  float mirror = smoothstep(.79, .8, grazing) * .14 + smoothstep(.91, .915, grazing) * .16 + smoothstep(.972, .975, grazing) * .2;
+  color = mix(color, skyColor(vec3(R.x, .3, R.z)), mirror * (1. - .5 * smoothstep(60., 350., cameraPosition.y)));
+  // 高い所からは、弧を減らして大きくし、潮の色の面を見せる
+  float aloft = smoothstep(60., 350., cameraPosition.y);
+  vec2 drift = p + 600. * (texture(detailMap, p / 8192.).ba - .5);
+  // 細かい所を落とした段を読んで、ちぎった紙のような大きな形にする
+  float current = textureLod(detailMap, mat2(1., 1., -1., 1.) * drift / 8192., 3.).r;
+  float blurred = clamp(fwidth(current), 1e-4, .02);
+  float warm = smoothstep(.56 - blurred, .56 + blurred, current), cold = 1. - smoothstep(.43 - blurred, .43 + blurred, current);
+  color = mix(color, lin(vec3(.30, .74, .72)) * sunlight, warm * aloft * .75);
+  color = mix(color, lin(vec3(.10, .25, .56)) * sunlight, cold * aloft * .75);
+  float rim = max(1. - smoothstep(0., .006, abs(current - .56)), 1. - smoothstep(0., .006, abs(current - .43)));
+  color = mix(color, color * 1.5 + .03, rim * aloft * .7);
+  // 遠いほど大きい弧にして、画面上の大きさを保つ
+  // 高さの分も段に足して、下の混ぜ合わせで連続に入れ替える
+  float octave = max(log2(dist / 160.), 0.) + aloft;
+  float cell = 32. * exp2(min(floor(octave), 5.));
+  float share = mix(.22, .12, aloft);
+  vec2 near = crests(p, cell, share, footprint / cell);
+  float coarser = smoothstep(.7, 1., fract(octave));
+  vec2 farther = coarser > 0. ? crests(p, cell * 2., share, footprint / (cell * 2.)) : vec2(0.);
+  vec2 wave = mix(near, farther, coarser) * (1. - smoothstep(2500., 5000., dist));
+  color *= 1. - wave.y * .28;
+  color = mix(color, (sunColor * .7 * lit + ambientColor) * vec3(.9, .95, .92), wave.x * .85);
+  // 夜は、月の下に黄色い短い線を並べて、月明かりの道にする
+  // 日の出と日没は太陽の光が差しているので、月の色のときだけ描く
+  float moonlit = seaDarkness * smoothstep(0., .1, sunColor.b - sunColor.r);
+  if (moonlit > 0.) {
+    vec2 toward = normalize(sunDir.xz + 1e-5);
+    float aside = abs(dot(-V.xz, vec2(-toward.y, toward.x))) / max(length(V.xz), 1e-4);
+    float path = (1. - smoothstep(.03, .2, aside)) * step(0., dot(-V.xz, toward));
+    if (path > 0.) {
+      vec2 q = p / vec2(32., 16.);
+      ivec2 id = ivec2(floor(q)) & ivec2(${PATTERN_PERIOD / 32 - 1}, ${PATTERN_PERIOD / 16 - 1});
+      vec2 c = fract(q) - .5;
+      float dash = step(hash2(id), .5) * (1. - smoothstep(.3, .42, length(c * vec2(1., 3.6))));
+      color = mix(color, vec3(.95, .8, .42) * .55, dash * path * moonlit * (1. - smoothstep(1200., 3500., dist)) * (1. - sunVeil));
+    }
+  }
+#else
   color = mix(color, skyColor(R), fresnel);
+#endif
 #if STYLE == 2
   float brush = strokes(p, normalize(vec2(-V.z, V.x) + 1e-5), dist, footprint);
   float fading = 1. - smoothstep(2500., 9000., dist);
@@ -502,6 +575,15 @@ void main() {
 #endif
 #if STYLE == 3
   color = mix(color, vec3(.7) * (sunColor * .7 * lit + ambientColor), surf * .6);
+  color = splashColor(color, froth, aerated, sunColor * .7 * lit + ambientColor);
+#elif STYLE == 0
+  // 原点が移っても飛ばないように、PATTERN_PERIOD でちょうど整数回くり返す
+  float scallop = abs(sin((p.x + p.y) * (6.283185307 * 274. / ${PATTERN_PERIOD}.) + foamNoise.r * 6.))
+    + abs(sin((p.x - p.y) * (6.283185307 * 170. / ${PATTERN_PERIOD}.)));
+  float reach = 7. + 2.5 * scallop;
+  float froth = 1. - smoothstep(reach - .7, reach + .7, offshore + 2. * sin(time + foamNoise.g * 9.));
+  froth *= 1. - smoothstep(1500., 4000., dist);
+  color = mix(color, vec3(.95, .93, .86) * (sunColor * .8 * lit + ambientColor), max(froth, smoothstep(.45, .55, surf) * .6));
 #else
   color = mix(color, vec3(.95) * (sunColor * .9 * lit + ambientColor), surf * (STYLE == 1 ? .6 : .85));
 #endif

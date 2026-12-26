@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { createLighting } from '../src/render/material';
+import { createGouache } from '../src/render/gouache';
 import { createMotes } from '../src/render/motes';
+import { createRealisticSplash } from '../src/render/realisticSplash';
 import { createRenderer } from '../src/render/renderer';
 import { createSplash } from '../src/render/splash';
 import { createWildlifeView } from '../src/render/wildlife';
@@ -59,14 +61,19 @@ const diver = new THREE.PerspectiveCamera();
 diver.position.set(0, -5, 0);
 
 let drawn = 0;
+const source = new THREE.WebGLRenderTarget(64, 64, { depthTexture: new THREE.DepthTexture(64, 64, THREE.FloatType) });
+for (const light of [false, true]) {
+  createGouache(() => ({ light }))(renderer.webgl, renderer.camera, source);
+  drawn++;
+}
 for (const style of STYLES) {
   const lighting = createLighting(style);
   const view = createWhaleView(lighting, style, meshesFor(style));
   view.draw(whales, { x: 0, y: 0, z: 40 });
   const spouts = createSpouts(lighting, style);
   spouts.draw(blows, 1, { x: 0, z: 0 });
-  const splash = createSplash(lighting, style, fx);
-  splash.draw({ x: 0, z: 0 }, 0);
+  const splash = (style === 'realistic' ? createRealisticSplash : createSplash)(lighting, style, fx);
+  splash.draw({ x: 0, z: 0 }, 0, { x: 0, y: 0, z: 40 });
   const wildlife = createWildlife(1);
   moveWildlife(wildlife, { x: 0, y: 100, z: 0, length: 14 }, [], () => 0, 0.1);
   const creatures = createWildlifeView(lighting, style, wildlife);

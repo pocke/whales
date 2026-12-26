@@ -130,6 +130,9 @@ ${COMMON}
 uniform sampler2DArray heightMap;
 uniform sampler2D detailMap;
 uniform vec2 patternOffset;
+#if STYLE == 0
+uniform float seaDarkness;
+#endif
 in vec3 vWorld;
 in vec2 vTexel;
 in float vMorph, vMoisture;
@@ -165,6 +168,10 @@ void main() {
   #include <logdepthbuf_fragment>
   float dist = length(cameraPosition - vWorld);
   vec2 p = vWorld.xz + patternOffset;
+#if STYLE == 0
+  // 分岐の中では微分が定まらないので、ここで求める
+  float treeBlur = max(fwidth(p.x), fwidth(p.y)) / 32.;
+#endif
 
 #if STYLE == 1
   vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
@@ -211,7 +218,7 @@ void main() {
   vec3 sand = vec3(.36, .30, .20), grass = vec3(.075, .105, .032), forest = vec3(.018, .038, .014), rock = vec3(.15, .13, .115), snow = vec3(.82, .86, .92);
   const float edge = .07;
 #elif STYLE == 0
-  vec3 sand = lin(vec3(.97, .89, .68)), grass = lin(vec3(.62, .80, .38)), forest = lin(vec3(.27, .58, .38)), rock = lin(vec3(.62, .58, .62)), snow = vec3(.93, .95, 1.);
+  vec3 sand = lin(vec3(1., .86, .58)), grass = lin(vec3(.66, .76, .27)), forest = lin(vec3(.20, .54, .36)), rock = lin(vec3(.80, .52, .42)), snow = vec3(.98, .94, .86);
   const float edge = .025;
 #elif STYLE == 1
   vec3 sand = lin(vec3(1., .78, .36)), grass = lin(vec3(.50, .78, .18)), forest = lin(vec3(.04, .52, .36)), rock = lin(vec3(.72, .40, .34)), snow = vec3(.96, .97, 1.);
@@ -221,9 +228,17 @@ void main() {
   const float edge = .08;
 #endif
 
+#if STYLE == 0
+  // 画素ごとの法線の細かいぎざぎざは、頂点の法線に寄せて大きな形にする
+  vec3 broad = vec3(vCoarseNormal.x, sqrt(max(0., 1. - dot(vCoarseNormal, vCoarseNormal))), vCoarseNormal.y);
+  n = normalize(mix(n, broad, .75));
+  sl = n.y;
+  float woods = moisture + (texture(detailMap, p / 8192.).r - .5) * .35;
+#else
   float woods = moisture + (nz - .5) * .3;
 #if STYLE == 1
   woods += (jitter - .5) * .14;
+#endif
 #endif
   vec3 color = mix(grass, forest, smoothstep(.5 - edge, .5 + edge, woods));
 #if STYLE == 2
@@ -257,13 +272,37 @@ void main() {
 #endif
   color = mix(color, sand * .55, smoothstep(0., 40., -h));
 
+#if STYLE == 0
+  // 森は、上が明るく下に影の付いた丸い木を並べて描く
+  float wooded = smoothstep(.5 - edge, .5 + edge, woods) * smoothstep(12., 30., h) * (1. - smoothstep(520., 700., h));
+  float grove = (1. - smoothstep(1800., 3200., dist)) * wooded;
+  if (grove > 0.) {
+    vec2 q = p / 32.;
+    q.x += .5 * mod(floor(q.y), 2.);
+    ivec2 id = ivec2(floor(q)) & ivec2(${PATTERN_PERIOD / 32 - 1});
+    vec2 c = fract(q) - .5 - (vec2(hash2(id), hash2(id.yx + 9)) - .5) * .25;
+    // 木の大きさはまちまちにして、所々は空き地にする
+    float size = hash2(id + 21);
+    float radius = size < .22 ? 0. : .2 + .17 * size;
+    float crown = (1. - smoothstep(radius - treeBlur, radius + treeBlur, length(c))) * step(.01, radius);
+    float sunny = 1. - smoothstep(radius * .75 - treeBlur, radius * .75 + treeBlur, length(c - normalize(sunDir.xz + 1e-4) * radius * .38));
+    vec3 leaf = mix(forest * vec3(.55, .66, .8), mix(forest, grass, hash2(id + 3) * .7), sunny);
+    color = mix(color, leaf, crown * grove);
+  }
+#endif
+
 #if STYLE == 1
   // 遠くは面の傾きの差がもやに埋もれるので、陰影を付けるときの起伏だけを強める
   shadingNormal = normalize(n * vec3(1., 1. / (1. + 3. * smoothstep(800., 6000., dist)), 1.));
 #endif
   float l = dot(shadingNormal, sunDir);
 #if STYLE == 0
-  l = mix(smoothstep(.12, .32, l) * .75 + smoothstep(.55, .75, l) * .25, max(l, 0.), .3);
+  l = smoothstep(.18, .22, l + (nz - .5) * .12);
+  float layers = h / 190. + texture(detailMap, p / 4096.).g * 2.2;
+  float stratum = fract(layers);
+  float grain = clamp(fwidth(layers), 1e-4, .1);
+  float banding = smoothstep(.62 - grain, .62 + grain, stratum) * .16 - (1. - smoothstep(.2 - grain, .2 + grain, stratum)) * .12;
+  color *= 1. + banding * smoothstep(250., 500., h);
 #elif STYLE == 2
   l += (texture(detailMap, p / 512.).r - .5) * .5;
   l = smoothstep(.16, .24, l) * .75 + smoothstep(.55, .75, l) * .25;
@@ -299,13 +338,39 @@ void main() {
     glimmer = caustic(vWorld) * lit;
   }
 #endif
+#if STYLE == 0
+  // 夜は緑を沈ませ、空と海と同じ青の仲間にする
+  color = mix(color, dot(color, vec3(.3, .6, .1)) * vec3(.45, .62, 1.7), seaDarkness * .8);
+  color *= mix(ambientColor * vec3(.95, .92, 1.35) + sunColor * .1, ambientColor + sunColor * .68, l * lit);
+#else
   color *= sunColor * l * lit * (STYLE == 3 ? 1. : .85) + ambientColor * (.55 + .45 * shadingNormal.y);
+#endif
   color *= 1. + glimmer * 2.2 * clamp(shadingNormal.y, 0., 1.);
 #if STYLE == 1
   // LOD が替わるところでもやの濃さが跳ばないように、粗い面の中心へ寄せる
   vec3 hazy = applyFog(color, vWorld, mix(faceAt, vec3(coarseP.x - patternOffset.x, faceAt.y, coarseP.y - patternOffset.y), morph));
 #else
   vec3 hazy = applyFog(color, vWorld);
+#if STYLE == 0
+  // 遠景は、色紙を何枚か重ねた層にする。層の切れ目には、ちぎった紙の明るい縁を残す。
+  // 距離のもやの後に塗るので、霧と雲の中では別に薄める
+  if (vWorld.y > 0. && !underwaterPixel(vWorld)) {
+    float depth = dist / 2800. + (texture(detailMap, p / 4096.).g - .5) * .4;
+    float sheet = clamp(floor(depth), 0., 5.);
+    vec3 air = skyColor(normalize(vec3(vWorld.x - cameraPosition.x, .03 * dist, vWorld.z - cameraPosition.z)));
+    // 手前から若草、桃、藤の紙を重ね、奥ほど空の色で淡くする
+    vec3 layer = mix(lin(vec3(.66, .80, .48)), lin(vec3(.95, .80, .72)), clamp(sheet - 1., 0., 1.));
+    layer = mix(layer, lin(vec3(.78, .66, .86)), clamp(sheet - 2., 0., 1.));
+    layer = mix(layer, dot(layer, vec3(.3, .6, .1)) * vec3(.45, .62, 1.7), seaDarkness * .8);
+    layer *= ambientColor + sunColor * (.45 + .25 * l);
+    layer = mix(layer, air, .2 + .65 * smoothstep(0., 4., sheet));
+    float clear = (1. - cameraCloud) * (mist.x > 0. ? 1. - mistAmount(cameraPosition, normalize(vWorld - cameraPosition), dist) : 1.);
+    hazy = mix(hazy, layer, smoothstep(.5, 2.5, depth) * .85 * clear);
+    // 近い層の縁は飛ぶと山肌を滑って見えるので、遠い層にだけ残す
+    float torn = (1. - smoothstep(0., .07, fract(depth))) * step(2., depth) * step(depth, 6.);
+    hazy = mix(hazy, air * 1.15, torn * .5 * clear);
+  }
+#endif
 #endif
 #if STYLE == 1
   // もやは面どうしの明るさの差も消すので、もやの後にも平らな地面との差を掛ける
