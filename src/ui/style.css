@@ -270,6 +270,11 @@ body[data-input='touch'] #toolbar button {
   direction: rtl;
 }
 
+/* 右手の親指が届く下の段で、上下のボタンより内側に置く */
+#dash {
+  grid-row: 2;
+}
+
 .pad button {
   width: 4.25rem;
   height: 4.25rem;
@@ -305,8 +310,13 @@ body[data-input='touch'] #hud {
 /* 横長の画面では、左右のボタンの間に置く */
 @media (orientation: landscape) {
   body[data-input='touch'] #hud {
+    /* 右はダッシュボタンの分だけ左より広く空ける */
+    left: calc(6rem + env(safe-area-inset-left));
+    right: calc(11rem + env(safe-area-inset-right));
+    translate: none;
+    margin-inline: auto;
     bottom: max(0.6rem, env(safe-area-inset-bottom));
-    max-width: calc(100vw - 2 * (6rem + max(env(safe-area-inset-left), env(safe-area-inset-right))));
+    max-width: calc(100vw - 17rem - env(safe-area-inset-left) - env(safe-area-inset-right));
     font-size: 0.85rem;
   }
 }

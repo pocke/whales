@@ -4,12 +4,21 @@ import { BREACH_VERTICAL, clearanceOver, immersion, LEAP_GRAVITY, overGround, WA
 export const MIN_SPEED = 6;
 export const CRUISE_SPEED = 14;
 export const MAX_SPEED = 28;
+/** 空でのダッシュの速さ */
+export const DASH_SPEED = 80;
 export const IDLE_DELAY = 10;
 export const MAX_DT = 0.1;
 export const PITCH_LIMIT = Math.PI / 3;
 export const FLOOR_CLEARANCE = 12;
 export const CEILING = 2200;
 
+/** ダッシュが乗るまでと抜けるまでの時定数 (秒) */
+const DASH_RISE = 0.35;
+const DASH_FALL = 0.5;
+/** ダッシュ中の水の抵抗。80m/s が水中で 60m/s になる */
+const DASH_WATER_DRAG = 0.75;
+/** 跳ねる高さに数える上昇の速さの上限。ダッシュでないときの最も速い上昇 (W と上昇、約 30m/s) には掛からない */
+const LEAP_VERTICAL_LIMIT = 31;
 const TURN_RATE = 0.6;
 const CLIMB_RATE = 8;
 const MAX_YAW_LEAD = 1.4;
@@ -37,9 +46,11 @@ export interface Controls {
   climb: number;
   /** 正が加速、負が減速 */
   throttle: number;
+  /** 正の間はダッシュする */
+  dash?: number;
 }
 
-export const NO_CONTROLS: Readonly<Controls> = { turn: 0, climb: 0, throttle: 0 };
+export const NO_CONTROLS: Readonly<Controls> = { turn: 0, climb: 0, throttle: 0, dash: 0 };
 
 export interface Vec3 {
   x: number;
@@ -58,7 +69,9 @@ export interface WhaleState {
   roll: number;
   yawRate: number;
   speed: number;
-  /** Space / Shift による上下の速度 */
+  /** ダッシュの効き具合。0〜1 */
+  dash: number;
+  /** Q / Shift による上下の速度 */
   lift: number;
   /** 行く手の地面を越えるために自動で浮く速度 */
   avoid: number;
@@ -84,6 +97,7 @@ export const createWhale = (y = 120): WhaleState => ({
   roll: 0,
   yawRate: 0,
   speed: CRUISE_SPEED,
+  dash: 0,
   lift: 0,
   avoid: 0,
   verticalSpeed: 0,
@@ -109,7 +123,9 @@ export const bodyPitch = (whale: WhaleState) => {
 
 const speedRatio = (speed: number) => (speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED);
 
-export const swimAmplitude = (speed: number) => 0.8 + 0.35 * speedRatio(speed);
+/** ダッシュの速さでも、巡航の範囲と同じ傾きでは大きくしない */
+export const swimAmplitude = (speed: number) =>
+  0.8 + 0.35 * Math.min(1, speedRatio(speed)) + 0.35 * clamp(speedRatio(speed) - 1, 0, 1);
 
 function limitTarget(whale: WhaleState) {
   whale.targetYaw = clamp(whale.targetYaw, whale.yaw - MAX_YAW_LEAD, whale.yaw + MAX_YAW_LEAD);
@@ -124,8 +140,11 @@ export function applyLook(whale: WhaleState, dYaw: number, dPitch: number): void
   limitTarget(whale);
 }
 
-function nextSpeed(speed: number, controls: Controls, idleBefore: number, dt: number) {
+function nextSpeed(speed: number, dash: number, controls: Controls, idleBefore: number, dt: number) {
   const { throttle } = controls;
+  if ((controls.dash ?? 0) > 0) return approach(speed, DASH_SPEED, dt, DASH_RISE);
+  const usual = throttle > 0 ? MAX_SPEED : CRUISE_SPEED;
+  if (dash > 0.02 && speed > usual) return approach(speed, usual, dt, DASH_FALL);
   if (throttle > 0) return approach(speed, CRUISE_SPEED + (MAX_SPEED - CRUISE_SPEED) * throttle, dt, 2.5);
   if (throttle < 0) return approach(speed, CRUISE_SPEED + (CRUISE_SPEED - MIN_SPEED) * throttle, dt, 2);
   const active = clamp(IDLE_DELAY - idleBefore, 0, dt);
@@ -137,7 +156,7 @@ function climbNeeded(whale: WhaleState, yaw: number, speed: number, floor: Floor
   const diving =
     (whale.position.y < 0 || whale.targetPitch < -0.05) && floor(whale.position.x, whale.position.z) < 0;
   for (const distance of LOOK_AHEAD) {
-    if (diving && distance > DIVING_LOOK_AHEAD) break;
+    if (diving && distance > DIVING_LOOK_AHEAD * Math.max(1, speed / MAX_SPEED)) break;
     const ground = floor(whale.position.x + Math.cos(yaw) * distance, whale.position.z + Math.sin(yaw) * distance);
     needed = Math.max(needed, ((ground + clearanceOver(ground, FLOOR_CLEARANCE, whale.bodyLength) - whale.position.y) * speed) / distance);
   }
@@ -149,14 +168,15 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
   if (dt <= 0) return;
 
   const idleBefore = whale.idleTime;
-  whale.idleTime = controls.turn || controls.climb || controls.throttle ? 0 : idleBefore + dt;
-  const speed = Math.max(MIN_SPEED, nextSpeed(whale.speed, controls, idleBefore, dt));
+  whale.idleTime = controls.turn || controls.climb || controls.throttle || controls.dash ? 0 : idleBefore + dt;
+  const speed = Math.max(MIN_SPEED, nextSpeed(whale.speed, whale.dash, controls, idleBefore, dt));
+  whale.dash = approach(whale.dash, (controls.dash ?? 0) > 0 ? 1 : 0, dt, (controls.dash ?? 0) > 0 ? DASH_RISE : DASH_FALL);
   if (whale.leap) {
     stepLeap(whale, whale.leap, controls, dt, floor);
     return;
   }
   const wet = immersion(whale.position.y);
-  const drag = 1 - (1 - WATER_DRAG) * wet;
+  const drag = 1 - (1 - (WATER_DRAG + (DASH_WATER_DRAG - WATER_DRAG) * whale.dash)) * wet;
 
   // 目標が等速で動く間の追従を解析解で求める。終点の目標に向かって指数減衰させると dt で結果が変わる
   const turnRate = controls.turn * TURN_RATE * (1 - 0.35 * wet);
@@ -217,7 +237,7 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
   whale.verticalSpeed = vertical;
   whale.speed = speed;
   whale.roll = approach(whale.roll, clamp(whale.yawRate * 0.8, -0.6, 0.6), dt, 0.5);
-  whale.swimPhase += (0.8 + 1.4 * speedRatio(speed)) * dt;
+  whale.swimPhase += (0.8 + 1.4 * Math.min(1, speedRatio(speed)) + 1.8 * whale.dash) * dt;
   limitTarget(whale);
   if (beforeY < 0 && whale.position.y >= 0 && vertical >= BREACH_VERTICAL && pitch > 0.2 && ground < 0) launch(whale, controls, floor);
 }
@@ -246,7 +266,7 @@ function arcHitsLand(whale: WhaleState, { x, y, z }: Vec3, controls: Controls, f
 function launch(whale: WhaleState, controls: Controls, floor: FloorHeight) {
   const size = Math.sqrt(clamp(whale.bodyLength / 14, 0.5, 1.8));
   const forward = whale.speed * Math.cos(whale.pitch);
-  const up = (5 + 1.2 * whale.verticalSpeed) * size;
+  const up = (5 + 1.2 * Math.min(whale.verticalSpeed, LEAP_VERTICAL_LIMIT)) * size;
   const leap = { x: Math.cos(whale.yaw) * forward, y: up, z: Math.sin(whale.yaw) * forward, launch: up };
   if (!arcHitsLand(whale, leap, controls, floor)) whale.leap = leap;
 }
@@ -262,6 +282,9 @@ function stepLeap(
   dt: number,
   floor: FloorHeight,
 ) {
+  // 弧の間は速さを変えないので、dash も速さに見合う値より下げない。下げると着水後に減速せず、後から戻すと画が跳ぶ
+  const usual = controls.throttle > 0 ? MAX_SPEED : CRUISE_SPEED;
+  if (whale.speed > MAX_SPEED) whale.dash = Math.max(whale.dash, (whale.speed - usual) / (DASH_SPEED - usual));
   leap.y -= LEAP_GRAVITY * dt;
   whale.position.x += leap.x * dt;
   whale.position.y += leap.y * dt;

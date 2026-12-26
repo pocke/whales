@@ -20,13 +20,14 @@ import { fillSettings } from './settingsView';
 import type { createSettings } from '../settings/settings';
 import type { Choice } from '../whale/choice';
 
-type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | 'F' | 'E' | 'P' | 'O' | 'N' | '1 – 4' | 'Esc';
+type KeyName = 'W / S' | 'A / D' | 'Q / Shift' | 'Space' | 'F' | 'E' | 'P' | 'O' | 'N' | '1 – 4' | 'Esc';
 
 const CONTROLS: [MessageKey | KeyName, MessageKey][] = [
   ['W / S', 'speed'],
   ['A / D', 'turn'],
   ['mouseKey', 'look'],
-  ['Space / Shift', 'lift'],
+  ['Q / Shift', 'lift'],
+  ['Space', 'dash'],
   ['F', 'call'],
   ['E', 'abilityHelp'],
   ['wheelKey', 'zoom'],
@@ -42,6 +43,7 @@ const TOUCH_CONTROLS: [MessageKey, MessageKey][] = [
   ['dragKey', 'look'],
   ['leftButtonsKey', 'speed'],
   ['rightButtonsKey', 'lift'],
+  ['dashButtonKey', 'dash'],
   ['twoFingerKey', 'freeLook'],
   ['pinchKey', 'zoom'],
   ['callButtonKey', 'call'],
@@ -51,7 +53,7 @@ const TOUCH_CONTROLS: [MessageKey, MessageKey][] = [
 ];
 
 /** 泳ぎ始めに出す操作。残りはメニューの一覧で見せる */
-const BASICS: MessageKey[] = ['speed', 'turn', 'look', 'lift', 'abilityHelp', 'pause'];
+const BASICS: MessageKey[] = ['speed', 'turn', 'look', 'lift', 'dash', 'abilityHelp', 'pause'];
 
 const HELP_SECONDS = 7;
 
@@ -120,6 +122,10 @@ export function createUi(actions: UiActions) {
   fillButtons(element('toolbar'), toolbar.filter((spec) => spec !== undefined), actions.bindHold);
   fillButtons(element('pad-left'), SPEED_BUTTONS, actions.bindHold);
   fillButtons(element('pad-right'), LIFT_BUTTONS, actions.bindHold);
+  // クリックしたボタンにフォーカスが残ると、Space がダッシュにならない
+  element('toolbar').addEventListener('click', (event) => {
+    if (event.detail > 0) (document.activeElement as HTMLElement | null)?.blur();
+  });
   const playOnlyButtons = ['open-menu', 'open-photo', 'auto', 'open-sleep'].map((id) => element(id));
   element('auto').setAttribute('aria-pressed', 'false');
   const unlockedButton = element('play-unlocked');
@@ -176,7 +182,10 @@ export function createUi(actions: UiActions) {
           return [term, detail];
         }),
       );
-    list(document.querySelector('#hud .controls')!, controls.filter(([, description]) => BASICS.includes(description)), true);
+    list(document.querySelector('#hud .controls')!, controls.filter(
+      // タッチでは、ボタンに書いてある名前で分かるので、クジラに重なる行を増やさない
+      ([, description]) => BASICS.includes(description) && !(mode === 'touch' && description === 'dash'),
+    ), true);
     list(document.querySelector('#menu .controls')!, controls, false);
   }
 
