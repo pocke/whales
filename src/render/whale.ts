@@ -179,6 +179,8 @@ ${RIFT_CLIP_PARS}
 ${skinGlsl(species)}
 uniform float bodyLength, eyeRadius;
 uniform vec3 backColor, bellyColor, midColor, scarColor;
+uniform vec4 wetBody[2];
+uniform vec2 wetAmount;
 in vec3 vObject, vObjectNormal, vNormal, vWorld;
 in vec4 vFin;
 flat in vec4 vTraits;
@@ -268,9 +270,14 @@ void main() {
 #elif STYLE == 1
   color *= sun * max(l, 0.) * .85 + ambientColor * mix(.75, 1.05, up);
 #elif STYLE == 2
-  color *= sun * smoothstep(-.3, .75, l) * .8 + ambientColor * mix(.95, 1.2, up);
-  float rim = pow(clamp(1. - dot(N, V), 0., 1.), 2.);
-  color = mix(color, skyColor(vec3(0., .2, .97)), rim * .4);
+  // 藍を 3 段に塗り重ねる。境目と色味は体に貼り付いたノイズで揺らし、腹は紙の白を残す
+  float blot = noise3(q * 7. + vTraits.x * 37.), fleck = noise3(q * 19. + 5.);
+  float washed = l + (blot - .5) * .9 + (fleck - .5) * .3;
+  float tone = smoothstep(-.12, -.06, washed) * .45 + smoothstep(.42, .7, washed) * .55;
+  vec3 tint = mix(vec3(.72, .9, 1.3), vec3(1.25, .82, 1.1), smoothstep(.35, .65, noise3(q * 4. + 11.)));
+  float bare = clamp(k.light, 0., 1.);
+  color *= mix(tint, vec3(1.), bare);
+  color *= sun * (tone * .95 + bare * .25) + ambientColor * mix(.5 + bare * .5, .9 + bare * .3, up);
 #else
   float occlusion = mix(.55, 1., smoothstep(-1., .4, N.y));
   color *= sun * max(l, 0.) + ambientColor * mix(.35, 1., up);
@@ -280,6 +287,16 @@ void main() {
   color += skyColor(normalize(vec3(R.x, abs(R.y) + .02, R.z))) * fresnel * .5 * occlusion;
   float nh = max(dot(N, H), 0.);
   color += sun * step(0., l) * (pow(nh, 45.) * .08 + pow(nh, 160.) * .07);
+  float wet = max(
+    wetAmount.x * (1. - smoothstep(.45, .6, distance(vWorld, wetBody[0].xyz) / max(wetBody[0].w, 1.))),
+    wetAmount.y * (1. - smoothstep(.45, .6, distance(vWorld, wetBody[1].xyz) / max(wetBody[1].w, 1.))));
+  if (wet > 0.) {
+    // 表面を覆う水の膜は空をよく映し、背から脇へ筋になって流れる
+    float rill = smoothstep(.55, .85, noise3(vec3(q.x * 90., q.y * 9. + waterTime * 1.7, q.z * 90.)));
+    float film = wet * (.6 + 1.4 * rill);
+    color += skyColor(normalize(vec3(R.x, abs(R.y) + .02, R.z))) * fresnel * .55 * film * occlusion
+      + sun * step(0., l) * (pow(nh, 320.) * .9 + pow(nh, 40.) * rill * .12) * wet;
+  }
 #endif
   color = mix(color, sun * .4 + ambientColor * .5, eye * glint);
 #if SPECIES == 0
@@ -310,12 +327,18 @@ void main() {
 
 const linear = (c: Rgb): Rgb => c.map((v) => v ** 2.2) as Rgb;
 
-/** 画風ごとの色。ローポリと水彩は絵本の色を白へ寄せる */
+/** 画風ごとの色。ローポリは絵本の色を白へ寄せる。水彩は背を藍へ、腹と傷を紙の色へ寄せる */
 export function paletteFor(species: SpeciesId, style: StyleId): Palette {
   const { painted, realistic } = PALETTES[species];
   if (style === 'realistic') return realistic;
   const paper: Rgb = [0.94, 0.91, 0.87];
-  const toPaper = style === 'lowPoly' ? 0.08 : style === 'watercolor' ? 0.2 : 0;
+  if (style === 'watercolor') {
+    const indigo: Rgb = [0.07, 0.14, 0.36];
+    const tinted = (c: Rgb, amount: number) => linear(c.map((v, i) => v + (indigo[i]! - v) * amount) as Rgb);
+    const bare = (c: Rgb) => linear(c.map((v, i) => v + (paper[i]! - v) * 0.5) as Rgb);
+    return { back: tinted(painted.back, 0.6), belly: bare(painted.belly), mid: tinted(painted.mid, 0.4), scar: bare(painted.scar) };
+  }
+  const toPaper = style === 'lowPoly' ? 0.08 : 0;
   const wash = (c: Rgb) => linear(c.map((v, i) => v + (paper[i] - v) * toPaper) as Rgb);
   return { back: wash(painted.back), belly: wash(painted.belly), mid: wash(painted.mid), scar: wash(painted.scar) };
 }

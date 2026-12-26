@@ -3,6 +3,7 @@ import { PATTERN_PERIOD, WAVES, wavePhase } from '../sim/terrainWaves';
 import { SAMPLES, TEXELS } from '../sim/terrainChunk';
 import { COMMON } from './glsl';
 import { SEA_GLOW_SPOTS, shader } from './material';
+import { SEA_SPLASH_PARS } from './seaSplash';
 import { styleDefines, type StyleId } from './style';
 import { CHUNK_VERTEX, chunkGrid, createBatch, type TerrainUniforms } from './terrainBatch';
 import type { TerrainSource } from './terrainSource';
@@ -54,6 +55,7 @@ in vec3 vWorld;
 in vec2 vTexel;
 flat in int vLayer;
 out vec4 outColor;
+${SEA_SPLASH_PARS}
 
 // テクスチャの繰り返しの幅が PATTERN_PERIOD を割り切れば、原点の移動で模様は動かない
 vec2 ripple(vec2 p, float period, vec2 speed) {
@@ -128,6 +130,36 @@ float ripples(vec2 p, float cell, float speed, float footprint) {
   if (size < .3) return 0.;
   return (1. - smoothstep(0., width, abs(r - phase * (.12 + .26 * size)))) * (1. - phase) * min(1., .05 / blur);
 }
+
+#if STYLE == 2
+/** size は面の模様の大きさ。長さ方向は 4 倍、幅は半分にして、横に引いた筆の跡にする */
+float stroke(vec2 q, float size, float footprint) {
+  // 穂先が割れたように、幅方向に揺らす
+  float split = textureLod(detailMap, q / (size * 2.), 1.).b - .5;
+  return textureLod(detailMap, q / vec2(size * 2., size * .5) + vec2(0., split * .06), log2(max(footprint * 512. / size, 1.))).g;
+}
+
+/**
+ * 筆の跡。画面で横向きになるように、45 度ごとの 4 通りから視線に直交するものを混ぜる。
+ * 整数の行列なので、原点が移っても模様は動かない
+ */
+float strokes(vec2 p, vec2 across, float dist, float footprint) {
+  const mat2 turns[4] = mat2[4](mat2(1., 0., 0., 1.), mat2(1., -1., 1., 1.), mat2(0., -1., 1., 0.), mat2(-1., -1., 1., -1.));
+  const vec2 along[4] = vec2[4](vec2(1., 0.), vec2(.7071, .7071), vec2(0., 1.), vec2(-.7071, .7071));
+  // 手前の筆を細くすると、泳ぐ速さで流れたときに明滅して見える
+  float level = log2(clamp(dist, 256., 4096.));
+  float size = exp2(floor(level)) / 4.;
+  float sum = 0., total = 0.;
+  for (int i = 0; i < 4; i++) {
+    float w = pow(abs(dot(along[i], across)), 16.);
+    if (w < .02) continue;
+    vec2 q = turns[i] * p;
+    sum += w * mix(stroke(q, size, footprint), stroke(q, size * 2., footprint), fract(level));
+    total += w;
+  }
+  return sum / total;
+}
+#endif
 
 /** 夜光虫の青い光。surf は波打ち際の泡の濃さ */
 vec3 seaLight(vec2 p, float surf, float dist, float footprint) {
@@ -223,6 +255,10 @@ void main() {
   vec2 slope = turned(p, 32., vec2(1.6, .7), mat2(2., 1., -1., 2.)) * .22 * exp(-dist / 500.)
     + turned(p, 128., vec2(-1.2, 2.3), mat2(2., -1., 1., 2.)) * .3 * exp(-dist / 2500.)
     + turned(p, 1024., vec2(2., -1.), mat2(1., 2., -2., 1.)) * .12;
+  vec2 stirred;
+  float froth, aerated;
+  splashSea(vWorld.xz, footprint, stirred, froth, aerated);
+  slope += stirred;
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
 #else
   vec2 slope = ripple(p, 256., vec2(2.4, 1.1)) * .16 * exp(-dist / 1500.) + ripple(p.yx, 1024., vec2(-2., 3.)) * .08;
@@ -263,7 +299,7 @@ void main() {
 #elif STYLE == 1
   vec3 shallow = lin(vec3(.50, .86, .80)), deep = lin(vec3(.18, .55, .70));
 #else
-  vec3 shallow = lin(vec3(.70, .90, .85)), deep = lin(vec3(.36, .62, .74));
+  vec3 shallow = lin(vec3(.50, .82, .70)), deep = lin(vec3(.10, .26, .58));
 #endif
 #if STYLE == 0 || STYLE == 2
   // 深さの色を段にする
@@ -279,20 +315,20 @@ void main() {
   vec2 bent = p + 40. * (texture(detailMap, p / 256.).ba - .5);
   float stroke = texture(detailMap, mat2(2., 1., -1., 2.) * bent / vec2(512., 128.)).g;
   float wide = texture(detailMap, mat2(2., -1., 1., 2.) * bent / vec2(1024., 512.)).r;
-#elif STYLE == 2
-  // 絵の具が溜まった濃い所と、紙の目に残る粒
-  float wash = texture(detailMap, p / 512.).g + .35 * (texture(detailMap, p / 64.).r - .5);
-  float grain = texture(detailMap, mat2(2., 1., -1., 2.) * p / 64.).r;
 #endif
   vec3 sunlight = sunColor * max(sunDir.y, .15) * .7 * lit + ambientColor * .8;
   vec3 color = mix(shallow, deep, depth) * sunlight;
+#if STYLE == 2
+  // 面の中で、群青からビリジアンと紫へゆっくり色が移る。手前は群青にまとめる
+  float violet = texture(detailMap, p / 8192.).g, green = texture(detailMap, mat2(1., 1., -1., 1.) * p / 8192.).r;
+  float away = smoothstep(60., 900., dist);
+  color = mix(color, lin(vec3(.34, .28, .64)) * sunlight, smoothstep(.3, .85, violet) * (.2 + .45 * away));
+  color = mix(color, lin(vec3(.06, .50, .50)) * sunlight, smoothstep(.3, .85, green) * (.1 + .6 * away));
+  color = mix(color, lin(vec3(.07, .17, .50)) * sunlight, (1. - away) * .5 * depth);
+#endif
 #if STYLE == 0
   float painted = 1. - smoothstep(600., 2500., dist);
   color *= 1. + (smoothstep(.56, .62, stroke) * .1 - smoothstep(.56, .62, wide) * .07) * painted;
-#elif STYLE == 2
-  float pooled = 1. - smoothstep(0., .04, abs(wash - .52));
-  color *= 1. + ((smoothstep(.48, .56, wash) - .5) * .1 - pooled * .09) * (1. - smoothstep(1500., 6000., dist))
-    + (grain - .5) * .12 * (1. - smoothstep(100., 500., dist));
 #endif
 
   // 浅瀬は底の砂が透けて、光の網目が揺れる
@@ -330,8 +366,18 @@ void main() {
 
   vec3 R = reflect(-V, n);
   R.y = abs(R.y);
-  float fresnel = min(.02 + .98 * pow(1. - max(dot(n, V), 0.), 5.), STYLE == 3 ? .75 : .5);
+  float fresnel = min(.02 + .98 * pow(1. - max(dot(n, V), 0.), 5.), STYLE == 3 ? .75 : STYLE == 2 ? .35 : .5);
   color = mix(color, skyColor(R), fresnel);
+#if STYLE == 2
+  float brush = strokes(p, normalize(vec2(-V.z, V.x) + 1e-5), dist, footprint);
+  float fading = 1. - smoothstep(2500., 9000., dist);
+  // 上から重ねた大きな筆。縁がくっきり残る
+  float broad = strokes(p, normalize(vec2(-V.z, V.x) + 1e-5), dist * 6., footprint);
+  color *= 1. - smoothstep(.55, .59, broad) * .2 * fading;
+  fading *= .45 + .55 * smoothstep(30., 250., dist);
+  color *= 1. - smoothstep(.52, .7, brush) * .3 * fading;
+  color = mix(color, vec3(.9) * (sunColor * .8 * lit + ambientColor), smoothstep(.33, .2, brush) * .5 * fading);
+#endif
 #if STYLE == 3
   // 太陽の側の波は、光が抜けて緑がかる
   float toward = max(dot(normalize(-V.xz + 1e-5), normalize(sunDir.xz + 1e-5)), 0.);
@@ -389,6 +435,7 @@ void main() {
   }
 #if STYLE == 3
   color = mix(color, vec3(.7) * (sunColor * .7 * lit + ambientColor), surf * .6);
+  color = splashColor(color, froth, aerated, sunColor * .7 * lit + ambientColor);
 #else
   color = mix(color, vec3(.95) * (sunColor * .9 * lit + ambientColor), surf * (STYLE == 1 ? .6 : .85));
 #endif

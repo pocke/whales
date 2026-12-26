@@ -9,6 +9,9 @@ export const smoothstep = (x: number) => {
 export const approach = (current: number, target: number, dt: number, tau: number) =>
   target + (current - target) * Math.exp(-dt / tau);
 
+/** from を to へ、step を超えないように近づける */
+export const stepToward = (from: number, to: number, step: number) => (to > from ? Math.min(to, from + step) : Math.max(to, from - step));
+
 export const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /** 同じシードから 0 以上 1 未満の同じ列を返す (mulberry32) */
