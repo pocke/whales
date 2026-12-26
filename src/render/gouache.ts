@@ -76,6 +76,7 @@ precision highp float;
 ${ANCHORED}
 uniform sampler2D colorMap, paintMap;
 uniform bool light;
+uniform float waterLevel;
 in vec2 vUv;
 out vec4 outColor;
 
@@ -88,6 +89,18 @@ float nearness(ivec2 p) {
 #else
   return (d + depthParams.x) / depthParams.y;
 #endif
+}
+
+/** 輪郭を揺らす量。screen は画面の高さの画素数 */
+vec2 frayNoise(Surface s, float screen) {
+  float level = log2(max(s.dist, 8.) * screenSpan(.2));
+  float period = exp2(floor(level)), blend = smoothstep(.3, .7, fract(level));
+  // 手前の面を選び直す所では画面上の微分が飛ぶので、ミップは 1 周期の画素数から決める
+  float lod = max(log2(64. * max(s.dist, 8.) / (period * .5 * lens.y * screen)), 0.);
+  vec2 noise = vec2(0.);
+  if (blend < 1.) noise += (1. - blend) * textureLod(noiseMap, (mod(s.shift, period) + s.p) / period, lod).rg;
+  if (blend > 0.) noise += blend * textureLod(noiseMap, (mod(s.shift, period * 2.) + s.p) / (period * 2.), lod - 1.).rg;
+  return noise;
 }
 
 void main() {
@@ -107,14 +120,10 @@ void main() {
     float front = max(nearness(q), max(
       max(nearness(q + ivec2(reach, 0)), nearness(q - ivec2(reach, 0))),
       max(nearness(q + ivec2(0, reach)), nearness(q - ivec2(0, reach)))));
-    Surface edge = surface;
-    if (front > nearness(q) * 1.02) edge = surfaceAt(vUv, 1. / front);
-    // 手前の面を選び直す所では画面上の微分が飛ぶので、ミップは 0 に固定する。1 周期は 144 画素で 64 テクセルより大きい
-    float level = log2(max(edge.dist, 8.) * screenSpan(.2));
-    float period = exp2(floor(level)), blend = smoothstep(.3, .7, fract(level));
-    vec2 noise = vec2(0.);
-    if (blend < 1.) noise += (1. - blend) * textureLod(noiseMap, (mod(edge.shift, period) + edge.p) / period, 0.).rg;
-    if (blend > 0.) noise += blend * textureLod(noiseMap, (mod(edge.shift, period * 2.) + edge.p) / (period * 2.), 0.).rg;
+    // 水平線の近くの平らな面は隣の画素との距離の差が大きいので、少しずつ手前の面に寄せる
+    float lifted = smoothstep(1.02, 1.1, front / max(nearness(q), 1e-7));
+    vec2 noise = frayNoise(surface, size.y);
+    if (lifted > 0.) noise = mix(noise, frayNoise(surfaceAt(vUv, 1. / front), size.y), lifted);
     fray = (noise - .5) * 1.7;
   }
   vec2 uv = vUv + fray * 5. * scale / size;
@@ -146,10 +155,9 @@ void main() {
   // 手前の紙の縁は、かすれた濃い線で締める
   float rim = smoothstep(.25, .6, -bend);
   // 水中では海面の裏と海底が遠くで合わさり、その折れ目も面の切れ目に見える。水に溶けて見えない距離には影も縁も付けない
-  if (cameraMatrix[3].y < 0.) {
-    shaded *= 1. - smoothstep(100., 200., 1. / above);
-    rim *= 1. - smoothstep(100., 200., 1. / here);
-  }
+  float submerged = 1. - smoothstep(-.5, .5, cameraMatrix[3].y - waterLevel);
+  shaded *= 1. - submerged * smoothstep(100., 200., 1. / above);
+  rim *= 1. - submerged * smoothstep(100., 200., 1. / here);
 
   color *= mix(vec3(1.), vec3(.66, .66, .82), shaded);
 
@@ -168,7 +176,10 @@ void main() {
 }`;
 
 /** 絵本の画面全体の加工。light の間は、紙の目、筆の跡、輪郭の揺れを省く */
-export function createGouache(quality: () => { readonly light: boolean } = () => ({ light: false })) {
+export function createGouache(
+  quality: () => { readonly light: boolean } = () => ({ light: false }),
+  waterLevel: THREE.IUniform<number> = { value: 0 },
+) {
   const paint = new THREE.DataTexture(paintPixels(SIZE, 7), SIZE, SIZE);
   paint.wrapS = paint.wrapT = THREE.RepeatWrapping;
   paint.magFilter = THREE.LinearFilter;
@@ -177,7 +188,8 @@ export function createGouache(quality: () => { readonly light: boolean } = () =>
   paint.anisotropy = 4;
   paint.needsUpdate = true;
 
-  const anchor = createAnchor();
+  // 絵本のクジラは頭が大きい
+  const anchor = createAnchor(true);
 
   const uniforms = {
     ...anchor.uniforms,
@@ -185,6 +197,7 @@ export function createGouache(quality: () => { readonly light: boolean } = () =>
     noiseMap: { value: noiseTexture() },
     paintMap: { value: paint },
     light: { value: false },
+    waterLevel,
   };
   const scene = new THREE.Scene().add(
     fullScreenTriangle(
@@ -199,7 +212,6 @@ export function createGouache(quality: () => { readonly light: boolean } = () =>
   );
   const screen = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const output = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
-  let whales: { list: readonly WhaleInstance[]; own: WhaleInstance } | null = null;
 
   const composite = (renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, source: THREE.WebGLRenderTarget) => {
     output.setSize(source.width, source.height);
@@ -207,16 +219,13 @@ export function createGouache(quality: () => { readonly light: boolean } = () =>
     uniforms.light.value = quality().light;
     uniforms.colorMap.value = source.texture;
     anchor.setView(camera, source);
-    // 絵本のクジラは頭が大きい
-    if (whales) anchor.setBodies(whales.list, whales.own, camera.position, true);
     renderer.setRenderTarget(output);
     renderer.render(scene, screen);
     return output.texture;
   };
   return Object.assign(composite, {
     update({ origin }: World, list: readonly WhaleInstance[], own: WhaleInstance) {
-      anchor.setOrigin(origin);
-      whales = { list, own };
+      anchor.follow(origin, list, own);
     },
     /** 使わない間の描画先を手放す。次に描くと作り直される */
     release: () => output.dispose(),

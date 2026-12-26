@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { buildWhaleMesh } from '../whale/buildMesh';
 import { individualOf } from '../whale/individual';
 import { shapeOf, SPECIES } from '../whale/species';
-import { anchorShift, ANCHOR_WRAP, bodyCoord, createAnchor, MAX_BODIES } from './anchored';
+import { anchorShift, ANCHOR_WRAP, createAnchor } from './anchored';
 import { orientBody } from './orientation';
 import { createInstance, type WhaleInstance } from './whale';
 
@@ -12,11 +13,38 @@ const whaleAt = (x: number, y: number, z: number, seed = 1): WhaleInstance => {
   return instance;
 };
 
+const lookingDown = (x = 0, y = 0, z = 0) => {
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 2, 40000);
+  camera.position.set(x, y, z);
+  camera.lookAt(x + 1, y, z);
+  camera.updateMatrixWorld();
+  return camera;
+};
+const source = { depthTexture: null } as unknown as THREE.WebGLRenderTarget;
+
+/** surfaceAt が uniform から体の座標を求める計算 */
+function bodyCoord(uniforms: ReturnType<typeof createAnchor>['uniforms'], world: THREE.Vector3) {
+  const place = uniforms.bodyPlace.value[0]!;
+  const turn = uniforms.bodyTurn.value[0]!;
+  const swim = uniforms.bodySwim.value[0]!;
+  const q = world
+    .clone()
+    .sub(new THREE.Vector3(place.x, place.y, place.z))
+    .applyQuaternion(new THREE.Quaternion(turn.x, turn.y, turn.z, turn.w))
+    .divideScalar(place.w);
+  const u = q.x / swim.w;
+  const k = Math.min(1, Math.max(0, (0.21 - u) / 0.71));
+  return [q.x, q.y - swim.x * k * k * Math.sin(swim.y + u * 3.9), q.z - swim.z * u * u * swim.w * 0.28];
+}
+
 describe('体の座標', () => {
   it('しなって傾いた体の表面の点から、しなる前のメッシュの点に戻る', () => {
     const whale = whaleAt(100, 50, -30);
     Object.assign(whale, { yaw: 2.1, pitch: 0.4, roll: -0.7, swimPhase: 1.3, swimStrength: 1.2, turnBend: 0.3 });
     const { length } = shapeOf('humpback', whale.individual.variant);
+    const anchor = createAnchor();
+    anchor.follow({ x: 0, z: 0 }, [whale], whale);
+    anchor.setView(lookingDown(60, 50, -30), source);
     const object = new THREE.Object3D();
     orientBody(object, whale.yaw, whale.pitch, whale.roll);
     for (const x of [0.4, 0, -0.3, -0.45]) {
@@ -31,11 +59,24 @@ describe('体の座標', () => {
       bent.z += whale.turnBend * u * u * length * 0.28;
       const world = bent.multiplyScalar(whale.individual.scale).applyQuaternion(object.quaternion).add(whale.position);
 
-      const back = bodyCoord(whale, world);
+      const back = bodyCoord(anchor.uniforms, world);
       expect(back[0]).toBeCloseTo(rest.x, 6);
       expect(back[1]).toBeCloseTo(rest.y, 6);
       expect(back[2]).toBeCloseTo(rest.z, 6);
     }
+  });
+
+  it('イッカクの牙の先まで、体かどうかを調べる距離に入る', () => {
+    const whale = createInstance({ ...individualOf('narwhal', 1), variant: 'male', tusk: 1 });
+    const mesh = buildWhaleMesh('narwhal', 'male', 'mid');
+    let furthest = 0;
+    for (let i = 0; i < mesh.positions.length; i += 3) {
+      furthest = Math.max(furthest, Math.hypot(mesh.positions[i]!, mesh.positions[i + 1]!, mesh.positions[i + 2]!));
+    }
+    const anchor = createAnchor();
+    anchor.follow({ x: 0, z: 0 }, [whale], whale);
+    anchor.setView(lookingDown(-30), source);
+    expect(anchor.uniforms.bodyRange.value[0]!.z).toBeGreaterThanOrEqual(furthest * whale.individual.scale);
   });
 });
 
@@ -55,32 +96,46 @@ describe('模様を読む座標', () => {
 });
 
 describe('体として扱うクジラ', () => {
-  const uniforms = (list: WhaleInstance[], own: WhaleInstance) => {
-    const anchor = createAnchor();
-    anchor.setBodies(list, own, new THREE.Vector3(), false);
-    return anchor.uniforms;
+  const follow = (anchor: ReturnType<typeof createAnchor>, list: WhaleInstance[], own: WhaleInstance) => {
+    anchor.follow({ x: 0, z: 0 }, list, own);
+    anchor.setView(lookingDown(), source);
+    const { bodyCount, bodyPlace } = anchor.uniforms;
+    return bodyPlace.value.slice(0, bodyCount.value).map((v) => Math.round(v.x));
   };
 
   it('プレイヤーと、画面で大きく見える順の他のクジラを選ぶ', () => {
-    const own = whaleAt(0, 0, -40);
+    const own = whaleAt(40, 0, 0);
     const far = [900, 100, 500, 60, 700].map((d, i) => whaleAt(d, 0, 0, i + 2));
-    const { bodyCount, bodyPlace } = uniforms([own, ...far], own);
-    expect(bodyCount.value).toBe(MAX_BODIES);
-    expect(bodyPlace.value.slice(0, MAX_BODIES).map((v) => Math.hypot(v.x, v.z))).toEqual([40, 60, 100, 500]);
+    expect(follow(createAnchor(), [own, ...far], own)).toEqual([40, 60, 100, 500]);
+  });
+
+  it('カメラの後ろや画面の外のクジラは、近くても選ばない', () => {
+    const own = whaleAt(40, 0, 0);
+    const behind = whaleAt(-30, 0, 0, 2);
+    const beside = whaleAt(30, 0, 500, 3);
+    const seen = whaleAt(600, 0, 0, 4);
+    expect(follow(createAnchor(), [own, behind, beside, seen], own)).toEqual([40, 600]);
+  });
+
+  it('同じくらいの大きさのクジラは、前のコマで選んだ方を選び続ける', () => {
+    const anchor = createAnchor();
+    const own = whaleAt(40, 0, 0);
+    const pod = [60, 70, 100].map((d) => whaleAt(d, 0, 0, 2));
+    const rival = whaleAt(105, 0, 0, 2);
+    expect(follow(anchor, [own, ...pod, rival], own)).toEqual([40, 60, 70, 100]);
+    rival.position = { x: 97, y: 0, z: 0 };
+    expect(follow(anchor, [own, ...pod, rival], own)).toEqual([40, 60, 70, 100]);
   });
 
   it('クジラを隠している間は、プレイヤーの場所を体として扱わない', () => {
-    const own = whaleAt(0, 0, -40);
-    const other = whaleAt(100, 0, 0, 2);
-    const { bodyCount, bodyPlace } = uniforms([other], own);
-    expect(bodyCount.value).toBe(1);
-    expect(bodyPlace.value[0]!.x).toBe(100);
+    const own = whaleAt(40, 0, 0);
+    expect(follow(createAnchor(), [whaleAt(100, 0, 0, 2)], own)).toEqual([100]);
   });
 
   it('透けて消えかけたクジラは選ばない', () => {
-    const own = whaleAt(0, 0, -40);
-    const fading = whaleAt(10, 0, 0, 2);
+    const own = whaleAt(40, 0, 0);
+    const fading = whaleAt(60, 0, 0, 2);
     fading.opacity = 0.2;
-    expect(uniforms([own, fading], own).bodyCount.value).toBe(1);
+    expect(follow(createAnchor(), [own, fading], own)).toEqual([40]);
   });
 });

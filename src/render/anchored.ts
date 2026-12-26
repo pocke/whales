@@ -18,20 +18,6 @@ const SOLID = 0.5;
 
 export const anchorShift = (origin: number) => origin % ANCHOR_WRAP;
 
-/** 画素の位置から、しなる前のメッシュの座標へ。GLSL の bodyPoint と同じ式で、しなりは whale.ts の頂点シェーダーと同じ式 */
-export function bodyCoord(whale: WhaleInstance, point: { x: number; y: number; z: number }): [number, number, number] {
-  const { turn, swim, scale } = bodyFrame(whale);
-  const p = new THREE.Vector3()
-    .copy(point as THREE.Vector3)
-    .sub(whale.position as THREE.Vector3)
-    .applyQuaternion(turn.invert())
-    .divideScalar(scale);
-  const [amplitude, phase, bend, length] = swim;
-  const u = p.x / length;
-  const k = Math.min(1, Math.max(0, (0.21 - u) / 0.71));
-  return [p.x, p.y - amplitude * k * k * Math.sin(phase + u * 3.9), p.z - bend * u * u * length * 0.28];
-}
-
 const orientation = new THREE.Object3D();
 
 function bodyFrame(whale: WhaleInstance) {
@@ -114,7 +100,7 @@ Surface surfaceAt(vec2 uv, float z) {
   s.dist = length(rel);
   vec3 across = cross(s.dx, s.dy);
   s.normal = sky ? rel / 4096. : across * inversesqrt(max(dot(across, across), 1e-30));
-  s.toward = rel / s.dist;
+  s.toward = rel / max(s.dist, 1e-6);
   s.turnX = dFdx(s.toward);
   s.turnY = dFdy(s.toward);
   s.distant = sky ? 0. : 1. - smoothstep(.08, .3, abs(dot(s.normal, s.toward)));
@@ -169,13 +155,13 @@ void project(sampler2D map, vec3 p, vec3 shift, vec3 px, vec3 py, vec3 normal, f
   facing *= facing;
   facing *= facing;
   facing = max(facing / max(dot(facing, vec3(1.)), 1e-12) - .08, 0.);
-  for (int step = 0; step < 2; step++) {
-    float weight = share * (step == 0 ? 1. - upper : upper);
+  for (int octave = 0; octave < 2; octave++) {
+    float weight = share * (octave == 0 ? 1. - upper : upper);
     if (weight <= 0.) continue;
-    float size = exp2(low + float(step));
+    float size = exp2(low + float(octave));
     vec3 at = (mod(shift, size) + p) / size, gx = px / size, gy = py / size;
     // 段と投影する向きごとにずらして、同じ模様が重ならないようにする
-    vec2 offset = fract((low + float(step)) * vec2(.37, .61));
+    vec2 offset = fract((low + float(octave)) * vec2(.37, .61));
     if (facing.x > 0.) {
       float w = weight * facing.x;
       sum += w * (textureGrad(map, at.zy + offset, gx.zy, gy.zy) - .5);
@@ -213,13 +199,22 @@ vec4 anchoredTexture(sampler2D map, Surface s, float fraction) {
 const hulls = new WeakMap<object, BodyHull[]>();
 
 function hullOf(whale: WhaleInstance, swell: boolean) {
+  const open = whale.individual.species === 'blue' && (whale.extra?.[0] ?? 0) > 0;
   let cached = hulls.get(whale.individual);
   if (!cached) hulls.set(whale.individual, (cached = []));
-  return (cached[Number(swell)] ??= bodyHull(whale.individual, swell));
+  return (cached[Number(swell) + Number(open) * 2] ??= bodyHull(whale.individual, swell, open));
+}
+
+/** しなりと旋回の曲げを含めて、体が基準点から届く距離 (m) */
+function reachOf(whale: WhaleInstance, hull: BodyHull) {
+  const { scale, swim } = bodyFrame(whale);
+  const [amplitude, , turnBend, length] = swim;
+  return (hull.radius + Math.abs(amplitude) + Math.abs(turnBend) * length * 0.28) * scale;
 }
 
 /** ANCHORED を差し込んだシェーダーの uniform と、その更新。画風ごとに 1 組持つ */
-export function createAnchor() {
+/** swell は絵本の頭を大きくした形 */
+export function createAnchor(swell = false) {
   const vectors = (count: number) => ({ value: Array.from({ length: count }, () => new THREE.Vector4()) });
   const uniforms = {
     depthMap: { value: null as THREE.Texture | null },
@@ -235,38 +230,54 @@ export function createAnchor() {
     bodySlices: { value: Array.from({ length: MAX_BODIES * HULL_SLICES }, () => new THREE.Vector3()) },
   };
   const chosen: WhaleInstance[] = [];
+  let previous = new Set<WhaleInstance>();
+  const frustum = new THREE.Frustum();
+  const projection = new THREE.Matrix4();
+  const sphere = new THREE.Sphere();
   const size = new Map<WhaleInstance, number>();
+  let followed: { list: readonly WhaleInstance[]; own: WhaleInstance } | null = null;
+
+  const chooseBodies = (list: readonly WhaleInstance[], own: WhaleInstance, camera: THREE.PerspectiveCamera) => {
+    const viewpoint = camera.position;
+    projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(projection);
+    size.clear();
+    chosen.length = 0;
+    for (const whale of list) {
+      if (whale.opacity < SOLID) continue;
+      const { x, y, z } = whale.position;
+      const distance = Math.hypot(x - viewpoint.x, y - viewpoint.y, z - viewpoint.z);
+      sphere.center.set(x, y, z);
+      sphere.radius = reachOf(whale, hullOf(whale, swell));
+      if (!frustum.intersectsSphere(sphere)) continue;
+      // 大きさが拮抗する 2 頭がコマごとに入れ替わると模様が飛ぶので、選んでいた方を優先する
+      const held = previous.has(whale) ? 1.2 : 1;
+      size.set(whale, whale === own ? Infinity : (held * whale.individual.length) / Math.max(distance, 1));
+      chosen.push(whale);
+    }
+    chosen.sort((a, b) => size.get(b)! - size.get(a)!);
+    uniforms.bodyCount.value = Math.min(chosen.length, MAX_BODIES);
+    previous = new Set(chosen.slice(0, MAX_BODIES));
+    for (let i = 0; i < uniforms.bodyCount.value; i++) {
+      const whale = chosen[i]!;
+      const { position } = whale;
+      const { turn, scale, swim } = bodyFrame(whale);
+      const hull = hullOf(whale, swell);
+      turn.invert();
+      uniforms.bodyPlace.value[i]!.set(position.x, position.y, position.z, scale);
+      uniforms.bodyTurn.value[i]!.set(turn.x, turn.y, turn.z, turn.w);
+      uniforms.bodySwim.value[i]!.set(...swim);
+      uniforms.bodyRange.value[i]!.set(hull.xMin, hull.xMax, reachOf(whale, hull), 0);
+      hull.slices.forEach((slice, k) => uniforms.bodySlices.value[i * HULL_SLICES + k]!.set(...slice));
+    }
+  };
 
   return {
     uniforms,
-    setOrigin({ x, z }: { x: number; z: number }) {
+    /** 毎フレームの世界の状態。list は描くクジラ、own はプレイヤー */
+    follow({ x, z }: { x: number; z: number }, list: readonly WhaleInstance[], own: WhaleInstance) {
       uniforms.originShift.value.set(anchorShift(x), 0, anchorShift(z));
-    },
-    /** list は描くクジラ、own はプレイヤー。viewpoint はカメラの位置。swell は絵本の頭を大きくした形 */
-    setBodies(list: readonly WhaleInstance[], own: WhaleInstance, viewpoint: THREE.Vector3, swell: boolean) {
-      size.clear();
-      chosen.length = 0;
-      for (const whale of list) {
-        if (whale.opacity < SOLID) continue;
-        const { x, y, z } = whale.position;
-        const distance = Math.hypot(x - viewpoint.x, y - viewpoint.y, z - viewpoint.z);
-        size.set(whale, whale === own ? Infinity : whale.individual.length / Math.max(distance, 1));
-        chosen.push(whale);
-      }
-      chosen.sort((a, b) => size.get(b)! - size.get(a)!);
-      uniforms.bodyCount.value = Math.min(chosen.length, MAX_BODIES);
-      for (let i = 0; i < uniforms.bodyCount.value; i++) {
-        const whale = chosen[i]!;
-        const { position } = whale;
-        const { turn, scale, swim } = bodyFrame(whale);
-        const hull = hullOf(whale, swell);
-        turn.invert();
-        uniforms.bodyPlace.value[i]!.set(position.x, position.y, position.z, scale);
-        uniforms.bodyTurn.value[i]!.set(turn.x, turn.y, turn.z, turn.w);
-        uniforms.bodySwim.value[i]!.set(...swim);
-        uniforms.bodyRange.value[i]!.set(hull.xMin, hull.xMax, whale.individual.length * 0.85, 0);
-        hull.slices.forEach((slice, k) => uniforms.bodySlices.value[i * HULL_SLICES + k]!.set(...slice));
-      }
+      followed = { list, own };
     },
     setView(camera: THREE.PerspectiveCamera, source: THREE.WebGLRenderTarget) {
       const p = camera.projectionMatrix.elements;
@@ -274,6 +285,7 @@ export function createAnchor() {
       uniforms.lens.value.set(p[0]!, p[5]!, p[8]!, p[9]!);
       uniforms.depthParams.value.set(p[10]!, p[14]!, Math.log2(camera.far + 1), 0);
       uniforms.cameraMatrix.value.copy(camera.matrixWorld);
+      if (followed) chooseBodies(followed.list, followed.own, camera);
     },
   };
 }

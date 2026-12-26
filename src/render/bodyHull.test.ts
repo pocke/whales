@@ -2,8 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { buildWhaleMesh } from '../whale/buildMesh';
 import { headSwell } from '../whale/headSwell';
 import { calfOf, HEAD_PIVOT, individualOf, type Individual } from '../whale/individual';
+import { BLUE_FEATURES } from '../whale/shapes/blue';
 import { shapeOf, SPECIES, SPECIES_IDS } from '../whale/species';
-import { bodyHull, hullContains, HULL_SLICES } from './bodyHull';
+import { bodyHull, HULL_SLICES, type BodyHull } from './bodyHull';
+
+/** surfaceAt が画素を体とみなす判定 */
+function hullContains({ xMin, xMax, slices }: BodyHull, [x, y, z]: [number, number, number]) {
+  const slice = slices[Math.floor(((x - xMin) / (xMax - xMin)) * HULL_SLICES)];
+  return slice !== undefined && y >= slice[0] && y <= slice[1] && Math.abs(z) <= slice[2];
+}
 
 /** whale.ts の頂点シェーダーが、しなりの前に掛ける個体差。背びれと頭 */
 function shaped(individual: Individual, [x, y, z]: number[], fin: number[], swell: boolean): [number, number, number] {
@@ -25,7 +32,8 @@ function shaped(individual: Individual, [x, y, z]: number[], fin: number[], swel
 const everyVariant = SPECIES_IDS.flatMap((species) => SPECIES[species].variants.map((v) => ({ species, variant: v.id })));
 
 describe('体を囲む形', () => {
-  it.each(everyVariant.flatMap((v) => (['mid', 'lowPoly'] as const).map((lod) => ({ ...v, lod }))))('$species $variant $lod のメッシュの頂点をすべて含む', ({ species, variant, lod }) => {
+  // near は頂点が多いので、牙のある 1 種だけを調べる
+  it.each(everyVariant.flatMap((v) => (v.species === 'narwhal' ? (['near', 'mid', 'lowPoly'] as const) : (['mid', 'lowPoly'] as const)).map((lod) => ({ ...v, lod }))))('$species $variant $lod のメッシュの頂点をすべて含む', ({ species, variant, lod }) => {
     const mesh = buildWhaleMesh(species, variant, lod);
     const grown = { ...individualOf(species, 1), variant, dorsalHeight: 1.15 };
     const calf = { ...calfOf(species, 2, 20), variant };
@@ -40,6 +48,36 @@ describe('体を囲む形', () => {
         expect(outside).toEqual([]);
       }
     }
+  });
+
+  it('口を開けたシロナガスクジラの下あごとのども含む', () => {
+    const mesh = buildWhaleMesh('blue', 'adult', 'mid');
+    const individual = individualOf('blue', 1);
+    const L = shapeOf('blue', 'adult').length;
+    const { mouth } = BLUE_FEATURES;
+    const hull = bodyHull(individual, false, true);
+    const outside: number[][] = [];
+    for (let i = 0; i < mesh.positions.length; i += 3) {
+      let [x, y, z] = [mesh.positions[i]!, mesh.positions[i + 1]!, mesh.positions[i + 2]!];
+      const s = 0.5 - x / L;
+      // whale.ts の iExtra.x の分岐。口の中の点は、口の線より下を下あごとする
+      const at = Math.max(0, mouth.findIndex(([end]) => s <= end) - 1);
+      const [from, to] = [mouth[at]!, mouth[at + 1]!];
+      const lip = from[1] + (to[1] - from[1]) * Math.min(1, Math.max(0, (s - from[0]) / (to[0] - from[0])));
+      if (y / L < lip && s < 0.56) {
+        const hinge = [(0.5 - mouth.at(-1)![0]) * L, mouth.at(-1)![1] * L];
+        if (s < 0.22) {
+          const [dx, dy] = [x - hinge[0]!, y - hinge[1]!];
+          x = hinge[0]! + Math.cos(-0.6) * dx - Math.sin(-0.6) * dy;
+          y = hinge[1]! + Math.sin(-0.6) * dx + Math.cos(-0.6) * dy;
+        }
+        const pouch = Math.min(1, Math.max(0, (s - 0.08) / 0.16)) * Math.min(1, Math.max(0, (0.56 - s) / 0.26));
+        y -= pouch * L * 0.07;
+        z *= 1 + pouch * 0.75;
+      }
+      if (!hullContains(hull, [x, y, z])) outside.push([x, y, z]);
+    }
+    expect(outside).toEqual([]);
   });
 
   it('体から離れた水面や地面は含まない', () => {

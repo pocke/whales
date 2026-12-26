@@ -1,7 +1,7 @@
 import { headSwell } from '../whale/headSwell';
 import { HEAD_PIVOT, type Individual } from '../whale/individual';
 import { bladeFrame, bodyTable, sectionAt, sectionPoint, xOf, type Vec } from '../whale/shape';
-import { shapeOf } from '../whale/species';
+import { shapeOf, SPECIES } from '../whale/species';
 import { tuskAxis } from '../whale/tusk';
 
 export const HULL_SLICES = 16;
@@ -14,23 +14,29 @@ export interface BodyHull {
   xMin: number;
   xMax: number;
   slices: [number, number, number][];
-}
-
-export function hullContains({ xMin, xMax, slices }: BodyHull, [x, y, z]: Vec) {
-  const slice = slices[Math.floor(((x - xMin) / (xMax - xMin)) * HULL_SLICES)];
-  return slice !== undefined && y >= slice[0] && y <= slice[1] && Math.abs(z) <= slice[2];
+  /** 体の基準点から一番遠い点までの距離 */
+  radius: number;
 }
 
 /** 胸びれの羽ばたき (whale.ts) が先端を動かす幅の、胸びれの長さに対する比 */
 const FLAP = 0.24;
+/** 口を開けたときに下あごが回る角度 (rad) */
+const JAW_DROP = 0.6;
 
-export function bodyHull(individual: Individual, swell: boolean): BodyHull {
+const smoothstep = (from: number, to: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - from) / (to - from)));
+  return t * t * (3 - 2 * t);
+};
+
+/** open はシロナガスクジラが口を開けている間 */
+export function bodyHull(individual: Individual, swell: boolean, open = false): BodyHull {
   const shape = shapeOf(individual.species, individual.variant);
   const L = shape.length;
   const margin = 0.02 * L;
   const points: [number, number, number, number][] = [];
   const pivot = HEAD_PIVOT * L;
   // slack は点の周りに足す上下の余裕
+  const mouth = open ? SPECIES[individual.species].features.mouth : null;
   const add = ([x, y, z]: Vec, slack = 0) => {
     if (x > pivot) {
       const t = Math.min(1, (x - pivot) / (0.12 * L));
@@ -39,15 +45,32 @@ export function bodyHull(individual: Individual, swell: boolean): BodyHull {
       z *= k;
       x = pivot + (x - pivot) * individual.headScale;
     }
-    const k = swell ? headSwell(x / L) : 1;
-    points.push([x, y * k, Math.abs(z) * k, slack]);
+    const push = (px: number, py: number, pz: number) => {
+      const k = swell ? headSwell(px / L) : 1;
+      points.push([px, py * k, Math.abs(pz) * k, slack]);
+    };
+    push(x, y, z);
+    // 口を開けると、口の線より下の下あごが下がり、のどが下と横へ膨らむ (whale.ts の iExtra.x)
+    const s = 0.5 - x / L;
+    if (!mouth || s > 0.56 || y / L > mouth[0]![1]) return;
+    let [jx, jy] = [x, y];
+    if (s < 0.25) {
+      const [hingeS, hingeY] = mouth.at(-1)!;
+      const [dx, dy] = [x - (0.5 - hingeS) * L, y - hingeY * L];
+      const [cos, sin] = [Math.cos(-JAW_DROP), Math.sin(-JAW_DROP)];
+      jx = (0.5 - hingeS) * L + cos * dx - sin * dy;
+      jy = hingeY * L + sin * dx + cos * dy;
+      push(jx, jy, z);
+    }
+    const pouch = smoothstep(0.08, 0.24, s) * (1 - smoothstep(0.3, 0.56, s));
+    push(jx, jy - pouch * L * 0.07, z * (1 + pouch * 0.75));
   };
 
   const table = bodyTable(shape);
-  for (let i = 0; i <= 120; i++) {
-    const s = i / 120;
+  for (let i = 0; i <= 60; i++) {
+    const s = i / 60;
     const section = sectionAt(shape, table, s);
-    for (let j = 0; j <= 16; j++) add([xOf(shape, s), ...sectionPoint(section, (j / 16) * Math.PI)]);
+    for (let j = 0; j <= 12; j++) add([xOf(shape, s), ...sectionPoint(section, (j / 12) * Math.PI)]);
   }
   for (const blade of shape.blades) {
     const frame = bladeFrame(shape, blade);
@@ -84,7 +107,9 @@ export function bodyHull(individual: Individual, swell: boolean): BodyHull {
 
   let xMin = Infinity;
   let xMax = -Infinity;
-  for (const [x] of points) {
+  let radius = 0;
+  for (const [x, y, z, slack] of points) {
+    radius = Math.max(radius, Math.hypot(x, Math.abs(y) + slack, z) + margin);
     xMin = Math.min(xMin, x);
     xMax = Math.max(xMax, x);
   }
@@ -103,5 +128,5 @@ export function bodyHull(individual: Individual, swell: boolean): BodyHull {
       slice[2] = Math.max(slice[2], z + margin);
     }
   }
-  return { xMin, xMax, slices };
+  return { xMin, xMax, slices, radius };
 }

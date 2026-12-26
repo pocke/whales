@@ -43,9 +43,9 @@ export function createPictureBook(
   quality: CurrentQuality = () => QUALITY.high,
 ) {
   const scene = new THREE.Scene();
-  const gouache = style === 'pictureBook' ? createGouache(quality) : null;
   const clip = createRiftClip();
   const lighting = { ...createLighting(style), ...clip };
+  const gouache = style === 'pictureBook' ? createGouache(quality, lighting.waterLevel) : null;
   const whales = createWhaleView(lighting, style, meshes);
   const spouts = createSpouts(lighting, style);
   const rings = createRings(lighting, style);

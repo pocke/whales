@@ -96,12 +96,12 @@ void main() {
     float sz = viewZ(uv);
     // 手前の物と奥は混ぜない。遠景どうしは、山と空も滲んで混ざる
     float w = max(1. - smoothstep(.15, .4, abs(sz - cz) / min(sz, cz)), smoothstep(1500., 4000., min(sz, cz)));
-    vec4 s = textureLod(source, uv, 0.);
+    vec4 texel = textureLod(source, uv, 0.);
     // 星のような 1 点の明るさは塗り面に混ぜない。混ぜると、周りに暗い縁ができる
-    w /= 1. + 4. * luma(s.rgb);
-    sum += s * w;
+    w /= 1. + 4. * luma(texel.rgb);
+    sum += texel * w;
     // 加算で描く流れ星は alpha が 1 を超える
-    total += min(s.a, 1.) * w;
+    total += min(texel.a, 1.) * w;
   }
   vec3 c = total > .001 ? toDisplay(sum.rgb / total) : toDisplay(textureLod(source, vUv, 0.).rgb);
 
@@ -131,8 +131,10 @@ float hash(uvec3 c, uint salt) {
 /** 空間の升目ごとの球が表面を切った所を、水滴が落ちて顔料を外へ押しやった跡 (バックラン) にする。x: 縁, y: 内側 */
 vec2 droplets(Surface s, float size, float wobble) {
   vec3 q = (s.shift + s.p) / size;
+  // 海面は高さ 0 にある。升目の境目がそこに来ると、どの球も海面を切らず跡が出ない
+  q.y += .24;
   // 折り返しの前後で、同じ升目が同じ値を引く
-  uvec3 cell = uvec3(ivec3(floor(q)) & (int(${ANCHOR_WRAP}. / size) - 1));
+  uvec3 cell = uvec3(ivec3(floor(q)) & (int(${ANCHOR_WRAP}. / size + .5) - 1));
   if (hash(cell, 1u) > .85) return vec2(0.);
   vec3 c = fract(q) - .5 - (vec3(hash(cell, 2u), hash(cell, 3u), hash(cell, 4u)) - .5) * .2;
   float r = (length(c) + wobble * .16) / (.22 + .18 * hash(cell, 5u));
@@ -258,12 +260,11 @@ export function createWatercolor(quality: () => { readonly light: boolean } = ()
   const painting = pass({ ...shared, ...paint }, paintShader);
   const screen = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   let world: World | null = null;
-  let whales: { list: readonly WhaleInstance[]; own: WhaleInstance } | null = null;
 
   return {
     update(state: World, list: readonly WhaleInstance[], own: WhaleInstance) {
       world = state;
-      whales = { list, own };
+      anchor.follow(state.origin, list, own);
     },
     /** 切り替えの用意が延びないように、アニメーションフレームは待たない。最初の描画は裂け目の用意が通す */
     async warmUp(renderer: THREE.WebGLRenderer) {
@@ -281,15 +282,12 @@ export function createWatercolor(quality: () => { readonly light: boolean } = ()
       const { width, height } = source;
       output.setSize(width, height);
       anchor.setView(camera, source);
-      if (whales) anchor.setBodies(whales.list, whales.own, camera.position, false);
       shared.source.value = source.texture;
       shared.shape.value.set(width / height, 1 / height);
       const repeat = paperRepeat(width, height);
       paint.paperScale.value.set(repeat.x, repeat.y);
       if (world) {
-        const { origin, weather } = world;
-        anchor.setOrigin(origin);
-        paint.rain.value = rainAt(weather.rain, camera.position.y);
+        paint.rain.value = rainAt(world.weather.rain, camera.position.y);
       }
       const { light } = quality();
       paint.light.value = light;
