@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createSeabed } from '../sim/seabed';
 import { createWorld } from '../sim/world';
 import { createLighting } from './material';
+import { noiseLattice } from './noiseLattice';
 import { createUnderwater } from './underwater';
 
 describe('the things on the sea floor', () => {
@@ -54,4 +55,16 @@ describe('the things on the sea floor', () => {
     expect(drawn(1)).toBe(whole);
   });
 
+  it.each(['watercolor', 'realistic'] as const)('reads the %s patterns from a texture instead of hashing them per pixel', (style) => {
+    const view = createUnderwater(createLighting(style), style, createSeabed(() => -30));
+    // vPaint で模様を付けるのは、海底の物 4 種類と魚の群れ
+    const solids = view.object.children
+      .map((child) => (child as THREE.Mesh).material as THREE.ShaderMaterial)
+      .filter((material) => material.fragmentShader.includes('in vec3 vPaint;'));
+    expect(solids).toHaveLength(5);
+    for (const material of solids) {
+      expect(material.uniforms.noiseLattice!.value).toBe(noiseLattice());
+      expect(material.fragmentShader.split('void main')[1]).not.toContain('noise3(');
+    }
+  });
 });

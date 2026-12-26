@@ -6,7 +6,9 @@ import type { World } from '../sim/world';
 import { createForest } from './forest';
 import type { ForestRequest } from './forestWorker';
 import { createLighting } from './material';
+import { noiseLattice } from './noiseLattice';
 import { createRiftClip } from './riftClip';
+import { createTerrainView } from './terrain';
 import type { TerrainSource } from './terrainSource';
 
 afterEach(() => void vi.unstubAllGlobals());
@@ -95,6 +97,29 @@ function setup({ perSide = 2, rank = 0.1, detail = 1 } = {}) {
 }
 
 describe('createForest', () => {
+  it('reads the leaf patterns from a texture instead of hashing them per pixel', () => {
+    for (const mesh of setup().meshes) {
+      expect(mesh.material.uniforms.noiseLattice!.value).toBe(noiseLattice());
+      expect(mesh.material.fragmentShader.split('void main')[1]).not.toContain('noise3(');
+    }
+  });
+
+  it('draws after the sea and before the terrain it hides', () => {
+    const forest = setup().meshes;
+    const source = { terrain: { seed: 1 }, splitFactor: 3, capacity: 4, draw: [], heights: new THREE.DataArrayTexture(), detail: new THREE.Texture() } as unknown as TerrainSource;
+    // 海、陸の順に並ぶ
+    const [sea, ...land] = createTerrainView(createLighting('realistic'), 'realistic', source).object.children.map((child) => {
+      const orders: number[] = [];
+      child.traverse((object) => (object as THREE.Mesh).isMesh && orders.push(object.renderOrder));
+      return orders;
+    });
+    expect(sea!.length * land.length).toBeGreaterThan(0);
+    for (const mesh of forest) {
+      expect(mesh.renderOrder).toBeGreaterThan(Math.max(...sea!));
+      expect(mesh.renderOrder).toBeLessThan(Math.min(...land.flat()));
+    }
+  });
+
   // 裂け目の面は無限に広いので、陸の物まで切ると窓の外で面の奥にある木が消える。地形と同じく切らない
   it('does not cut trees and grass by the rift plane', () => {
     for (const mesh of setup().meshes) expect(mesh.material.fragmentShader).not.toContain('riftKept(vWorld)');
