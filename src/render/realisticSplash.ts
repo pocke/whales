@@ -15,15 +15,17 @@ import type { Splash, WaterFx } from '../sim/waterFx';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
 import { RIFT_CLIP_PARS } from './riftClip';
-import { instances, particleGeometry, ringGrid } from './splashGeometry';
+import { instances, particleGeometry, ringGrid, show, warmUpSamples } from './splashGeometry';
 import { styleDefines, type StyleId } from './style';
 
 /** detail 1 のときの 1 回の着水の滴の数 */
 const DROPLETS = 4200;
 const DRIPS = 40;
 const MAX_PUFFS = 2000;
-/** 滴と膜を同時に描く着水と飛び出しの数。古いものから諦める */
+/** 同時に描く着水と飛び出しの数。古いものから諦める */
 const MAX_BURSTS = 6;
+/** 泡立つ水を描く体の数 */
+const MAX_COLLARS = 8;
 const NOISE_SIZE = 256;
 const KINDS = { enter: 0, exit: 1, drip: 2 };
 
@@ -115,8 +117,7 @@ out vec4 outColor;
 
 void main() {
   #include <logdepthbuf_fragment>
-  float round_ = 1. - dot(vUv, vUv);
-  if (round_ <= 0.) discard;
+  float round_ = max(1. - dot(vUv, vUv), 0.);
   float c = cos(vLook.z), s = sin(vLook.z);
   mat2 spin = mat2(c, s, -s, c);
   vec2 q = spin * vUv;
@@ -160,8 +161,11 @@ void main() {
       + vSunLight * forwardScatter(view) * (1. - .75 * body_) * 1.3
       + vSunLight * speck * diffuse * .12;
   }
-  alpha *= vLook.x;
-  if (vKind < 1.5) {
+  alpha *= vLook.x * step(1e-4, round_);
+  if (vKind > 1.5) {
+    // 泡の雲は水面の上に出さない
+    alpha *= smoothstep(.2, 1.8, vSea - vWorld.y);
+  } else {
     // 波との境目を直線にしない
     alpha *= smoothstep(vSea, vSea + .3 + vRadius * .7, vWorld.y + (clump.r - .5) * vRadius * .8);
     if (underwaterPixel(vWorld)) discard;
@@ -195,7 +199,7 @@ void main() {
   vec2 forward = vec2(cos(iShape.w), sin(iShape.w)), side = vec2(-forward.y, forward.x);
   float turn = h1 * 6.2832;
   vec3 center = iPlace.xyz, velocity = vec3(0.);
-  float radius = .016 + .06 * h5 * h5 * h5 * (.6 + .4 * power);
+  float radius = (.016 + .06 * h5 * h5 * h5 * (.6 + .4 * power)) * clamp(size / 14., .4, 1.25);
   float alpha = 0.;
   vBubble = 0.;
   if (kind > 1.5) {
@@ -363,9 +367,10 @@ void main() {
   float rim = water * (1. - smoothstep(.03, .2, n - hole));
   float spray = grain * smoothstep(hole - .2, hole + .05, n);
   vec3 view = normalize(vWorld - cameraPosition);
-  vec3 normal = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+  vec3 across = cross(dFdx(vWorld), dFdy(vWorld));
+  vec3 normal = across / max(length(across), 1e-6);
   if (dot(normal, view) > 0.) normal = -normal;
-  float fresnel = .03 + .97 * pow(1. - max(dot(normal, -view), 0.), 4.);
+  float fresnel = .03 + .97 * pow(clamp(1. + dot(normal, view), 0., 1.), 4.);
   vec3 mirrored = skyColor(reflect(view, normal) * vec3(1., sign(reflect(view, normal).y + 1e-4), 1.));
   float foam = clamp(rim * .85 + spray * .8 + smoothstep(.55, 1., v) * .45 , 0., 1.);
   vec3 white = vSunLight * (.34 + .22 * streak + 1.4 * forwardScatter(view)) + ambientColor * .75;
@@ -381,7 +386,7 @@ void main() {
 
 /** 写実の水しぶき。白い水の塊と霧と泡の雲、水の膜、滴。detail は粒の数の割合で、見た目の大きさは変えない */
 export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: WaterFx, detail = 1) {
-  const droplets = Math.round(DROPLETS * detail);
+  const droplets = Math.round(DROPLETS * Math.min(detail, 1));
   const uniforms = {
     ...lighting,
     sprayNoise: { value: noiseTexture() },
@@ -433,12 +438,15 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
   });
   const object = new THREE.Group().add(...meshes);
 
-  const put = (array: Float32Array, index: number, splash: Splash, origin: { x: number; z: number }) => {
+  const scratch = { distance: new Float32Array(MAX_PUFFS), order: new Uint16Array(MAX_PUFFS) };
+
+  const put = (array: Float32Array, index: number, splash: Splash, origin: { x: number; z: number }, time: number) => {
     const { height, radius, rise } = splashShape(splash);
     array.set(
       [
         splash.x - origin.x,
-        splash.y,
+        // 膜と滴の根元を、起きた場所の波に合わせる
+        splash.kind === 'drip' ? splash.y : waveHeight(splash.x, splash.z, time),
         splash.z - origin.z,
         fx.time - splash.start,
         splash.size,
@@ -454,45 +462,32 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
     );
   };
 
-  const show = (mesh: THREE.Mesh, geometry: THREE.InstancedBufferGeometry, buffer: THREE.InstancedInterleavedBuffer, count: number) => {
-    geometry.instanceCount = count;
-    mesh.visible = count > 0;
-    if (count > 0) buffer.needsUpdate = true;
-  };
-
   const bursts: Splash[] = [];
 
   return {
     object,
-    warmUpTargets() {
-      return meshes.map((mesh) => {
-        const sample = mesh.geometry.clone() as THREE.InstancedBufferGeometry;
-        sample.instanceCount = 1;
-        const target = new THREE.Mesh(sample, mesh.material);
-        target.frustumCulled = false;
-        return target;
-      });
-    },
+    warmUpTargets: () => warmUpSamples(meshes),
     draw(origin: { x: number; z: number }, time: number, eye: { x: number; y: number; z: number }) {
       bursts.length = 0;
       let dripCount = 0;
       for (const splash of fx.splashes) {
         if (splash.start < 0) continue;
-        if (splash.kind === 'drip') put(drips.array, dripCount++, splash, origin);
+        if (splash.kind === 'drip') put(drips.array, dripCount++, splash, origin, time);
         else bursts.push(splash);
       }
-      // 枠が足りないときは新しい方を残す
       bursts.sort((a, b) => b.start - a.start);
+      bursts.length = Math.min(bursts.length, MAX_BURSTS);
 
       let count = 0;
-      for (const collar of fx.collars) count = writeCollarPuffs(written, count, collar, time, detail);
+      const collars = Math.min(fx.collars.length, MAX_COLLARS);
+      for (let i = 0; i < collars; i++) count = writeCollarPuffs(written, count, fx.collars[i]!, time, detail);
       for (const splash of bursts) count = writeSplashPuffs(written, count, splash, fx.time - splash.start, detail);
       for (let i = 0; i < count; i++) {
         const o = i * PUFF_STRIDE;
         written[o + PUFF.x] = written[o + PUFF.x]! - origin.x;
         written[o + PUFF.z] = written[o + PUFF.z]! - origin.z;
       }
-      const order = farthestFirst(written, count, eye);
+      const order = farthestFirst(written, count, eye, scratch);
       for (let i = 0; i < count; i++) {
         const from = order[i]! * PUFF_STRIDE;
         const to = i * PUFF_STRIDE;
@@ -506,11 +501,11 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
       }
       show(meshes[1], puffGeometry, puffs.buffer, count);
 
-      const shown = Math.min(bursts.length, MAX_BURSTS);
+      const shown = bursts.length;
       // 新しい着水を後に描く
       for (let i = 0; i < shown; i++) {
-        put(sheets.array, i, bursts[shown - 1 - i]!, origin);
-        put(sprays.array, i, bursts[shown - 1 - i]!, origin);
+        put(sheets.array, i, bursts[shown - 1 - i]!, origin, time);
+        put(sprays.array, i, bursts[shown - 1 - i]!, origin, time);
       }
       show(meshes[0], sheet, sheets.buffer, shown);
       show(meshes[2], spray, sprays.buffer, shown);

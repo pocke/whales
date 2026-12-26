@@ -80,6 +80,22 @@ describe('writeCollarPuffs', () => {
   });
 });
 
+describe('the puffs in a reused buffer', () => {
+  it('does not keep the velocity of a splash in the foam around a body', () => {
+    const out = new Float32Array(200 * PUFF_STRIDE).fill(9);
+    const crossing: Crossing = { id: 1, x: 0, z: 0, yaw: 0, long: 4, wide: 1.4, churn: 0.8, opacity: 1 };
+    const count = writeCollarPuffs(out, 0, crossing, 2, 1);
+    for (let i = 0; i < count; i++) {
+      const o = i * PUFF_STRIDE;
+      expect([out[o + PUFF.vx], out[o + PUFF.vy], out[o + PUFF.vz]]).toEqual([0, 0, 0]);
+    }
+  });
+
+  it('does not let a detail above 1 change the splash', () => {
+    expect(puffs(splash(), 0.8, 3)).toEqual(puffs(splash(), 0.8, 1));
+  });
+});
+
 describe('farthestFirst', () => {
   it('orders puffs from the far side of the eye', () => {
     const out = new Float32Array(3 * PUFF_STRIDE);

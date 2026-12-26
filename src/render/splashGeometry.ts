@@ -48,3 +48,20 @@ export function instances(geometry: THREE.InstancedBufferGeometry, names: string
   names.forEach((name, i) => geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(buffer, 4, i * 4)));
   return { array, buffer };
 }
+
+/** 使っている数だけを描いて GPU へ送り直す。0 なら描かない */
+export function show(mesh: THREE.Mesh, geometry: THREE.InstancedBufferGeometry, buffer: THREE.InstancedInterleavedBuffer, count: number) {
+  geometry.instanceCount = count;
+  mesh.visible = count > 0;
+  if (count > 0) buffer.needsUpdate = true;
+}
+
+/** 切り替えの前にシェーダーを作るための、1 個だけ描く複製 */
+export const warmUpSamples = (meshes: THREE.Mesh[]) =>
+  meshes.map((mesh) => {
+    const sample = mesh.geometry.clone() as THREE.InstancedBufferGeometry;
+    sample.instanceCount = 1;
+    const target = new THREE.Mesh(sample, mesh.material);
+    target.frustumCulled = false;
+    return target;
+  });

@@ -4,7 +4,7 @@ import { SPLASH_LIFE, type Splash, type WaterFx } from '../sim/waterFx';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
 import { RIFT_CLIP_PARS } from './riftClip';
-import { instances, particleGeometry, ringGrid } from './splashGeometry';
+import { instances, particleGeometry, ringGrid, show, warmUpSamples } from './splashGeometry';
 import { styleDefines, type StyleId } from './style';
 
 const DROPS = 150;
@@ -301,7 +301,6 @@ void main() {
   float threshold = .12 + .4 * v * v + .5 * smoothstep(.25, 1.5, vAge) - vColumn * .08;
   float body_ = smoothstep(threshold - .04, threshold + .06, n);
   float lace = 1. - smoothstep(.0, .14, n - threshold);
-  vec3 view = normalize(vWorld - cameraPosition);
   vec3 white = sprayWhite();
   float foot = 1. - smoothstep(0., .14, v);
   vec3 color = mix(sprayTint(), white, clamp(lace + v * .5 + foot, 0., 1.));
@@ -450,23 +449,9 @@ export function createSplash(lighting: Lighting, style: StyleId, fx: WaterFx) {
     array[at + 7] = splash.seed;
   };
 
-  const show = (mesh: THREE.Mesh, geometry: THREE.InstancedBufferGeometry, buffer: THREE.InstancedInterleavedBuffer, count: number) => {
-    geometry.instanceCount = count;
-    mesh.visible = count > 0;
-    if (count > 0) buffer.needsUpdate = true;
-  };
-
   return {
     object,
-    warmUpTargets() {
-      return meshes.map((mesh) => {
-        const sample = mesh.geometry.clone() as THREE.InstancedBufferGeometry;
-        sample.instanceCount = 1;
-        const target = new THREE.Mesh(sample, mesh.material);
-        target.frustumCulled = false;
-        return target;
-      });
-    },
+    warmUpTargets: () => warmUpSamples(meshes),
     draw(origin: { x: number; z: number }, time: number) {
       let count = 0;
       let crowns = 0;

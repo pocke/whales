@@ -1,4 +1,5 @@
 import { clamp, smoothstep } from './math';
+import { hash01 } from './random';
 import type { Crossing, Splash } from './waterFx';
 
 /** 写実の水しぶきを作る、塊 1 つぶんの float の並び */
@@ -14,13 +15,7 @@ const GRAVITY = 9.8;
 /** 霧を流す風 (m/s) */
 const WIND = { x: 1.3, z: 0.8 };
 
-/** 0 以上 1 未満。同じ引数には同じ値を返す */
-export function random(seed: number, index: number, channel: number) {
-  let n = (Math.imul(seed + 1, 1597334677) ^ Math.imul(index + 1, 3812015801) ^ Math.imul(channel + 1, 2246822519)) >>> 0;
-  n = Math.imul(n ^ (n >>> 15), 2246822519) >>> 0;
-  n = Math.imul(n ^ (n >>> 13), 3266489917) >>> 0;
-  return ((n ^ (n >>> 16)) >>> 8) / 16777216;
-}
+const random = (seed: number, index: number, channel: number) => hash01(index, (seed + 1) * 131 + channel);
 
 /** しぶきの大きさ。height は水の届く高さ、radius は根元の半径、rise は届くまでの秒数 */
 export function splashShape({ size, strength, kind }: Pick<Splash, 'size' | 'strength' | 'kind'>) {
@@ -30,11 +25,14 @@ export function splashShape({ size, strength, kind }: Pick<Splash, 'size' | 'str
   return { height, radius, rise: Math.sqrt((2 * height) / GRAVITY) };
 }
 
+/** 砕けた水が落ちるときの加速度の半分 */
+const FALL = 0.3 * GRAVITY;
+
 /** 上る間は自由落下、頂点を過ぎたら砕けて空気抵抗が効くので、ゆっくり落ちる */
 function arc(up: number, t: number) {
   const apex = up / GRAVITY;
   if (t < apex) return up * t - 0.5 * GRAVITY * t * t;
-  return (up * up) / (2 * GRAVITY) - 0.3 * GRAVITY * (t - apex) ** 2;
+  return (up * up) / (2 * GRAVITY) - FALL * (t - apex) ** 2;
 }
 
 /** out の at 番目から書いて、書いた後の数を返す。位置はワールド座標 */
@@ -71,7 +69,7 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
   }
   /** 同じ役の塊を n 個。番号は役ごとに分けて、detail を変えても残る塊の動きが変わらないようにする */
   function each(base: number, n: number, body: (i: number, h: (channel: number) => number, turn: number) => void) {
-    const kept = Math.round(n * detail);
+    const kept = Math.round(n * Math.min(detail, 1));
     for (let k = 0; k < kept; k++) {
       const i = base + k;
       // 黄金角で並べると、何個で打ち切っても周りに偏らない
@@ -80,6 +78,13 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
     }
   }
   const power = 0.45 + 0.55 * strength;
+  /** 速さ up で打ち上げた塊の、いまの高さ、水に落ちて消える割合、上下の速さ */
+  const thrown = (up: number, l: number, r: number) => {
+    const y = arc(up, l);
+    // 頂点を過ぎた後の落ちる速さは arc の傾き
+    const vy = l * GRAVITY < up ? up - GRAVITY * l : -2 * FALL * (l - up / GRAVITY);
+    return { y, vy, shown: smoothstep(l / 0.08) * smoothstep(y / (r * 0.8) + 0.9) };
+  };
   /** 王冠の高さは向きごとに違えて、同じ高さのドーム形にしない */
   const jet = (turn: number) => 0.45 + 0.75 * random(seed, Math.floor((turn % (Math.PI * 2)) * 1.6), 40);
 
@@ -92,14 +97,13 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
     const travel = radius * (0.2 + 0.45 * h(3)) + (out_ * (1 - Math.exp(-drag * l))) / drag;
     const up = Math.sqrt(2 * GRAVITY * height * Math.min(1, (0.08 + 0.75 * h(4) ** 1.4) * jet(turn)));
     const r = size * (0.012 + 0.046 * h(5) ** 2) * power * (1 + (1.1 * l) / rise);
-    const y = arc(up, l);
-    const fallen = smoothstep(clamp(y / (r * 0.8) + 0.9, 0, 1));
+    const { y, vy, shown } = thrown(up, l, r);
     // 高く飛んだ塊は、ばらけて丸い玉に見えないように早く薄くする
-    const loose = 1 - 0.5 * smoothstep(clamp((y / height - 0.45) / 0.45, 0, 1));
-    const alpha = 0.95 * smoothstep(clamp(l / 0.08, 0, 1)) * fallen * loose * (1 - smoothstep(clamp((l / rise - 1.2) / 1.2, 0, 1)));
+    const loose = 1 - 0.5 * smoothstep((y / height - 0.45) / 0.45);
+    const alpha = 0.95 * shown * loose * (1 - smoothstep((l / rise - 1.2) / 1.2));
     const speed = out_ * Math.exp(-drag * l);
     put(i, Math.cos(turn) * travel * 1.35, Math.sin(turn) * travel * 0.85, Math.max(y, r * 0.15), r, alpha, l / (2.4 * rise) + (0.3 * Math.max(0, y)) / height, PUFF_AIR,
-      Math.cos(turn) * speed * 1.35, Math.sin(turn) * speed * 0.85, up - GRAVITY * Math.min(l, (1.3 * up) / GRAVITY));
+      Math.cos(turn) * speed * 1.35, Math.sin(turn) * speed * 0.85, vy);
   });
   // 抜けていく体に引き上げられる水。体の向きへ傾いて上がる
   if (leaving) {
@@ -111,10 +115,9 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
       const along = size * (-0.1 + 0.5 * h(1)) + size * 0.22 * h(2) * (1 - Math.exp(-l / rise)) * 2;
       const across = size * 0.09 * (h(3) - 0.5) * (1 + (2 * l) / rise);
       const r = size * (0.014 + 0.03 * h(5) * (1 - h(4) * 0.6)) * power * (1 + (0.8 * l) / rise);
-      const y = arc(up, l);
-      const fallen = smoothstep(clamp(y / (r * 0.8) + 0.9, 0, 1));
-      const alpha = 0.95 * smoothstep(clamp(l / 0.1, 0, 1)) * fallen * (1 - smoothstep(clamp((l / rise - 1) / 1.1, 0, 1)));
-      put(i, along, across, Math.max(y, r * 0.15), r, alpha, (0.8 * l) / rise, PUFF_AIR, size * 0.22 * (1 - l / (2 * rise)), 0, up - GRAVITY * Math.min(l, (1.3 * up) / GRAVITY));
+      const { y, vy, shown } = thrown(up, l, r);
+      const alpha = 0.95 * shown * (1 - smoothstep((l / rise - 1) / 1.1));
+      put(i, along, across, Math.max(y, r * 0.15), r, alpha, (0.8 * l) / rise, PUFF_AIR, size * 0.22 * (1 - l / (2 * rise)), 0, vy);
     });
   }
   // 遅れて中央に立つ柱
@@ -125,11 +128,11 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
     const up = Math.sqrt(2 * GRAVITY * height * (0.15 + 0.85 * reach));
     const travel = radius * 0.22 * Math.sqrt(h(2)) * (1 + l / rise);
     const r = size * (0.015 + 0.036 * (1 - reach) + 0.01 * h(5)) * power * (1 + (0.9 * l) / rise);
-    const y = arc(up, l);
-    const fallen = smoothstep(clamp(y / (r * 0.8) + 0.9, 0, 1));
-    const alpha = 0.95 * smoothstep(clamp(l / 0.08, 0, 1)) * fallen * (1 - smoothstep(clamp((l / rise - 1.5) / 1.1, 0, 1)));
-    put(i, Math.cos(turn) * travel, Math.sin(turn) * travel, Math.max(y, r * 0.15), r, alpha, l / (2.6 * rise), PUFF_AIR,
-      0, 0, up - GRAVITY * Math.min(l, (1.3 * up) / GRAVITY));
+    const { y, vy, shown } = thrown(up, l, r);
+    // 落ち始めた柱の先は、離れた塊に分かれて見えないように薄くする
+    const loose = 1 - 0.6 * smoothstep((l / rise - 0.9) / 0.8) * smoothstep((y / height - 0.4) / 0.4);
+    const alpha = 0.95 * shown * loose * (1 - smoothstep((l / rise - 1.5) / 1.1));
+    put(i, Math.cos(turn) * travel, Math.sin(turn) * travel, Math.max(y, r * 0.15), r, alpha, l / (2.6 * rise), PUFF_AIR, 0, 0, vy);
   });
   // 根元を厚くする、低く這う白波
   each(300, 40, (i, h, turn) => {
@@ -138,7 +141,7 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
     const spread = 1 - Math.exp((-1.2 * l) / rise);
     const travel = radius * (0.3 + (0.3 + 1.2 * h(2)) * spread);
     const r = size * (0.035 + 0.03 * h(5)) * power * (1 + spread);
-    const alpha = 0.9 * smoothstep(clamp(l / 0.1, 0, 1)) * (1 - smoothstep(clamp((l - rise) / (1.6 * rise), 0, 1)));
+    const alpha = 0.9 * smoothstep(l / 0.1) * (1 - smoothstep((l - rise) / (1.6 * rise)));
     const y = r * 0.35 + height * 0.08 * h(3) * Math.sin(Math.PI * clamp(l / (1.5 * rise), 0, 1));
     put(i, Math.cos(turn) * travel * 1.4, Math.sin(turn) * travel * 0.9, y, r, alpha, l / (3 * rise), PUFF_AIR);
   });
@@ -149,17 +152,17 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
     const travel = radius * (0.3 + 0.9 * h(2)) * (1 + 0.25 * Math.sqrt(l));
     const r = size * (0.09 + 0.08 * h(5)) * power * (1 + 0.45 * Math.sqrt(l));
     const y = height * (0.12 + 0.5 * h(3)) * Math.exp(-l * 0.12) + r * 0.2;
-    const alpha = 0.3 * smoothstep(clamp(l / rise, 0, 1)) * (1 - smoothstep(clamp((age - 2.5) / 3.4, 0, 1)));
+    const alpha = 0.3 * smoothstep(l / rise) * (1 - smoothstep((age - 2.5) / 3.4));
     put(i, Math.cos(turn) * travel + WIND.x * l * forward.x + WIND.z * l * forward.z, Math.sin(turn) * travel + WIND.z * l * forward.x - WIND.x * l * forward.z, y, r, alpha, 0.2 + l / 9, PUFF_MIST);
   });
   // 水面の下の泡の雲
   each(500, leaving ? 14 : 44, (i, h, turn) => {
-    const sink = smoothstep(clamp(age / 0.5, 0, 1));
+    const sink = smoothstep(age / 0.5);
     const depth = size * (leaving ? 0.12 : 0.35) * power * (0.15 + 0.85 * h(2));
     const travel = radius * (0.1 + 0.55 * h(3)) * (1 + 0.35 * age);
     const r = size * (0.025 + 0.05 * h(5)) * power * (1 + 0.2 * age);
     const y = Math.min(-depth * sink + (0.3 + 0.7 * h(4)) * age, -r * 0.6);
-    const alpha = 0.85 * (1 - smoothstep(clamp((age - 0.8 - h(1)) / 3, 0, 1)));
+    const alpha = 0.85 * (1 - smoothstep((age - 0.8 - h(1)) / 3));
     put(i, Math.cos(turn) * travel, Math.sin(turn) * travel * 0.8, y, r, alpha, 0.15 + age / 5, PUFF_WATER);
   });
   return count;
@@ -169,7 +172,7 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
 export function writeCollarPuffs(out: Float32Array, at: number, c: Crossing, time: number, detail: number): number {
   const capacity = Math.floor(out.length / PUFF_STRIDE);
   const forward = { x: Math.cos(c.yaw), z: Math.sin(c.yaw) };
-  const n = Math.round(34 * detail);
+  const n = Math.round(34 * Math.min(detail, 1));
   let count = at;
   for (let i = 0; i < n && count < capacity; i++) {
     const h = (channel: number) => random(c.id + 7, i, channel);
@@ -194,14 +197,20 @@ export function writeCollarPuffs(out: Float32Array, at: number, c: Crossing, tim
     out[o + PUFF.oy] = -0.2;
     out[o + PUFF.oz] = (out[o + PUFF.z] - c.z) / (c.long * 2 + 1);
     out[o + PUFF.kind] = PUFF_AIR;
+    out[o + PUFF.vx] = out[o + PUFF.vy] = out[o + PUFF.vz] = 0;
   }
   return count;
 }
 
-/** 重ね塗りの順。遠い塊から描く */
-export function farthestFirst(puffs: Float32Array, count: number, eye: { x: number; y: number; z: number }) {
-  const distance = new Float32Array(count);
-  const order = new Uint16Array(count);
+/** 重ね塗りの順。遠い塊から描く。scratch は毎フレーム使い回すための、塊の上限ぶんの配列 */
+export function farthestFirst(
+  puffs: Float32Array,
+  count: number,
+  eye: { x: number; y: number; z: number },
+  scratch = { distance: new Float32Array(count), order: new Uint16Array(count) },
+) {
+  const { distance } = scratch;
+  const order = scratch.order.subarray(0, count);
   for (let i = 0; i < count; i++) {
     const o = i * PUFF_STRIDE;
     distance[i] = (puffs[o + PUFF.x] - eye.x) ** 2 + (puffs[o + PUFF.y] - eye.y) ** 2 + (puffs[o + PUFF.z] - eye.z) ** 2;
