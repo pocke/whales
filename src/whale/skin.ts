@@ -168,7 +168,9 @@ const BODIES: Record<SpeciesId, string> = {
   float spotted = mix((1. - smoothstep(level - .1, level + .07, blot * .8 + fleck * .2)) * .9,
     smoothstep(.2, .9, cover) * .9, faded(px, 90.));
 #else
-  float spotted = mix(1. - smoothstep(level - .03, level + .03, blot), smoothstep(.2, .9, cover), faded(px, 120.));
+  // 斑の縁は画素の大きさに合わせてぼかす。幅を固定すると、遠くで白黒の粒になる
+  float blur = max(.03, px * 30.);
+  float spotted = mix(1. - smoothstep(level - blur, level + blur, blot), smoothstep(.2, .9, cover), faded(px, 140.));
 #endif
   float dark = max(spotted, smoothstep(.6, 1.05, cover + (n1 - .5) * .5) * .92);
 #if STYLE == 3
