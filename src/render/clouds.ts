@@ -78,7 +78,12 @@ void main() {
   shape *= 1. - smoothstep(${CLOUD_FADE.start}., ${CLOUD_FADE.end}., away);
 #endif
   vec3 local = center + shape;
+#if STYLE == 1
+  // 底は平らな 1 枚の面にする
+  local.y = max(local.y, aCloud.y);
+#else
   local.y = max(local.y, aCloud.y + (local.y - aCloud.y) * .12);
+#endif
   vNormal = m * (normal / squared);
   vCloudNormal = (local - vec3(aCloud.x, aCloud.y + aHeight * .3, aCloud.z)) / vec3(aCloud.w, aHeight * .55, aCloud.w);
   vHeight = (local.y - aCloud.y) / aHeight;
@@ -103,12 +108,11 @@ void main() {
   vec3 toEye = cameraPosition - vWorld;
   float range = length(toEye);
   vec3 V = toEye / range;
-  vec3 shape = normalize(vCloudNormal);
 #if STYLE == 1
-  vec3 face = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
-  if (dot(face, V) < 0.) face = -face;
-  vec3 N = normalize(mix(face, shape, .3));
+  vec3 N = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+  if (dot(N, V) < 0.) N = -N;
 #else
+  vec3 shape = normalize(vCloudNormal);
   // 共有するノイズのミップは写実の雲のためのもので、こちらは一番細かい段を読む
   vec4 noise = textureLod(noiseMap, vNoise / 520., 0.);
   // 球ごとの法線より雲全体の向きを強くして、球の継ぎ目を目立たなくする
@@ -119,7 +123,12 @@ void main() {
   // 明暗の境目を揺らして、筆で塗り分けた形にする
   l = mix(smoothstep(.40, .62, l + (noise.a - .55) * .45), l, .4);
 #endif
-#if STYLE == 2
+#if STYLE == 1
+  // 日の当たる面、斜めの面、陰の面の 3 色に分ける
+  l = floor(clamp(l, 0., .999) * 3.) * .5;
+  float g = N.y < -.6 ? 0. : 1.;
+  vec3 color = vec3(.98) * (sunColor * l * .8 + ambientColor * mix(.9, 1.25, g));
+#elif STYLE == 2
   // 紙の白を残した日向と、青から紫へ滲む一色の影の染み
   vec4 blot = textureLod(noiseMap, vNoise / 1300., 0.);
   float shaded = 1. - smoothstep(.36, .44, l + (blot.a - .5) * .8);
@@ -136,7 +145,9 @@ void main() {
 #endif
 #endif
   float backlight = max(dot(-V, sunDir), 0.);
+#if STYLE != 1
   color += sunColor * backlight * backlight * backlight * backlight * .22;
+#endif
 
   float alpha = smoothstep(4., 55., range) * vPresence;
 #if STYLE == 2
@@ -188,9 +199,10 @@ function createLayer(lighting: Lighting, style: StyleId, detail: number, lumpine
 
 function createMeshClouds(lighting: Lighting, style: StyleId): CloudsView {
   const flat = style === 'lowPoly';
-  const lumpiness = flat ? 0.08 : style === 'pictureBook' ? 0.04 : 0.17;
-  const far = createLayer(lighting, style, flat ? 1 : 2, lumpiness, 4000);
-  const near = createLayer(lighting, style, flat ? 1 : 6, lumpiness, 1200);
+  // ローポリは 20 面の球を大きくゆがめて、角ばった岩のような形にする
+  const lumpiness = flat ? 0.3 : style === 'pictureBook' ? 0.04 : 0.17;
+  const far = createLayer(lighting, style, flat ? 0 : 2, lumpiness, 4000);
+  const near = createLayer(lighting, style, flat ? 0 : 6, lumpiness, 1200);
   // 透明なものは renderOrder の順に描かれるので、遠い層を先にする
   far.mesh.renderOrder = 1;
   near.mesh.renderOrder = 2;

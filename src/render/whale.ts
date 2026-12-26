@@ -103,6 +103,10 @@ in vec4 fin;
 in vec4 iPlace, iQuat, iSwim, iTraits, iShape;
 // [口の開き, 牙の光, 目を閉じる, 未使用]
 in vec4 iExtra;
+#if STYLE == 1
+in float paint;
+flat out vec2 vPaint; // [塗り分け, 面ごとの明るさのゆらぎ]
+#endif
 flat out vec4 vExtra;
 out vec3 vObject, vObjectNormal, vNormal, vWorld;
 out vec4 vFin;
@@ -152,6 +156,10 @@ void main() {
     * (1. - ${HEAD_SWELL.ease} * smoothstep(${HEAD_SWELL.tip[0]} * L, ${HEAD_SWELL.tip[1]} * L, p.x));
 #endif
   vExtra = iExtra;
+#if STYLE == 1
+  // flat の値は三角形の最後の頂点のもので、頂点は面ごとに持つので、面ごとに違う値になる
+  vPaint = vec2(paint, fract(float(gl_VertexID) * .2139));
+#endif
 
   float phase = iSwim.x;
   p.y += f.x * flipperOut * parts.w * (.19 * sin(phase * .5 + .6) + .05);
@@ -193,6 +201,9 @@ flat in vec4 vTraits;
 flat in float vOpacity;
 flat in vec4 vExtra;
 in float vFinEdge;
+#if STYLE == 1
+flat in vec2 vPaint;
+#endif
 out vec4 outColor;
 
 ${SEE_THROUGH}
@@ -211,7 +222,9 @@ void main() {
   vec3 N = normalize(vNormal);
   float soft = max(px, STYLE == 2 ? .012 : STYLE == 3 ? .006 : .0015);
 #endif
+#if STYLE != 1
   Skin k = skin(q, vObjectNormal, vFin, vFinEdge, vTraits, px, soft);
+#endif
 
 #if STYLE == 3
   k.bump += (noise3(q * 190.) - .5) * .0005 * (1. - faded(px, 190.));
@@ -227,19 +240,31 @@ void main() {
   }
 #endif
 
+#if STYLE == 1
+  // 塗り分けは面の単位で、メッシュが持っている
+  int part = int(vPaint.x + .5);
+  vec3 color = part == 1 ? bellyColor : part == 2 ? midColor : part == 3 ? scarColor : part == 4 ? mix(vec3(.004), backColor, vExtra.z) : backColor;
+  color *= .9 + .2 * vPaint.y;
+  // 子どもは淡い色にする
+  color = mix(color, midColor, step(vTraits.w, -.5) * .4);
+  // 月夜は陸に沈まないように、体を明るくする
+  color = mix(color, color * 2.2 + .03, smoothstep(1.5, 2.5, sunColor.b / max(sunColor.r, 1e-4)));
+#else
   vec3 color = mix(backColor, bellyColor, clamp(k.light, 0., 1.));
   color = mix(color, midColor, clamp(k.mid, 0., 1.));
   color = mix(color, scarColor, clamp(k.scar, 0., 1.));
+#endif
 #if STYLE == 3
   color *= .8 + .4 * noise3(q * 46. + vTraits.x * 37.);
   color *= 1. - .5 * clamp(k.line, 0., .8);
-#elif STYLE == 1
-  color *= 1. - .3 * clamp(k.line, 0., .8);
-#else
+#elif STYLE != 1
   color *= .93 + .14 * noise3(q * 17. + vTraits.x * 37.);
   color *= 1. - .6 * clamp(k.line, 0., .8);
 #endif
 
+#if STYLE == 1
+  float eye = 0., glint = 0.;
+#else
   float calf = step(vTraits.w, -.5);
 #if SPECIES == 3
   // シャチの子の白い所は、橙がかった色をしている
@@ -270,6 +295,7 @@ void main() {
   float shine = eyeRadius * (STYLE == 0 ? .42 : .3);
   float glint = (1. - vExtra.z) * onSide * (1. - smoothstep(shine - aa, shine + aa, length(at + vec2(eyeRadius * .3, -eyeRadius * .35))));
   if (vFin.w > .5) color = scarColor * (.82 + .18 * noise3(q * vec3(40., 200., 200.)));
+#endif
 
   float lit = 1. - cloudShadow(vWorld);
   vec3 sun = sunColor * lit;
@@ -389,7 +415,7 @@ function materialFor(lighting: Lighting, style: StyleId, species: SpeciesId, var
 const ATTRIBUTES = ['iPlace', 'iQuat', 'iSwim', 'iTraits', 'iShape', 'iExtra'] as const;
 const STRIDE = ATTRIBUTES.length * 4;
 
-type Shared = Record<'position' | 'normal' | 'fin' | 'index', THREE.BufferAttribute>;
+type Shared = Record<'position' | 'normal' | 'fin' | 'index', THREE.BufferAttribute> & { paint?: THREE.BufferAttribute };
 // 頂点のバッファは画風の間で 1 つを使い回す
 const sharedAttributes = new WeakMap<WhaleMeshData, Shared>();
 
@@ -401,6 +427,7 @@ function attributesOf(data: WhaleMeshData): Shared {
       normal: new THREE.BufferAttribute(data.normals, 3),
       fin: new THREE.BufferAttribute(data.fins, 4),
       index: new THREE.BufferAttribute(data.indices, 1),
+      ...(data.paint && { paint: new THREE.BufferAttribute(data.paint, 1) }),
     };
     sharedAttributes.set(data, shared);
   }
@@ -459,7 +486,7 @@ export function createWhaleView(lighting: Lighting, style: StyleId, meshes: Whal
 
   const disposeGeometry = ({ mesh }: Batch) => {
     // geometry の dispose は全属性の GL バッファを消すので、共有している属性は先に外す
-    for (const name of ['position', 'normal', 'fin']) mesh.geometry.deleteAttribute(name);
+    for (const name of ['position', 'normal', 'fin', 'paint']) mesh.geometry.deleteAttribute(name);
     mesh.geometry.setIndex(null);
     mesh.geometry.dispose();
   };
@@ -516,7 +543,7 @@ export function createWhaleView(lighting: Lighting, style: StyleId, meshes: Whal
     object: group,
     /** 遠くの粗さは数ミリ秒で作れるので先に頼み、初めて現れた個体がすぐ描けるようにする */
     preload() {
-      for (const bucket of buckets) if (bucket.lod === 'far') request(bucket);
+      for (const bucket of buckets) if (bucket.lod === 'far' || (style === 'lowPoly' && bucket.lod === 'lowPoly')) request(bucket);
     },
     /** 初めて現れた種で止まらないように、始める前に一度描いておく対象 */
     warmUpTargets() {
@@ -554,7 +581,7 @@ export function createWhaleView(lighting: Lighting, style: StyleId, meshes: Whal
         const distance = Math.hypot(position.x - viewpoint.x, position.y - viewpoint.y, position.z - viewpoint.z);
         const near = whale.lod ?? lodFor(distance, length, drawnLod.get(individual));
         drawnLod.set(individual, near);
-        const lod = style === 'lowPoly' && near !== 'far' ? 'lowPoly' : near;
+        const lod = style === 'lowPoly' ? 'lowPoly' : near;
         let first = 0;
         while (buckets[first].species !== species || buckets[first].variant !== variant) first += LODS.length;
         if (camera) {

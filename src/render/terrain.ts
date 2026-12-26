@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LOW_POLY_STRIDE } from '../sim/lowPolyGround';
 import { chunkSize, SAMPLES, TEXELS } from '../sim/terrainChunk';
 import { PATTERN_PERIOD } from '../sim/terrainWaves';
 import { MAX_LEVEL } from '../sim/terrainLod';
@@ -26,6 +27,7 @@ out float vMorph, vMoisture;
 flat out int vLayer;
 #if STYLE == 1
 flat out float vStride, vSpacing; // 格子 1 マスのテクセル数と、1 テクセルの長さ (m)
+flat out vec2 vMorphRange;
 #else
 out vec2 vCoarseNormal;
 #endif
@@ -45,6 +47,30 @@ vec2 coarseNormalAt(ivec2 t, int layer, float size, vec2 baked) {
   return drop / length(vec3(drop.x, up, drop.y));
 }
 
+#if STYLE == 1
+/**
+ * 陸は格子の間隔が step の三角形を 1 枚の平らな面にする。海の底は、上に置く物がずれないように元の高さのまま。
+ * 面が大きいと谷や斜面で本当の地面より高くなり、地面に沿って泳ぐクジラやカメラが潜るので、
+ * 持ち上げは 4m まで (超える所は面が折れる) にして、陸を少し低くする
+ * 高さの式は sim/lowPolyGround.ts の lowPolyGround と同じ
+ */
+float faceted(ivec2 t, int layer, int step) {
+  float h = heightAt(t, layer);
+  ivec2 r = t % step;
+  if (r.x != 0 || r.y != 0) {
+    ivec2 low = t - r;
+    ivec2 e0 = low, e1 = low + step * ivec2(min(r.x, 1), min(r.y, 1));
+    if (r.x != 0 && r.y != 0) {
+      e0 = low + ivec2(step, 0);
+      e1 = low + ivec2(0, step);
+    }
+    float flatHeight = (heightAt(e0, layer) + heightAt(e1, layer)) * .5;
+    h = mix(h, min(flatHeight, h + 4.), smoothstep(2., 30., flatHeight));
+  }
+  return h - clamp(h * .5, 0., 10.);
+}
+#endif
+
 void main() {
   Chunk c = chunk();
   ivec2 t = ivec2(position.xy);
@@ -54,21 +80,36 @@ void main() {
   vec4 texel = texelFetch(heightMap, ivec3(t, c.layer), 0);
   float h = texel.r;
 
+#if STYLE == 1
+  h = faceted(t, c.layer, meshStride[level] * 2);
+#endif
+
   // 1 段粗いチャンクの格子に無い頂点は、粗い方の辺の上へ高さを寄せる
   int parentStep = 2 * meshStride[level + 1];
   ivec2 r = t % parentStep;
+#if STYLE == 1
+  // 粗い格子にある頂点も、親は面をまとめて高さを変えるので、同じように寄せる
+  if (k > 0.) {
+#else
   if (k > 0. && (r.x != 0 || r.y != 0)) {
+#endif
     ivec2 low = t - r;
     ivec2 e0 = low, e1 = low + parentStep * ivec2(min(r.x, 1), min(r.y, 1));
     if (r.x != 0 && r.y != 0) {
       e0 = low + ivec2(parentStep, 0);
       e1 = low + ivec2(0, parentStep);
     }
+#if STYLE == 1
+    // 粗い方も陸の面をまとめるので、寄せる先もまとめた後の高さにする
+    h = mix(h, (faceted(e0, c.layer, parentStep * 2) + faceted(e1, c.layer, parentStep * 2)) * .5, k);
+#else
     h = mix(h, (heightAt(e0, c.layer) + heightAt(e1, c.layer)) * .5, k);
+#endif
   }
 #if STYLE == 1
   vStride = float(meshStride[level]);
   vSpacing = c.size / ${TEXELS}.;
+  vMorphRange = level < ${MAX_LEVEL} ? morphRanges[level] : vec2(1e9, 2e9);
 #endif
   h -= position.z * c.size * ${SKIRT_DEPTH};
 #if STYLE != 1
@@ -100,6 +141,14 @@ in float vMorph, vMoisture;
 flat in int vLayer;
 #if STYLE == 1
 flat in float vStride, vSpacing;
+flat in vec2 vMorphRange;
+
+/** この画素を含む、格子の間隔が stride の三角形の中心 (テクセル座標) */
+vec2 faceCenter(float stride) {
+  vec2 cell = floor(vTexel / stride);
+  vec2 within = vTexel / stride - cell;
+  return (cell + (within.x + within.y < 1. ? 1. / 3. : 2. / 3.)) * stride;
+}
 #else
 in vec2 vCoarseNormal;
 #endif
@@ -129,16 +178,24 @@ void main() {
 #if STYLE == 1
   vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
   if (n.y < 0.) n = -n;
-  // 色は面の中心で決める。頂点の値 (flat の varying) は、どの三角形も同じ側の角から取るので、境目がのこぎりの歯になる
-  vec2 cell = floor(vTexel / vStride);
-  vec2 within = vTexel / vStride - cell;
-  vec2 center = (cell + (within.x + within.y < 1. ? 1. / 3. : 2. / 3.)) * vStride;
+  // 色は面の中心で決め、面の中では変えない。1 段粗いチャンクに替わるところは、粗い面の色へ寄せておく
+  vec2 center = faceCenter(vStride * 2.);
+  vec3 faceAt = vWorld + vec3((center.x - vTexel.x) * vSpacing, 0., (center.y - vTexel.y) * vSpacing);
+  float morph = clamp((distance(faceAt.xz, cameraPosition.xz) - vMorphRange.x) / (vMorphRange.y - vMorphRange.x), 0., 1.);
+  vec4 texel = textureLod(heightMap, vec3((center + .5) / ${SAMPLES}., float(vLayer)), 0.);
+  if (morph > 0.) {
+    vec2 coarse = faceCenter(vStride * 4.);
+    texel = mix(texel, textureLod(heightMap, vec3((coarse + .5) / ${SAMPLES}., float(vLayer)), 0.), morph);
+  }
   // p を面の中心に置き換えると、面の境目で微分が跳ねて 1 画素の線が出るので、面の値は別の座標で読む
   vec2 face = p + (center - vTexel) * vSpacing;
-  vec4 texel = textureLod(heightMap, vec3((center + .5) / ${SAMPLES}., float(vLayer)), 0.);
-  // 面ごとに境目の高さと湿り気をばらして、色の切り替わりを格子の向きに揃えない
-  float jitter = hash2(ivec2(floor(face * .5)) & ivec2(${PATTERN_PERIOD / 2 - 1}));
+  vec2 coarseP = morph > 0. ? p + (faceCenter(vStride * 4.) - vTexel) * vSpacing : face;
+  // 面ごとのばらつき。色の明るさと、境目の高さや湿り気をずらすのに使う
+  float jitter = mix(
+    hash2(ivec2(floor(face * .25)) & ivec2(${PATTERN_PERIOD / 4 - 1})),
+    hash2(ivec2(floor(coarseP * .25)) & ivec2(${PATTERN_PERIOD / 4 - 1})), morph);
   float h = texel.r;
+  faceAt.y = h;
   float moisture = texel.a;
 #else
   vec4 texel = texture(heightMap, vec3((vTexel + .5) / ${SAMPLES}., float(vLayer)));
@@ -153,7 +210,7 @@ void main() {
 #endif
 
 #if STYLE == 1
-  float nz = textureLod(detailMap, face / 2048., 0.).r;
+  float nz = mix(textureLod(detailMap, face / 2048., 0.).r, textureLod(detailMap, coarseP / 2048., 0.).r, morph);
 #else
   float nz = texture(detailMap, p / 2048.).r;
 #endif
@@ -166,8 +223,8 @@ void main() {
   vec3 sand = lin(vec3(1., .86, .58)), grass = lin(vec3(.66, .76, .27)), forest = lin(vec3(.20, .54, .36)), rock = lin(vec3(.80, .52, .42)), snow = vec3(.98, .94, .86);
   const float edge = .025;
 #elif STYLE == 1
-  vec3 sand = lin(vec3(.96, .87, .66)), grass = lin(vec3(.60, .78, .42)), forest = lin(vec3(.33, .62, .42)), rock = lin(vec3(.64, .60, .58)), snow = vec3(.93, .95, .97);
-  const float edge = .1;
+  vec3 sand = lin(vec3(1., .78, .36)), grass = lin(vec3(.50, .78, .18)), forest = lin(vec3(.04, .52, .36)), rock = lin(vec3(.72, .40, .34)), snow = vec3(.96, .97, 1.);
+  const float edge = .015;
 #else
   vec3 sand = lin(vec3(.93, .78, .50)), grass = lin(vec3(.67, .78, .28)), forest = lin(vec3(.10, .45, .40)), rock = lin(vec3(.54, .42, .62)), snow = vec3(.93, .94, .95);
   const float edge = .08;
@@ -255,11 +312,22 @@ void main() {
   l = max(l, 0.);
 #endif
 #if STYLE == 1
+  // 光に色が付く時刻は、地の色を明るさだけに寄せて光と影の色を出す
+  float tinted = smoothstep(.45, .75, 1. - min(sunColor.r, min(sunColor.g, sunColor.b)) / max(max(sunColor.r, max(sunColor.g, sunColor.b)), 1e-4));
+  color = mix(color, vec3(dot(color, vec3(.3, .55, .15))) * 1.25, tinted * .8);
+  // 夜の陸は空の藍と分かれる、暗い青緑にする
+  float moonlit = smoothstep(1.5, 2.5, sunColor.b / max(sunColor.r, 1e-4));
+  color *= mix(vec3(1.), vec3(.45, 1.5, .5), moonlit);
   // 同じ向きの面が並んでも 1 枚ずつ見分けられるように、面ごとに明るさを少し変える
-  color *= .9 + .2 * jitter;
+  color *= .91 + .18 * jitter;
 #endif
+#if STYLE == 1
+  float lit = 1. - cloudShadow(faceAt);
+#else
   float lit = 1. - cloudShadow(vWorld);
+#endif
   float glimmer = 0.;
+#if STYLE != 1
   if (vWorld.y < 0.) {
     // 砂紋と、水面で集まった光
     vec2 warp = texture(detailMap, p / 64.).ba - .5;
@@ -271,6 +339,7 @@ void main() {
     color = mix(color, rock * .55, stones * .8);
     glimmer = caustic(vWorld) * lit;
   }
+#endif
 #if STYLE == 0
   // 夜は緑を沈ませ、空と海と同じ青の仲間にする
   color = mix(color, dot(color, vec3(.3, .6, .1)) * vec3(.45, .62, 1.7), seaDarkness * .8);
@@ -279,6 +348,10 @@ void main() {
   color *= sunColor * l * lit * (STYLE == 3 ? 1. : .85) + ambientColor * (.55 + .45 * shadingNormal.y);
 #endif
   color *= 1. + glimmer * 2.2 * clamp(shadingNormal.y, 0., 1.);
+#if STYLE == 1
+  // LOD が替わるところでもやの濃さが跳ばないように、粗い面の中心へ寄せる
+  vec3 hazy = applyFog(color, vWorld, mix(faceAt, vec3(coarseP.x - patternOffset.x, faceAt.y, coarseP.y - patternOffset.y), morph));
+#else
   vec3 hazy = applyFog(color, vWorld);
 #if STYLE == 0
   // 遠景は、色紙を何枚か重ねた層にする。層の切れ目には、ちぎった紙の明るい縁を残す。
@@ -300,6 +373,7 @@ void main() {
     hazy = mix(hazy, air * 1.15, torn * .5 * clear);
   }
 #endif
+#endif
 #if STYLE == 1
   // もやは面どうしの明るさの差も消すので、もやの後にも平らな地面との差を掛ける
   hazy *= 1. + clamp(dot(shadingNormal, sunDir) - sunDir.y, -.6, .3) * .28 * lit * smoothstep(1500., 7000., dist);
@@ -307,6 +381,7 @@ void main() {
   // 音の波には、等高線で形が浮かぶ
   if (echoAim.w > 0.) {
 #if STYLE == 1
+    // h は面の中で一定なので、線は画素の高さから引く
     float contour = vWorld.y / 30.;
 #else
     float contour = h / 30.;
@@ -320,7 +395,7 @@ void main() {
 /** メッシュの格子の間隔 (テクセル数)。添字はレベル */
 const strides = (style: StyleId) =>
   // ローポリは、遠くの山でも面が見える大きさにする
-  Array.from({ length: MAX_LEVEL + 2 }, () => (style === 'lowPoly' ? 4 : 2));
+  Array.from({ length: MAX_LEVEL + 2 }, () => (style === 'lowPoly' ? LOW_POLY_STRIDE : 2));
 
 function createLand(source: TerrainSource, origin: World['origin'], uniforms: TerrainUniforms, style: StyleId) {
   const meshStride = strides(style);

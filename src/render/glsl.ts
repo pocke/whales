@@ -136,17 +136,28 @@ bool hiddenBySurface(vec3 p) {
   return cameraPosition.y < waterLevel + 3. && p.y < -.65;
 }
 
-vec3 applyFog(vec3 color, vec3 worldPosition) {
+/** 水中かどうかは worldPosition の画素ごとに決め、空気中のもやの距離と向きは hazeAt で決める */
+vec3 applyFog(vec3 color, vec3 worldPosition, vec3 hazeAt) {
   if (underwaterPixel(worldPosition)) return applyWater(color, worldPosition);
   if (hiddenBySurface(worldPosition)) return surfaceAhead(normalize(worldPosition - cameraPosition));
-  vec3 d = worldPosition - cameraPosition;
+  vec3 d = hazeAt - cameraPosition;
   float l = length(d);
   d /= l;
   float f = 1. - exp(-pow(l * fogParams.x, 1.35) * 1.5);
+#if defined(STYLE) && STYLE == 1
+  // 霧は段で濃くなり、遠くの山の形を残す
+  f = (floor(f * 4.) + smoothstep(.42, .58, fract(f * 4.))) * .25;
+  // 見える範囲の端では空の色まで溶かして、チャンクの出現を隠す
+  f = mix(f * .82, 1., smoothstep(18000., 27000., l));
+#endif
   color = mix(color, skyColor(normalize(vec3(d.x, max(d.y, fogParams.y), d.z))), f);
   if (mist.x > 0.) color = mix(color, mistColor(d), mistAmount(cameraPosition, d, l));
   // 遠くでの白さを空と同じ cameraCloud にして、水平線に段を作らない
   return mix(color, cloudFogColor, cameraCloud * (1. - exp(-l * .012)));
+}
+
+vec3 applyFog(vec3 color, vec3 worldPosition) {
+  return applyFog(color, worldPosition, worldPosition);
 }
 
 /** 光源の向きにある雲の濃さ (0〜1)。影の濃さは掛けていない */
