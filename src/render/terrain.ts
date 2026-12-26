@@ -150,12 +150,17 @@ void main() {
   vec3 sand = lin(vec3(.96, .87, .66)), grass = lin(vec3(.60, .78, .42)), forest = lin(vec3(.33, .62, .42)), rock = lin(vec3(.64, .60, .58)), snow = vec3(.93, .95, .97);
   const float edge = .04;
 #else
-  vec3 sand = lin(vec3(.96, .90, .76)), grass = lin(vec3(.74, .83, .56)), forest = lin(vec3(.45, .65, .51)), rock = lin(vec3(.70, .65, .68)), snow = vec3(.93, .94, .95);
+  vec3 sand = lin(vec3(.93, .78, .50)), grass = lin(vec3(.67, .78, .28)), forest = lin(vec3(.10, .45, .40)), rock = lin(vec3(.54, .42, .62)), snow = vec3(.93, .94, .95);
   const float edge = .08;
 #endif
 
   float woods = moisture + (nz - .5) * .3;
   vec3 color = mix(grass, forest, smoothstep(.5 - edge, .5 + edge, woods));
+#if STYLE == 2
+  // 黄土と青の絵の具が、面の中に滲んで混ざる
+  color = mix(color, lin(vec3(.82, .58, .22)), smoothstep(.52, .74, texture(detailMap, p / 1024.).g) * .7);
+  color = mix(color, lin(vec3(.20, .30, .60)), smoothstep(.55, .76, texture(detailMap, mat2(1., 1., -1., 1.) * p / 2048.).r) * .6);
+#endif
 
 #if STYLE == 3
   // 近くだけ、木立のまだら模様と起伏を繰り返しのテクスチャで足す
@@ -185,7 +190,8 @@ void main() {
 #if STYLE == 0
   l = mix(smoothstep(.12, .32, l) * .75 + smoothstep(.55, .75, l) * .25, max(l, 0.), .3);
 #elif STYLE == 2
-  l = smoothstep(-.1, .7, l);
+  l += (texture(detailMap, p / 512.).r - .5) * .5;
+  l = smoothstep(.16, .24, l) * .75 + smoothstep(.55, .75, l) * .25;
 #else
   l = max(l, 0.);
 #endif
