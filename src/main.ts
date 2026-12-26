@@ -149,9 +149,9 @@ let menuOpened = 0;
 /** 続けて押した 2 回目とみなす間隔 (ミリ秒) */
 const DOUBLE_PRESS = 300;
 let screenShown = 0;
-let pressedTime = 0;
-/** 外を押して前の画面に戻ったときの pressedTime */
-let leftByOutside = -Infinity;
+let lastPress = { time: 0 };
+/** 外を押して前の画面に戻った押下 */
+let leftByOutside: typeof lastPress | null = null;
 let terrainReady = false;
 /** 固定せずに泳ぐことを選んでいる間は、クリックでポインタを固定しない */
 let playingUnlocked = false;
@@ -365,14 +365,16 @@ const input = createDesktopInput(canvas, {
 let closingMenu = false;
 
 // click の timeStamp は離した時刻なので、押した時刻を別に控える
-addEventListener('pointerdown', (event) => (pressedTime = event.timeStamp), true);
+addEventListener('pointerdown', (event) => (lastPress = { time: event.timeStamp }), true);
 
 // 外を続けて 2 回押すと、2 回目は戻った先のボタンに当たる。キーで押したボタンは detail が 0
 addEventListener(
   'click',
   (event) => {
-    if (event.detail === 0 || pressedTime <= leftByOutside || pressedTime - leftByOutside >= DOUBLE_PRESS) return;
-    leftByOutside = -Infinity;
+    if (event.detail === 0 || !leftByOutside || lastPress === leftByOutside) return;
+    const between = lastPress.time - leftByOutside.time;
+    leftByOutside = null;
+    if (between >= DOUBLE_PRESS) return;
     event.stopPropagation();
     event.preventDefault();
   },
@@ -382,8 +384,8 @@ addEventListener(
 function pressOutside() {
   if (!['select', 'settings', 'bed', 'menu'].includes(screen.name)) return;
   // ボタンを続けて 2 回押すと、2 回目は開いた画面の外に当たる
-  if (pressedTime - screenShown < DOUBLE_PRESS) return;
-  leftByOutside = pressedTime;
+  if (lastPress.time - screenShown < DOUBLE_PRESS) return;
+  leftByOutside = lastPress;
   if (screen.name === 'menu') closeMenu();
   else dispatch('back');
 }

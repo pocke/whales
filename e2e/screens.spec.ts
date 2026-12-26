@@ -258,35 +258,40 @@ for (const [way, close] of [
   });
 }
 
-test('drops the second press outside even when it is held for long', async ({ page }) => {
-  await open(page);
-  await page.locator('#start').click();
-  await shown(page, 'playing');
-  await page.keyboard.press('Escape');
-  await shown(page, 'menu');
-  await page.locator('#menu-select').click();
-  await shown(page, 'select');
-  await page.waitForTimeout(400);
-  await page.evaluate(async () => {
-    const press = (type: string, id: string, timeStamp: number) => {
-      const event = new (type === 'click' ? MouseEvent : PointerEvent)(type, { bubbles: true, cancelable: true, detail: 1 });
-      Object.defineProperty(event, 'timeStamp', { value: timeStamp });
-      document.getElementById(id)!.dispatchEvent(event);
-    };
-    const now = performance.now();
-    press('pointerdown', 'view', now);
-    press('click', 'view', now + 50);
-    press('pointerdown', 'to-title', now + 150);
-    press('click', 'to-title', now + 900);
+for (const [name, between] of [
+  ['even when it is held for long', 150],
+  ['even when it has the same time stamp', 0],
+] as const) {
+  test(`drops the second press outside ${name}`, async ({ page }) => {
+    await open(page);
+    await page.locator('#start').click();
+    await shown(page, 'playing');
+    await page.keyboard.press('Escape');
+    await shown(page, 'menu');
+    await page.locator('#menu-select').click();
+    await shown(page, 'select');
+    await page.waitForTimeout(400);
+    await page.evaluate((between) => {
+      const press = (type: string, id: string, timeStamp: number) => {
+        const event = new (type === 'click' ? MouseEvent : PointerEvent)(type, { bubbles: true, cancelable: true, detail: 1 });
+        Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+        document.getElementById(id)!.dispatchEvent(event);
+      };
+      const now = performance.now();
+      press('pointerdown', 'view', now);
+      press('click', 'view', now + 50);
+      press('pointerdown', 'to-title', now + between);
+      press('click', 'to-title', now + between + 750);
+    }, between);
+    await page.waitForTimeout(300);
+    await shown(page, 'menu');
+    // pointerdown の無い click を送る支援技術もある
+    await page.evaluate(() =>
+      document.getElementById('to-title')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })),
+    );
+    await shown(page, 'title');
   });
-  await page.waitForTimeout(300);
-  await shown(page, 'menu');
-  // pointerdown の無い click を送る支援技術もある
-  await page.evaluate(() =>
-    document.getElementById('to-title')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })),
-  );
-  await shown(page, 'title');
-});
+}
 
 test('stays in the photo mode when the picture is pressed', async ({ page }) => {
   await open(page);
