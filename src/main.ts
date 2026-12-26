@@ -81,6 +81,7 @@ function requestStyle(next: StyleId) {
   if (next !== shownStyle) leaveSharedView();
   shownStyle = next;
   riftHint(stage.rift.phase);
+  ui.showPreparing(stage.rift.phase === 'preparing');
   saveStyle(storage, next);
   ui.showStyle(next);
 }
@@ -326,6 +327,7 @@ const ui = createUi({
     ui.showStartPlace(place);
     if (screen.name === 'title') starting.settle();
   },
+  switchStyle: requestStyle,
   chooseStyle(next) {
     requestStyle(next);
     requestPlay();
@@ -548,6 +550,7 @@ function start() {
       needsRender = true;
     }
     riftHint(rifts.rift.phase, screen.name !== 'photo' && screen.name !== 'select');
+    ui.showPreparing(rifts.rift.phase === 'preparing');
     terrainSource.stream(world, camera);
     if (!terrainReady && terrainSource.isReady()) {
       terrainReady = true;
