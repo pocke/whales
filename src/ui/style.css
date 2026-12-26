@@ -472,6 +472,39 @@ body[data-input='touch'] #hud {
   border-bottom: 2px solid rgb(36 71 107 / 0.25);
 }
 
+/* 低い画面では、場所の行が増えても「もどる」までがスクロールせずに見えるように詰める */
+@media (max-height: 700px) {
+  #select {
+    padding-block: 0.8rem;
+  }
+
+  #select h2 {
+    margin-bottom: 0.4rem;
+    font-size: 1.25rem;
+  }
+
+  #select h2::after {
+    display: none;
+  }
+
+  #select h3 {
+    margin-top: 0.5rem;
+  }
+
+  #select .actions {
+    gap: 0.4rem;
+  }
+
+  #select button {
+    padding-block: 0.35rem;
+  }
+
+  #select .setting {
+    min-height: 0;
+    margin-bottom: 0.4rem;
+  }
+}
+
 @media (orientation: portrait) {
   #select {
     top: auto;
