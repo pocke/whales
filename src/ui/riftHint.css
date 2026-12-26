@@ -1,7 +1,7 @@
 .rift-hint {
   position: fixed;
   left: 50%;
-  top: 42%;
+  top: 38%;
   pointer-events: none;
 }
 
@@ -9,19 +9,15 @@
   display: none;
 }
 
-/* ひび */
+/* ひび。filter や mask は合成のたびに GPU で計算されるので、にじみは画像に描いておく */
 .rift-hint i {
   position: absolute;
-  left: -2px;
+  left: -12px;
   top: -14vh;
-  width: 4px;
+  width: 24px;
   height: 28vh;
-  background: #fff;
-  filter: drop-shadow(0 0 6px #bfe9ff) drop-shadow(0 0 16px #8ad4ff);
-  clip-path: polygon(45% 0, 75% 17%, 40% 31%, 100% 48%, 55% 63%, 80% 82%, 50% 100%, 25% 80%, 30% 64%, 0 47%, 35% 30%, 20% 16%);
-  animation:
-    rift-crack 0.25s ease-out both,
-    rift-shimmer 0.9s 0.25s ease-in-out infinite alternate;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-2 0 24 100' preserveAspectRatio='none'%3E%3Cpath d='M9 0L12 17L8 31L15 48L10 63L14 82L11 100L8 80L8 64L4 47L8 30L6 16Z' fill='%238ad4ff' fill-opacity='.3' stroke='%238ad4ff' stroke-opacity='.3' stroke-width='5'/%3E%3Cpath d='M9 0L12 17L8 31L15 48L10 63L14 82L11 100L8 80L8 64L4 47L8 30L6 16Z' fill='%23fff' stroke='%23bfe9ff' stroke-opacity='.8' stroke-width='1.2'/%3E%3C/svg%3E") center / 100% 100%;
+  animation: rift-crack 0.25s ease-out both;
 }
 
 /* きらめき */
@@ -31,10 +27,10 @@
   top: -12vh;
   width: 24vh;
   height: 24vh;
-  background: radial-gradient(closest-side, #fff, #cdeeff66 22%, transparent),
-    linear-gradient(#fff, #fff) center / 100% 1px no-repeat,
-    linear-gradient(#fff, #fff) center / 1px 100% no-repeat;
-  mask-image: radial-gradient(closest-side, #000, transparent);
+  background:
+    radial-gradient(closest-side, #fff, #cdeeff66 22%, transparent),
+    linear-gradient(90deg, transparent, #fff, transparent) center / 100% 1px no-repeat,
+    linear-gradient(transparent, #fff, transparent) center / 1px 100% no-repeat;
   animation: rift-glint 0.7s ease-out both;
 }
 
@@ -42,13 +38,6 @@
   from {
     transform: scaleY(0);
     opacity: 0;
-  }
-}
-
-@keyframes rift-shimmer {
-  to {
-    transform: scaleX(1.8);
-    opacity: 0.55;
   }
 }
 
