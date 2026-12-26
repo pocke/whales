@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { previewFraming } from './framing';
+import { photoFraming, previewFraming } from './framing';
 
 describe('previewFraming', () => {
   it('centres the whale in the space left of a side panel', () => {
@@ -18,5 +18,17 @@ describe('previewFraming', () => {
 
   it('does not shrink the whale without limit', () => {
     expect(previewFraming(1000, 500, { left: 100, top: 0 }).zoom).toBe(0.55);
+  });
+});
+
+describe('photoFraming', () => {
+  it('centres the subject above the controls on a tall screen', () => {
+    expect(photoFraming(390, 844, { top: 524 }, 1.5)).toEqual({ offsetX: 0, offsetY: 160, zoom: 1.5 });
+  });
+
+  it('leaves the picture as it is when the controls are folded, or on a wide screen', () => {
+    const centred = { offsetX: 0, offsetY: 0, zoom: 2 };
+    expect(photoFraming(390, 844, null, 2)).toEqual(centred);
+    expect(photoFraming(1280, 720, { top: 12 }, 2)).toEqual(centred);
   });
 });

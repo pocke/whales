@@ -82,14 +82,19 @@ export function stepWeather(weather: Weather, weatherSeconds: number, dt: number
       : dt / CHOSEN_SECONDS;
   // 青空から降り始めないように、雨脚は空が曇るまで強めない
   const clouded = !weather.started || target.rain <= weather.rain || weather.overcast >= 0.5;
+  // 雲の無い空から降らないように、上がるときは雨がやんでから雲を減らす
+  const clearing = weather.started && target.rain < weather.rain;
   for (const key of ['cloudAmount', 'overcast', 'rain', 'fog'] as const) {
     if (key === 'rain' && !clouded) continue;
     const gap = target[key] - weather[key];
+    if (clearing && gap < 0 && (key === 'cloudAmount' || key === 'overcast')) continue;
     weather[key] = Math.abs(gap) <= share ? target[key] : weather[key] + Math.sign(gap) * share;
   }
   const soaked = weather.started ? Math.min(1, weather.wet + dt / SOAK_SECONDS) : 1;
   const dried = weather.wet - Math.min(elapsed / DRY_SECONDS, dt / CHOSEN_SECONDS);
-  weather.wet = weather.rain > 0.3 ? soaked : clamp(dried, 0, 1);
+  // 虹は雲が薄れてから見えるので、それより先に乾かさない
+  const covered = weather.overcast > target.overcast;
+  weather.wet = weather.rain > 0.3 ? soaked : covered ? weather.wet : clamp(dried, 0, 1);
   weather.started = true;
 }
 
