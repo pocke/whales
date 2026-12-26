@@ -15,6 +15,34 @@ function turnedReads() {
   return [...inline, ...tiles];
 }
 
+/** `#if STYLE ...` の分岐を解いて、その画風でコンパイルされる行を返す。STYLE 以外の条件は残す */
+function compiledFor(style: number) {
+  const stack: { active: boolean; done: boolean }[] = [];
+  const out: string[] = [];
+  for (const line of source.split('\n')) {
+    const [, directive, condition = ''] = line.match(/^\s*#(if|elif|else|endif)\b\s*(.*)$/) ?? [];
+    const holds = () => (/\bSTYLE\b/.test(condition) ? Boolean(new Function('STYLE', `return ${condition}`)(style)) : true);
+    const top = stack.at(-1);
+    if (directive === 'if') {
+      const active = holds();
+      stack.push({ active, done: active });
+    } else if (directive === 'elif') {
+      top!.active = !top!.done && holds();
+      top!.done ||= top!.active;
+    } else if (directive === 'else') top!.active = !top!.done;
+    else if (directive === 'endif') stack.pop();
+    else if (stack.every((branch) => branch.active)) out.push(line);
+  }
+  return out.join('\n');
+}
+
+describe('sea highlight', () => {
+  it('is left to realisticSurface in the realistic style', () => {
+    expect(compiledFor(2)).toContain('smoothstep(.997, .999, highlight)');
+    expect(compiledFor(3)).not.toContain('highlight');
+  });
+});
+
 describe('sea patterns', () => {
   it('do not move when the origin is shifted by the pattern period', () => {
     const reads = turnedReads();

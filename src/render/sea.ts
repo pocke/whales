@@ -453,7 +453,6 @@ void main() {
   color *= 1. - smoothstep(.52, .7, brush) * .3 * fading;
   color = mix(color, vec3(.9) * (sunColor * .8 * lit + ambientColor), smoothstep(.33, .2, brush) * .5 * fading);
 #endif
-#endif
   float highlight = max(dot(n, normalize(V + sunDir)), 0.);
   // 月の光は弱いので、色はそのままに明るさをそろえて帯が見えるようにする
   vec3 glint = sunColor / max(max(sunColor.r, max(sunColor.g, sunColor.b)), .35);
@@ -468,6 +467,7 @@ void main() {
   color += glint * road * mix(.16, .05 + spot * .6, grainy) * unclouded;
 #else
   color += glint * smoothstep(.997, .999, highlight) * .35 * unclouded;
+#endif
 #endif
 
   if (auroraShine.z > 0.) {
