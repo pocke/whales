@@ -493,6 +493,12 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
     object: new THREE.Group(),
     // 前の結果を 9 割残すので、32 回で最初の画の寄与が 4% を切る
     settleFrames: 32,
+    passes: () => [
+      { object: marchScene, target: raw },
+      { object: resolveScene, target: next },
+      { object: compositeScene, target: output },
+      ...(overlay ? [{ object: overlay.scene, target: output }] : []),
+    ],
     release() {
       for (const target of [raw, history, next, output]) target.dispose();
       // 確保し直した履歴は空なので混ぜない

@@ -471,6 +471,7 @@ export function createTerrainView(
   return {
     object,
     warmUpTargets: () => (sea ? [sea.warmUpTarget] : []),
+    passes: () => (sea ? [sea.pass()] : []),
     /** 描く前に呼ぶ。写実の海は、波のタイルを焼き直す */
     prepare(renderer: THREE.WebGLRenderer) {
       sea?.prepare(renderer, uniforms.time.value);

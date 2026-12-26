@@ -55,3 +55,12 @@ export function loadShaderCheck(storage: GetStorage): boolean {
     return false;
   }
 }
+
+/** 描画を間引く画面テストでは、ほかの画風の先回りの用意が進行を止めるので切る */
+export function loadPrewarm(storage: GetStorage, drawInterval: number): boolean {
+  try {
+    const stored = storage().getItem('whales.debug.prewarm');
+    if (stored !== null) return stored === '1';
+  } catch {}
+  return !drawInterval;
+}

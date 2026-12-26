@@ -81,6 +81,8 @@ export interface UiActions {
   chooseStyle(style: StyleId): void;
   /** 泳いでいる画面のまま切り替える */
   switchStyle(style: StyleId): void;
+  /** 画風の一覧やボタンに触れた。次に選ばれそうな画風 */
+  considerStyle(style: StyleId): void;
   chooseStartPlace(place: StartPlace): void;
   settings: ReturnType<typeof createSettings>;
 }
@@ -132,7 +134,7 @@ export function createUi(actions: UiActions) {
   fillButtons(element('toolbar'), toolbar.filter((spec) => spec !== undefined), actions.bindHold);
   fillButtons(element('pad-left'), SPEED_BUTTONS, actions.bindHold);
   fillButtons(element('pad-right'), LIFT_BUTTONS, actions.bindHold);
-  const styleMenu = createStyleMenu(element('style-menu'), element('open-style'), actions.switchStyle);
+  const styleMenu = createStyleMenu(element('style-menu'), element('open-style'), actions.switchStyle, actions.considerStyle);
   // クリックしたボタンにフォーカスが残ると、Space で上昇しない
   element('toolbar').addEventListener('click', (event) => {
     if (event.detail > 0) (document.activeElement as HTMLElement | null)?.blur();
@@ -189,6 +191,9 @@ export function createUi(actions: UiActions) {
 
   for (const button of styleButtons) {
     button.addEventListener('click', () => actions.chooseStyle(button.dataset.style as StyleId));
+    for (const type of ['pointerenter', 'pointerdown', 'focus']) {
+      button.addEventListener(type, () => actions.considerStyle(button.dataset.style as StyleId));
+    }
   }
 
   for (const button of placeButtons) {
@@ -275,6 +280,7 @@ export function createUi(actions: UiActions) {
     showChoice: selectView.show,
     showSetting: settingsView.show,
     showPreparing: styleMenu.setPreparing,
+    styleMenuOpen: styleMenu.isOpen,
     showStartPlace(place: StartPlace) {
       for (const button of placeButtons) button.setAttribute('aria-pressed', String(button.dataset.startPlace === place));
     },

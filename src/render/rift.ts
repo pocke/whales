@@ -9,6 +9,14 @@ export interface RiftSide extends View {
   clipped: THREE.Object3D;
   /** まだシーンに現れていない材質を、先に描いておくための対象 */
   warmUpTargets?(): THREE.Object3D;
+  /** 場面の外で描く物 (画面全体の加工や焼き込み) */
+  passes?(): WarmPass[];
+}
+
+/** 先に 1 回描いておく物。target を省くと、裂け目の奥と同じ形式のバッファに描く */
+export interface WarmPass {
+  object: THREE.Object3D;
+  target?: THREE.WebGLRenderTarget;
 }
 
 /**
@@ -184,6 +192,52 @@ void main() {
   outColor = vec4(0.);
 }`;
 
+/** 画面の上の位置と大きさ。-1〜1 で画面の端から端 (上が正) */
+export interface ScreenShape {
+  x: number;
+  y: number;
+  halfWidth: number;
+  halfHeight: number;
+}
+
+/**
+ * 開きかけの窓の、裂け目の面の上の形。画面の from の位置と大きさから、世界の裂け目の形へ広がる。
+ * across は面に沿った横の向き、up は縦の、裂け目の中心からのずれ
+ */
+export function windowShape(
+  pose: RiftPose,
+  origin: { x: number; z: number },
+  camera: THREE.Camera,
+  from: ScreenShape,
+  openness: number,
+) {
+  const center = new THREE.Vector3(pose.x - origin.x, pose.y, pose.z - origin.z);
+  const normal = new THREE.Vector3(Math.cos(pose.yaw), 0, Math.sin(pose.yaw));
+  const side = new THREE.Vector3(Math.sin(pose.yaw), 0, -Math.cos(pose.yaw));
+  const eye = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld);
+  /** 画面の点の先にある、裂け目の面の上の点 */
+  const cast = (x: number, y: number) => {
+    const ray = new THREE.Vector3(x, y, 0.5).unproject(camera).sub(eye);
+    const reach = center.clone().sub(eye).dot(normal) / ray.dot(normal);
+    if (!(reach > 0 && Number.isFinite(reach))) return null;
+    const hit = ray.multiplyScalar(reach).add(eye).sub(center);
+    return { across: hit.dot(side), up: hit.y };
+  };
+  const at = cast(from.x, from.y);
+  const right = cast(from.x + from.halfWidth, from.y);
+  const top = cast(from.x, from.y + from.halfHeight);
+  const start = at && right && top
+    ? { across: at.across, up: at.up, halfWidth: Math.abs(right.across - at.across), halfHeight: Math.abs(top.up - at.up) }
+    : { across: 0, up: 0, halfWidth: pose.halfHeight * 0.14, halfHeight: pose.halfHeight * 0.1 };
+  const mix = (a: number, b: number) => a * (1 - openness) + b * openness;
+  return {
+    across: mix(start.across, 0),
+    up: mix(start.up, 0),
+    halfWidth: mix(start.halfWidth, pose.halfWidth),
+    halfHeight: mix(start.halfHeight, pose.halfHeight),
+  };
+}
+
 /** root 以下の材質のうち change が戻し方を返したものだけを変え、描いた後で戻す */
 function altered(
   root: THREE.Object3D,
@@ -241,6 +295,26 @@ export const punching = (root: THREE.Object3D, draw: () => void) =>
 
 /** 描いたことのある物を、1 フレームでまとめて温める時間 (ミリ秒) */
 const WARM_SLICE = 8;
+
+/** 選ばれた画風の用意で、描く物より先にコンパイルを頼んでおく数 */
+const AHEAD = 4;
+/**
+ * compilesAside でない環境でまとめて頼むときの、1 回に頼む数。全部を一度に頼むと 1 秒を超えて止まる
+ * ドライバーがあるので、少ない数から始める
+ */
+const BATCHES = [1, 2, 4, 8];
+/** 頼んだ後のフレームが普段よりこれだけ長ければ、まとめて頼むのをやめる (ミリ秒) */
+const STALLED = 50;
+
+/**
+ * ANGLE の Direct3D 版は、頼んだコンパイルを別のスレッドで進めて画面を止めないので、全部を一度に頼む。
+ * WSL2 の Mesa のように、拡張があっても頼むだけで止まるドライバーと区別する
+ */
+function compilesAside(webgl: THREE.WebGLRenderer) {
+  const gl = webgl.getContext();
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  return /Direct3D/.test(String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
+}
 
 /** 裂け目の窓と縁。裂け目が開いている間の描画を受け持つ */
 export function createRiftPortal(reversedDepth: boolean, samples: () => number = () => 4) {
@@ -377,12 +451,142 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
   }
 
   /** 一度描いた材質。コンパイル済みなので、まとめて描いても長く止まらない */
-  const drawn = new WeakSet<THREE.Material>();
-  const materialsOf = (object: THREE.Object3D) => [(object as THREE.Mesh).material ?? []].flat();
+  let drawn = new WeakSet<THREE.Material>();
+  const materialsOf = (object: THREE.Object3D) => {
+    const materials: THREE.Material[] = [];
+    object.traverse((child) => void materials.push(...[(child as THREE.Mesh).material ?? []].flat()));
+    return materials;
+  };
+
+  /** コンパイルを頼んだことのある材質 */
+  let asked = new WeakSet<THREE.Material>();
+  const ask = (object: THREE.Object3D) => {
+    for (const material of materialsOf(object)) asked.add(material);
+  };
+  /** 隠れた物と数が 0 の物は、描いても何も描かれないので、描いたことにしない */
+  const mark = (object: THREE.Object3D) =>
+    object.traverseVisible((child) => {
+      const { geometry, material, count } = child as THREE.InstancedMesh;
+      if (count === 0 || (geometry as THREE.InstancedBufferGeometry | undefined)?.instanceCount === 0) return;
+      for (const one of [material ?? []].flat()) drawn.add(one);
+    });
+
+  /** コンパイルしてから、その時点で draw() が true なら 1 回描いて true を返す。target がある物は、同じ形式の 1 画素の複製に描いて、本物を大きくしない */
+  async function warmOne(
+    webgl: THREE.WebGLRenderer,
+    camera: THREE.PerspectiveCamera,
+    { object, target }: WarmPass,
+    buffer: THREE.WebGLRenderTarget,
+    between?: () => Promise<unknown>,
+    draw: () => boolean = () => true,
+  ) {
+    const scratch = target?.clone();
+    scratch?.setSize(1, 1);
+    const output = scratch ?? buffer;
+    try {
+      // シェーダーの種類は出力先で決まるので、描く先を指定してからコンパイルする
+      webgl.setRenderTarget(output);
+      const compiled = webgl.compileAsync(object, camera);
+      ask(object);
+      webgl.setRenderTarget(null);
+      await compiled;
+      await between?.();
+      if (!draw()) return false;
+      webgl.setRenderTarget(output);
+      webgl.render(object, camera);
+      mark(object);
+      return true;
+    } finally {
+      webgl.setRenderTarget(null);
+      scratch?.dispose();
+    }
+  }
+
+  const parallel = (webgl: THREE.WebGLRenderer) => webgl.extensions.has('KHR_parallel_shader_compile');
+
+  /** コンパイルを頼むだけで、終わりを待たない。裏でコンパイルできる環境なら、何個もまとめて進む */
+  function request(webgl: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, { object, target }: WarmPass, buffer: THREE.WebGLRenderTarget) {
+    const scratch = target?.clone();
+    scratch?.setSize(1, 1);
+    try {
+      webgl.setRenderTarget(scratch ?? buffer);
+      void webgl.compileAsync(object, camera);
+      ask(object);
+    } finally {
+      webgl.setRenderTarget(null);
+      scratch?.dispose();
+    }
+  }
+
+  const fresh = ({ object }: WarmPass) => !materialsOf(object).every((m) => drawn.has(m));
+  const unasked = (item: WarmPass) => fresh(item) && !materialsOf(item.object).every((m) => asked.has(m));
+
+  /** next を描くのに使う物。使い終わったら dispose を呼ぶ */
+  function passesOf(next: RiftSide) {
+    const passes: WarmPass[] = [punch, blind, opening, edge, edgeDepth].map((object) => ({ object }));
+    next.scene.traverse((object) => void ((object as THREE.Mesh).isMesh && passes.push({ object })));
+    const samples = next.warmUpTargets?.().children ?? [];
+    // 同じ材質は先に描いた方の形式で用意されるので、描き先の決まっている物を先にする
+    passes.push(...(next.passes?.() ?? []), ...samples.map((object) => ({ object })));
+    return {
+      passes,
+      dispose: () => {
+        for (const sample of samples) (sample as THREE.Mesh).geometry.dispose();
+      },
+    };
+  }
 
   return {
     shape,
     pass,
+    /** 用意したシェーダーが失われたときに、記録を捨てる */
+    forget() {
+      drawn = new WeakSet();
+      asked = new WeakSet();
+    },
+    /**
+     * 裏でコンパイルできる環境では、next のシェーダーを、完了を待たずに全部頼む。compilesAside でない環境は、
+     * 少しずつ頼み、頼むだけでフレームが延びたら途中でやめる。残りは warmUp が少しずつ先に頼む
+     */
+    async requestAll(webgl: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, next: RiftSide, wanted: () => boolean) {
+      if (!parallel(webgl)) return;
+      const buffer = createBuffer();
+      const { passes, dispose } = passesOf(next);
+      try {
+        const rest = passes.filter(unasked);
+        if (rest.length === 0) return;
+        if (compilesAside(webgl)) {
+          for (const item of rest) request(webgl, camera, item, buffer);
+          return;
+        }
+        const frame = () => new Promise<number>(requestAnimationFrame);
+        let last = await frame();
+        if (!wanted()) return;
+        let now = await frame();
+        const intervals: number[] = [];
+        for (let i = 0; i < 3 && wanted(); i++) {
+          last = now;
+          now = await frame();
+          intervals.push(now - last);
+        }
+        // 直前に場面を作った余波の 1 フレームを、普段とみなさない
+        const usual = intervals.sort((a, b) => a - b)[1]!;
+        for (let turn = 0; rest.length > 0 && wanted(); turn++) {
+          for (const item of rest.splice(0, BATCHES[Math.min(turn, BATCHES.length - 1)])) request(webgl, camera, item, buffer);
+          // 別のプロセスでの作業は、頼んだ次のフレームより後に画面を止めることもある
+          let longest = 0;
+          for (let i = 0; i < 2; i++) {
+            last = now;
+            now = await frame();
+            longest = Math.max(longest, now - last);
+          }
+          if (longest - usual > STALLED) return;
+        }
+      } finally {
+        buffer.dispose();
+        dispose();
+      }
+    },
     /**
      * 裂け目を開く瞬間に止まらないように、画面の外へ先に描く。
      * シェーダーのコンパイルと描画の状態の用意は、初めて描く材質ごとにフレームを譲って分散する
@@ -394,31 +598,29 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
       next: RiftSide,
       /** false を返すようになったら打ち切る */
       wanted: () => boolean = () => true,
+      /** 描き終えた物の割合 (0〜1) を受け取る */
+      onProgress: (done: number) => void = () => {},
     ) {
       const buffer = createBuffer();
-      const objects: THREE.Object3D[] = [punch, blind, opening, edge, edgeDepth];
-      next.scene.traverse((object) => void ((object as THREE.Mesh).isMesh && objects.push(object)));
-      const samples = next.warmUpTargets?.().children ?? [];
-      objects.push(...samples);
+      const { passes, dispose } = passesOf(next);
       try {
-        next.prepare?.(webgl, camera);
         let slice = performance.now();
-        for (const object of objects) {
+        for (const [i, item] of passes.entries()) {
           if (!wanted()) return;
-          // シェーダーの種類は出力先で決まるので、描く先を指定してからコンパイルする
-          webgl.setRenderTarget(buffer);
-          const compiled = webgl.compileAsync(object, camera);
-          webgl.setRenderTarget(null);
-          await compiled;
-          webgl.setRenderTarget(buffer);
-          webgl.render(object, camera);
-          webgl.setRenderTarget(null);
-          const materials = materialsOf(object);
-          if (materials.every((m) => drawn.has(m)) && performance.now() - slice < WARM_SLICE) continue;
-          for (const material of materials) drawn.add(material);
+          const later = passes[i + AHEAD - 1];
+          if (i > 0 && parallel(webgl) && later && unasked(later)) request(webgl, camera, later, buffer);
+          const first = fresh(item);
+          await warmOne(webgl, camera, item, buffer);
+          onProgress((i + 1) / passes.length);
+          if (!first && performance.now() - slice < WARM_SLICE) continue;
           await new Promise(requestAnimationFrame);
           slice = performance.now();
         }
+        if (!wanted()) return;
+        // 焼き込みは、シェーダーを上で用意してから呼ぶ。先に呼ぶとコンパイルを同期で待つ
+        next.prepare?.(webgl, camera);
+        // 焼き込みと画面の大きさの描画は重いので、フレームを分ける
+        await new Promise(requestAnimationFrame);
         if (!wanted()) return;
         // 写実の雲は合成する大きさのバッファを持つので、合成まで画面の大きさで 1 回通す
         const { drawNext, drawCurrent } = pass(current, next);
@@ -428,22 +630,106 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
         webgl.setRenderTarget(behind);
         drawNext(webgl, camera, behind);
         next.composite?.(webgl, camera, behind);
+        webgl.setRenderTarget(null);
+        await new Promise(requestAnimationFrame);
+        if (!wanted()) return;
         webgl.setRenderTarget(buffer);
         drawCurrent(webgl, camera, buffer);
         webgl.setRenderTarget(null);
+        // 描いた物の処理は別のプロセスで後から走り、画面を止める。裂け目が開いてから止まらないように、ここで待つ
+        for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
       } finally {
         buffer.dispose();
-        for (const sample of samples) (sample as THREE.Mesh).geometry.dispose();
+        dispose();
       }
     },
-    place(pose: RiftPose, origin: { x: number; z: number }, openness: number, seconds: number) {
-      const x = pose.x - origin.x;
-      const z = pose.z - origin.z;
-      // 開き始めは縦の細いひびで、そこから横に広がる
-      halfSize.value.set(pose.halfWidth * (0.015 + 0.985 * openness ** 2), pose.halfHeight * Math.min(1, openness * 2.2));
+    /** どのキャッシュにも無い小さなシェーダーを 1 つ作る。コンパイルで画面が止まる環境かを調べるのに使う */
+    async probe(webgl: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
+      const object = new THREE.Mesh(
+        new THREE.PlaneGeometry(),
+        shader({
+          defines: { NONCE: Math.random().toFixed(8) },
+          vertexShader: 'void main() { gl_Position = vec4(position, 1.); }',
+          fragmentShader: 'out vec4 outColor; void main() { outColor = vec4(NONCE); }',
+        }),
+      );
+      const buffer = createBuffer();
+      try {
+        // 泳いでいる間に呼ぶので、描かない
+        await warmOne(webgl, camera, { object }, buffer, undefined, () => false);
+      } finally {
+        buffer.dispose();
+        object.geometry.dispose();
+        object.material.dispose();
+      }
+    },
+    /**
+     * 切り替える前に、next のシェーダーだけを少しずつ用意する。画面の大きさの描画先は確保しない。
+     * 1 つずつ run に渡し、run が false を返したら打ち切って false を返す
+     */
+    async prewarm(
+      webgl: THREE.WebGLRenderer,
+      camera: THREE.PerspectiveCamera,
+      next: RiftSide,
+      run: (work: () => Promise<void>) => Promise<boolean>,
+      /** コンパイルを同時に頼んでおく数。裏でコンパイルできる環境でだけ、2 以上が効く */
+      ahead: () => number = () => 1,
+      /** false の間は、コンパイルだけする。最初の描画は画面を止めることがある */
+      draw: () => boolean = () => true,
+    ) {
+      if (!punch.geometry.getAttribute('point')) shape(0);
+      const buffer = createBuffer();
+      const { passes, dispose } = passesOf(next);
+      // 泳いでいて止まる環境かどうかを早く見分けられるように、小さいシェーダーから作る
+      const size = (item: WarmPass) =>
+        materialsOf(item.object).reduce((total, m) => {
+          const { vertexShader = '', fragmentShader = '' } = m as THREE.ShaderMaterial;
+          return total + vertexShader.length + fragmentShader.length;
+        }, 0);
+      try {
+        const queue = passes.filter(draw() ? fresh : unasked).sort((a, b) => size(a) - size(b));
+        const requested = new Set<WarmPass>();
+        const drawing = draw();
+        /** 描くつもりで始めて、描けなかった物がある */
+        let missed = false;
+        for (const [i, item] of queue.entries()) {
+          if (!fresh(item)) continue;
+          // 描かないときは、同じ材質をもう頼んであれば何も残っていない。先に頼んだ物は、ここで終わりを待つ
+          if (!draw() && !requested.has(item) && !unasked(item)) continue;
+          const work = async () => {
+            // この物の材質は下で頼むので、同じ材質の物を先に頼む列に入れない
+            ask(item.object);
+            for (const later of parallel(webgl) ? queue.slice(i + 1, i + ahead()) : []) {
+              if (requested.has(later) || !unasked(later)) continue;
+              requested.add(later);
+              request(webgl, camera, later, buffer);
+            }
+            // 頼むフレームと、できあがったものを使うフレームを分ける
+            if (!(await warmOne(webgl, camera, item, buffer, () => new Promise(requestAnimationFrame), draw)) && drawing) missed = true;
+          };
+          if (!(await run(work))) return false;
+        }
+        return !missed;
+      } finally {
+        buffer.dispose();
+        dispose();
+      }
+    },
+    place(
+      pose: RiftPose,
+      origin: { x: number; z: number },
+      openness: number,
+      seconds: number,
+      camera: THREE.Camera,
+      from: ScreenShape,
+    ) {
+      const { across, up, halfWidth, halfHeight } = windowShape(pose, origin, camera, from, openness);
+      const x = pose.x - origin.x + Math.sin(pose.yaw) * across;
+      const z = pose.z - origin.z - Math.cos(pose.yaw) * across;
+      halfSize.value.set(halfWidth, halfHeight);
       time.value = seconds;
       for (const mesh of meshes) {
-        mesh.position.set(x, pose.y, z);
+        mesh.position.set(x, pose.y + up, z);
         mesh.rotation.y = Math.PI / 2 - pose.yaw;
       }
       // 面と同じ深度にならないように、縁は少し手前に置く

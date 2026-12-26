@@ -14,10 +14,11 @@ import {
   type RiftEvent,
 } from '../sim/rift';
 import type { World } from '../sim/world';
-import { createRiftPortal, type RiftSide } from './rift';
+import { createRiftPortal, type RiftSide, type ScreenShape } from './rift';
 import { setRiftClip, type RiftClip } from './riftClip';
+import { createPrewarmPace } from './prewarmPace';
 import type { createRenderer, RiftPass, View } from './renderer';
-import type { StyleId } from './style';
+import { STYLES, type StyleId } from './style';
 
 export interface StyleView extends RiftSide, View {
   clip: RiftClip;
@@ -42,11 +43,18 @@ export interface StageOptions {
   onEvent(event: RiftEvent): void;
   /** 描き直しが必要になったときに呼ぶ */
   onChange(): void;
+  /** ほかの画風を先に用意するときの進め方。'paced' の間は、フレームが延びる環境なら進めない */
+  pacing?(): 'free' | 'paced';
+  /** 先回りで最初の描画と焼き込みまでしてよい。false の間はコンパイルだけする */
+  draws(): boolean;
 }
+
+/** 輪が出ていないときに窓が開き始める場所。輪が出る位置 (画面の幅の 50%、高さの 38%) と、出た直後の大きさ */
+const RING_PLACE = { x: 0, y: 0.24, halfHeight: 0.1 };
 
 /** 今の画風の場面を持ち、切り替えの裂け目を進める */
 export function createStyleStage(options: StageOptions) {
-  const { renderer, createView, load, floor, onEvent, onChange } = options;
+  const { renderer, createView, load, floor, onEvent, onChange, pacing = () => 'free', draws } = options;
   const rift = createRift(options.initial);
   const portal = createRiftPortal(renderer.depthMode === 'reversed', () => renderer.samples);
   // 一度使った画風の場面は残す。作り直すと、切り替えのたびにシェーダーのコンパイルが要る
@@ -60,6 +68,14 @@ export function createStyleStage(options: StageOptions) {
   let preparing: StyleId | null = null;
   let ready: StyleId | null = null;
   let seed = 1;
+  /** 裂け目が開き始める、画面の上の形 */
+  let opensFrom: ScreenShape | null = null;
+  /** preparing の用意が済んだ割合 */
+  let progress = 0;
+  /** 一度用意し終えた画風。次に選ばれたときは、ほとんど待たない */
+  const warmed = new Set<StyleId>([rift.style]);
+  /** WebGL のコンテキストが戻った回数。戻る前に始めた用意は、済んだことにしない */
+  let generation = 0;
   const wanted = (style: StyleId) => rift.phase === 'preparing' && rift.next === style;
 
   /** 途中で要らなくなったら打ち切って false を返す */
@@ -69,12 +85,16 @@ export function createStyleStage(options: StageOptions) {
     await new Promise(requestAnimationFrame);
     await loading;
     if (!wanted(style)) return false;
+    progress = 0.05;
     const view = viewOf(style);
     view.update(world, herd, renderer.camera);
-    portal.shape(seed++);
+    portal.shape(seed);
+    await portal.requestAll(renderer.webgl, renderer.camera, view, () => wanted(style));
+    if (!wanted(style)) return false;
     await view.warmUp?.(renderer.webgl, renderer.camera);
     if (!wanted(style)) return false;
-    await portal.warmUp(renderer.webgl, renderer.camera, current, view, () => wanted(style));
+    progress = 0.2;
+    await portal.warmUp(renderer.webgl, renderer.camera, current, view, () => wanted(style), (done) => (progress = 0.2 + 0.75 * done));
     // 用意の描画は窓の外が無いので、雲の履歴に残さない
     view.restart?.();
     return wanted(style);
@@ -90,10 +110,16 @@ export function createStyleStage(options: StageOptions) {
   function prepare(style: StyleId, world: World, herd: Herd) {
     preparing = style;
     ready = null;
+    progress = 0;
+    const born = generation;
     warm(style, world, herd).then(
       (completed) => {
         preparing = null;
-        if (completed && rift.next === style) ready = style;
+        if (completed && rift.next === style) {
+          ready = style;
+          progress = 1;
+          if (born === generation) warmed.add(style);
+        }
         if (rift.next !== style) drop(style);
         if (!rift.next) portal.release();
       },
@@ -106,6 +132,144 @@ export function createStyleStage(options: StageOptions) {
       },
     );
   }
+
+  const pace = createPrewarmPace();
+  let working = false;
+  /** 次に選ばれそうな画風 */
+  let preferred: StyleId | null = null;
+  /** 先回りの用意に失敗した画風 */
+  const failed = new Set<StyleId>();
+
+  const switching = () => preparing !== null || rift.phase !== 'idle';
+
+  /** ほかの画風の用意に使ってよいフレームまで待つ。切り替えの間は待たせて、選ばれた画風を先に用意する */
+  async function spare() {
+    do await new Promise(requestAnimationFrame);
+    while (switching() || (pacing() === 'paced' && pace.halted));
+  }
+
+  /** 先回りの 1 回分の作業。泳いでいる間は、フレームの延びを調べながら進める */
+  async function slot(work: () => Promise<unknown>) {
+    for (;;) {
+      await spare();
+      try {
+        if (pacing() !== 'paced') {
+          working = true;
+          await work();
+          return;
+        }
+        const run = () => {
+          working = true;
+          return work();
+        };
+        const allowed = () => pacing() === 'paced' && !switching();
+        if (await pace.measure(run, allowed, allowed)) return;
+      } finally {
+        // 作業の後に遅れて止まる分も、作業中に含める
+        working = false;
+      }
+    }
+  }
+
+  /** コンパイルだけは済ませた画風 */
+  const compiled = new Set<StyleId>();
+
+  /** 先回りの仕事が残っている。描けない間は、コンパイルを済ませた画風に残りは無い */
+  const remaining = (style: StyleId) =>
+    style !== rift.style && !warmed.has(style) && !failed.has(style) && !(!draws() && compiled.has(style));
+
+  /**
+   * 使われ始めたか、先に用意したい画風が別にできたら打ち切る。世界が動いている間はコンパイルだけをして、
+   * 画面を止めることがある描画と焼き込みは後に回す
+   */
+  async function prewarmStyle(style: StyleId, world: World, herd: Herd) {
+    const draw = draws();
+    const born = generation;
+    const moved = () => draw !== draws() || born !== generation;
+    const unused = () => style !== rift.style;
+    const wantedFirst = () => preferred === null || preferred === style || !remaining(preferred);
+    await load(style);
+    // 場面を作る前に、泳いでいて止まる環境かを小さなシェーダーで確かめる
+    while (pacing() === 'paced' && !pace.trusted) await slot(() => portal.probe(renderer.webgl, renderer.camera));
+    await spare();
+    if (!unused() || !wantedFirst() || moved()) return;
+    const view = viewOf(style);
+    view.update(world, herd, renderer.camera);
+    // update は波の高さのような画風をまたぐ値も書き換えるので、今の画風の値に戻す
+    current.update(world, herd, renderer.camera);
+    const go = () => unused() && wantedFirst() && !moved();
+    const finished = await portal.prewarm(
+      renderer.webgl,
+      renderer.camera,
+      view,
+      async (work) => {
+        let ran = false;
+        if (go()) await slot(async () => void (go() && ((ran = true), await work())));
+        return ran;
+      },
+      () => (pacing() === 'free' ? 8 : pace.trusted ? Math.min(4, 2 << pace.level) : 1),
+      // コンパイルを待つ間に泳ぎに戻ったら、描かない
+      () => draw && draws(),
+    );
+    if (!finished || born !== generation) return;
+    compiled.add(style);
+    if (!draw) return;
+    await slot(async () => {
+      if (!go()) return;
+      try {
+        await view.warmUp?.(renderer.webgl, renderer.camera);
+        view.restart?.();
+        warmed.add(style);
+      } finally {
+        if (unused() && rift.next !== style) view.release?.();
+      }
+    });
+  }
+
+  let prewarming: 'waiting' | 'running' | 'done' = 'waiting';
+  async function prewarmAll(world: World, herd: Herd) {
+    prewarming = 'running';
+    // 場面を作るのは数十 ms 掛かるので、泳ぎ始める前に全部作っておく
+    for (const style of STYLES) {
+      if (warmed.has(style) || pacing() === 'paced') continue;
+      try {
+        await load(style);
+        await spare();
+        if (style === rift.style) continue;
+        viewOf(style).update(world, herd, renderer.camera);
+        current.update(world, herd, renderer.camera);
+      } catch (error) {
+        console.error(error);
+        failed.add(style);
+      }
+    }
+    for (;;) {
+      if (!STYLES.some((style) => style !== rift.style && !warmed.has(style) && !failed.has(style))) break;
+      const open = STYLES.filter(remaining);
+      if (open.length === 0) {
+        await new Promise(requestAnimationFrame);
+        continue;
+      }
+      const style = preferred !== null && open.includes(preferred) ? preferred : open[0];
+      // 失敗しても、選ばれたときにもう一度用意する
+      await prewarmStyle(style, world, herd).catch((error: unknown) => {
+        console.error(error);
+        failed.add(style);
+      });
+    }
+    prewarming = 'done';
+  }
+
+  // コンテキストが戻ると、作ったシェーダーは残っていない
+  renderer.webgl.domElement.addEventListener('webglcontextrestored', () => {
+    generation++;
+    portal.forget();
+    compiled.clear();
+    failed.clear();
+    warmed.clear();
+    warmed.add(rift.style);
+    if (prewarming === 'done') prewarming = 'waiting';
+  });
 
   const active = () => rift.phase === 'opening' || rift.phase === 'diving';
 
@@ -123,7 +287,42 @@ export function createStyleStage(options: StageOptions) {
     get warming() {
       return preparing !== null;
     },
+    /** ほかの画風のシェーダーを先に用意し始める。2 回目からは何もしない */
+    prewarm(world: World, herd: Herd) {
+      if (prewarming === 'waiting') void prewarmAll(world, herd);
+    },
+    /** 先回りの用意が残っている */
+    get prewarming() {
+      return prewarming === 'running';
+    },
+    /** 先回りの作業をしている最中。フレームが延びるのは描画の重さのせいではない */
+    get prewarmWorking() {
+      return working;
+    },
+    /** 次に選ばれそうな画風を、先回りの先頭に回す */
+    prefer(style: StyleId) {
+      // 一覧を開くと今の画風へフォーカスが移るので、直前の推測を上書きしない
+      if (style !== rift.style) preferred = style;
+    },
+    /** 選ばれている画風の用意が済んだ割合 (0〜1) */
+    get progress() {
+      if (ready !== null && ready === rift.next) return 1;
+      return preparing !== null && preparing === rift.next ? progress : 0;
+    },
+    /** 選ばれている画風は一度用意してあるので、すぐに開く */
+    get quick() {
+      return rift.next !== null && warmed.has(rift.next);
+    },
+    /** 次に開く裂け目の縁の形を決める値 */
+    get seed() {
+      return seed;
+    },
+    /** 次に開く裂け目が広がり始める形。null なら、輪が出る位置の小さな形から */
+    openFrom(shape: ScreenShape | null) {
+      opensFrom = shape;
+    },
     requestStyle(style: StyleId) {
+      preferred = style;
       requestStyle(rift, style);
       if (ready !== null && ready !== rift.next) drop(ready);
       // 取りやめたら、奥の画風を持ち越さない。用意の途中なら、終わりに解放する
@@ -158,7 +357,9 @@ export function createStyleStage(options: StageOptions) {
         dt,
       );
       for (const event of events) {
+        if (event === 'open') opensFrom = null;
         if (event === 'switch') {
+          seed++;
           current.release?.();
           current = viewOf(rift.style);
           for (const view of views.values()) setRiftClip(view.clip, 0);
@@ -178,7 +379,11 @@ export function createStyleStage(options: StageOptions) {
       setRiftClip(current.clip, -1, pose, world.origin);
       setRiftClip(next.clip, 1, pose, world.origin);
       const passed = rift.phase === 'diving' ? rift.time : 0;
-      portal.place(pose, world.origin, riftOpenness(rift), rift.phase === 'opening' ? rift.time : passed + OPEN_SECONDS);
+      // 画面の上で、横が縦の 1.4 倍の輪
+      const projection = (camera as THREE.PerspectiveCamera).projectionMatrix.elements;
+      const from = opensFrom ?? { ...RING_PLACE, halfWidth: (RING_PLACE.halfHeight * 1.4 * projection[0]) / projection[5] };
+      camera.updateMatrixWorld();
+      portal.place(pose, world.origin, riftOpenness(rift), rift.phase === 'opening' ? rift.time : passed + OPEN_SECONDS, camera, from);
       return { view: current, pass: portal.pass(current, next) };
     },
   };

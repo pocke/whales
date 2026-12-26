@@ -466,6 +466,7 @@ export function createSky(lighting: Lighting, style: StyleId) {
   return {
     object,
     overlay: overlay && { scene: overlay, depth: rain.sceneDepth },
+    passes: () => [{ object: bakeScene, target }],
     /** renderer の warmUp に渡す、天気と夜の効果を 1 回ずつ描くメッシュ */
     warmUpTargets: () => [meteors.warmUpTarget(), ...rain.warmUpTargets()],
     update(state: World, others: Herd) {

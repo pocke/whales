@@ -281,6 +281,7 @@ export function createGouache(
     return output.texture;
   };
   return Object.assign(composite, {
+    passes: () => [{ object: scene, target: output }],
     update({ origin }: World, list: readonly WhaleInstance[], own: WhaleInstance) {
       anchor.follow(origin, list, own);
     },

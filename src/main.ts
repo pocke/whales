@@ -51,7 +51,7 @@ import { createSharing } from './ui/sharing';
 import { createRiftHint } from './ui/riftHint';
 import { loadStyle, saveStyle, styleOfKey } from './styleChoice';
 import { createDebugPanel } from './ui/debug';
-import { loadDrawInterval, loadShaderCheck, parseOptions } from './ui/debugOptions';
+import { loadDrawInterval, loadPrewarm, loadShaderCheck, parseOptions } from './ui/debugOptions';
 import { INITIAL_SCREEN, isMuffled, nextScreen, type ScreenEvent } from './ui/screen';
 import { createUi } from './ui/ui';
 import { createSelector, loadChoice, pickOwn, saveChoice, type Choice } from './whale/choice';
@@ -69,6 +69,7 @@ const terrain = createTerrain(terrainSeed);
 const riftHint = createRiftHint(canvas);
 const options = parseOptions(location.search);
 const drawInterval = loadDrawInterval(storage);
+const prewarms = loadPrewarm(storage, drawInterval);
 // デバッグ中は、天気と夜の並びを毎回同じにする
 const world = createWorld(Number(query.get('sky') ?? (options.debug ? 0 : Date.now())));
 const style = shared?.style ?? loadStyle(storage, query.get('style'));
@@ -77,13 +78,19 @@ function leaveSharedView() {
   if (shared) history.replaceState(null, '', keptUrl(location.href, terrainSeed));
 }
 let stage: ReturnType<typeof createStyleStage> | undefined;
+function showRiftHint() {
+  if (!stage) return;
+  const { phase, next } = stage.rift;
+  const visible = screen.name !== 'photo' && screen.name !== 'select';
+  riftHint.show({ phase, next, progress: stage.progress, quick: stage.quick, seed: stage.seed }, visible);
+}
 function requestStyle(next: StyleId) {
   // 眠る長さを数字キーで選べるように、眠る画面でも切り替えない
   if (!stage || screen.name === 'bed' || screen.name === 'sleeping') return;
   stage.requestStyle(next);
   if (next !== shownStyle) leaveSharedView();
   shownStyle = next;
-  riftHint(stage.rift.phase);
+  showRiftHint();
   ui.showPreparing(stage.rift.phase === 'preparing');
   saveStyle(storage, next);
   ui.showStyle(next);
@@ -342,6 +349,7 @@ const ui = createUi({
     if (screen.name === 'title') starting.settle();
   },
   switchStyle: requestStyle,
+  considerStyle: (next) => stage?.prefer(next),
   chooseStyle(next) {
     requestStyle(next);
     requestPlay();
@@ -467,12 +475,19 @@ function start() {
     initial: style,
     floor: seabed,
     onEvent(event) {
-      if (event === 'open') audio.playEffect('riftOpen');
+      if (event === 'open') {
+        audio.playEffect('riftOpen');
+        rifts.openFrom(riftHint.shape());
+      }
       if (event === 'enter') audio.playEffect('riftPass');
       if (event === 'switch' && quality.style(rifts.rift.style)) resize();
       if (query.has('debug')) document.body.dataset.rift = `${rifts.rift.phase} ${rifts.rift.style}`;
     },
     onChange: () => (needsRender = true),
+    // 泳いでいる間は、フレームの延びを調べながら作る。画風の一覧を開いている間は、泳いでいても調べない
+    pacing: () => (screen.name === 'playing' && !ui.styleMenuOpen() ? 'paced' : 'free'),
+    // 画風の一覧は世界を止めないので、開いていても描かない
+    draws: () => screen.name !== 'playing',
   }));
   if (query.has('debug')) Object.assign((window as unknown as { whales: object }).whales, { rift: rifts.rift });
   rifts.view.preload();
@@ -599,7 +614,7 @@ function start() {
       stepCamera(preview.camera, { ...world.whale, yaw: preview.yaw, dash: 0, kick: createKick() }, { freeLook: true, title: false }, dt, cameraFloor);
       needsRender = true;
     }
-    riftHint(rifts.rift.phase, screen.name !== 'photo' && screen.name !== 'select');
+    showRiftHint();
     ui.showPreparing(rifts.rift.phase === 'preparing');
     terrainSource.stream(world, camera);
     if (!terrainReady && terrainSource.isReady()) {
@@ -612,6 +627,7 @@ function start() {
       });
       if (document.body.dataset.whale) ui.ready();
     }
+    if (prewarms && terrainReady && document.body.dataset.whale) rifts.prewarm(world, herd);
     const { whale, origin } = world;
     const { x, y, z } = camera.position;
     audio.update({
@@ -646,7 +662,11 @@ function start() {
     // 刻む前の間隔が描画の重さを表す。描画を間引く設定のときは当てにならない
     const swimming = screen.name === 'playing' || screen.name === 'title';
     // 大きさを変えると画面が消えるので、このフレームで描く前に変える
-    if (!drawInterval && swimming && quality.frame(interval, !terrainReady || rifts.rift.phase !== 'idle')) resize();
+    // タイトルの間は先回りの用意でもフレームが長くなるので、重さの見積もりに入れない
+    const preparing = rifts.rift.phase !== 'idle' || (screen.name === 'title' && rifts.prewarming);
+    // 先回りの作業中のフレームは数えない。busy にすると溜めた分が毎回捨てられて、段が下がらない
+    const measured = !drawInterval && swimming && !rifts.prewarmWorking;
+    if (measured && quality.frame(interval, !terrainReady || preparing)) resize();
     times.forEach((time, i) => frame(time, i === times.length - 1));
     requestAnimationFrame(tick);
   };
