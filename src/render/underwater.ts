@@ -181,7 +181,8 @@ void main() {
 #if STYLE == 3
   // 太陽の方を向くと粒が光を通して明るく、背にすると沈む
   float toward = max(dot(normalize(vWorld - cameraPosition), sunDir), 0.);
-  alpha *= .55 + 1.6 * toward * toward * toward;
+  // 1 を超えると半精度の描き先では後ろの色を引いてしまい、黒い点になる
+  alpha = min(alpha * (.55 + 1.6 * toward * toward * toward), 1.);
 #endif
   if (alpha < .01 || riftKept(vWorld) < 0.) discard;
   outColor = vec4(applyFog((sunColor * .5 + ambientColor) * vec3(.75, .95, 1.), vWorld), alpha);
@@ -210,6 +211,8 @@ void main() {
   float dist = length(center - cameraPosition);
   float radius = .018 + .07 * seed.z * seed.z * seed.z;
   vAlpha = (1. - smoothstep(10., 15., dist)) * smoothstep(1.2, 3., dist) * smoothstep(.3, 1.5, waterLevel - center.y) * step(center.y, -.3);
+  // 縦は box の半分で繰り返すので、折り返す手前で薄くする
+  vAlpha *= 1. - smoothstep(box * .1875, box * .25, abs(center.y - cameraPosition.y));
   vUv = corner;
   vec4 view = viewMatrix * vec4(center, 1.);
   view.xy += corner * radius;
@@ -267,7 +270,7 @@ void main() {
 #endif
   float widening = .6 + along;
   vWorld = spine + side * corner.x * width * widening;
-  // 写実以外の筋は太いので折れが目立たない。見た目を変えないように、割らない
+  // 折れが見えるのは、写実の細い筋 (fibre) だけ
   vSpread = STYLE == 3 ? widening : 1.;
   vUv = vec2(corner.x * vSpread, along);
   float fade = 1. - smoothstep(.3, .5, length(top - cameraPosition.xz) / box);

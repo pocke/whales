@@ -92,11 +92,11 @@ vec3 mistColor(vec3 d) {
   return mix(cloudFogColor * .85, skyColor(normalize(vec3(d.x, .06, d.z))), .45);
 }
 
+${STARTS_UNDER_WATER}
 /**
  * この画素の視線が水中から始まるか。近クリップ面 (renderer.ts の 2 m) を抜ける高さで分けるので、
  * カメラが水面をまたぐ間は、画面の途中で水中と空中に分かれる
  */
-${STARTS_UNDER_WATER}
 bool underwaterRay(vec3 direction) {
   return startsUnderWater(direction, -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]));
 }

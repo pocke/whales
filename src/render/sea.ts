@@ -273,8 +273,10 @@ vec3 seaLight(vec2 p, float surf, float dist, float footprint) {
   return color * seaDarkness * (STYLE == 3 ? .9 : .8);
 }
 
-/** 水中から見上げた海面。真上の円の中にだけ空が見え、その外は水の底を映す (スネルの窓) */
-/** waves は写実の海面の傾き。表から見るときと同じものを main で求めて渡す */
+/**
+ * 水中から見上げた海面。真上の円の中にだけ空が見え、その外は水の底を映す (スネルの窓)。
+ * waves は写実の海面の傾きで、表から見るときと同じものを main で求めて渡す
+ */
 vec3 fromBelow(vec3 view, vec2 p, float dist, float footprint, vec2 waves) {
 #if STYLE == 3
   vec2 slope = waves * 1.3;
