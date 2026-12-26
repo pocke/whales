@@ -7,7 +7,7 @@ uniform mat4 projectionMatrix;
 vec3 seeThroughSurface(vec3 p, inout vec3 color) {
   vec3 shown = p;
   // 波の一番高い所より上に置かないと、波の山に隠れる。カメラが低いときは、その少し下
-  float level = max(min(.65, cameraPosition.y - .05), waterLevel + .02);
+  float level = max(min(max(waveReach, .65), cameraPosition.y - .05), waterLevel + .02);
   // 水面より少し上の体も波の山に隠れるので、同じように手前へ出す
   if (p.y < level && !underwaterPixel(p)) {
     vec3 ray = p - cameraPosition;
