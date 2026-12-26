@@ -34,7 +34,7 @@ describe('growTrees', () => {
 
   it('keeps each tree at a height which fits its kind', () => {
     const ranges = { conifer: [11, 20], broadleaf: [8, 17], shrub: [2.5, 5.5], beach: [7, 14] } as const;
-    for (const ground of [10, 100, 400]) {
+    for (const ground of [18, 100, 400]) {
       for (const { kind, height } of trees(land(() => ground))) {
         expect(height).toBeGreaterThanOrEqual(ranges[kind][0]);
         expect(height).toBeLessThanOrEqual(ranges[kind][1]);
@@ -53,10 +53,25 @@ describe('growTrees', () => {
     expect(trees(land(() => 900))).toEqual([]);
   });
 
-  it('grows only shore pines just above the beach', () => {
-    const found = trees(land(() => 7));
-    expect(found.length).toBeGreaterThan(0);
-    expect(new Set(found.map((tree) => tree.kind))).toEqual(new Set(['beach']));
+  it.each([4, 5, 7, 10, 12, 14])('grows nothing on the sand %d m above the sea, whatever the moisture', (ground) => {
+    for (const moisture of [0.25, 0.75]) {
+      for (let i = 0; i < 4; i++) expect(trees(land(() => ground, moisture), i)).toEqual([]);
+    }
+  });
+
+  it('grows nothing on a low poly face which is sand at its centre', () => {
+    // 1 辺 128m の三角形 (0,0)-(128,0)-(0,128) の中心は砂の高さで、東の角だけが草地の高さ
+    const slope = land((x) => 6 + x * 0.12);
+    const onFace = trees(slope).filter((tree) => tree.x + tree.z < 128);
+    expect(onFace).toEqual([]);
+    expect(trees(slope).length).toBeGreaterThan(50);
+  });
+
+  it('grows shore pines on the grass next to the sand, and not farther inland', () => {
+    const pines = (ground: number) =>
+      [0, 1, 2, 3].flatMap((i) => trees(land(() => ground, 0.25), i)).filter((tree) => tree.kind === 'beach').length;
+    expect(pines(18)).toBeGreaterThan(20);
+    expect(pines(30)).toBe(0);
   });
 
   it('stands on the triangles which the terrain mesh draws', () => {
