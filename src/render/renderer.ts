@@ -50,7 +50,8 @@ export interface RiftPass {
 
 type Viewpoint = Pick<CameraState, 'position' | 'target'> & { roll?: number };
 
-export function createRenderer(canvas: HTMLCanvasElement) {
+/** checkShaders が false なら、コンパイルの失敗を調べない。調べると、ドライバーの完了を同期で待つ */
+export function createRenderer(canvas: HTMLCanvasElement, checkShaders = true) {
   // 反転深度には EXT_clip_control が要る。無いブラウザは対数深度で遠景の分解能を確保する
   const reversed = supportsClipControl();
   const renderer = new THREE.WebGLRenderer({
@@ -61,6 +62,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     powerPreference: 'high-performance',
   });
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+  renderer.debug.checkShaderErrors = checkShaders;
 
   const target = new THREE.WebGLRenderTarget(1, 1, {
     type: THREE.HalfFloatType,
