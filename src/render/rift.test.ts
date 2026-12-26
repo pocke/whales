@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRiftPortal, punching, windowShape, type RiftSide } from './rift';
 
 const mesh = (name: string, parameters: THREE.ShaderMaterialParameters = {}) => {
@@ -119,5 +119,66 @@ describe('windowShape', () => {
     expect(shape).toMatchObject({ across: 0, up: 0 });
     expect(shape.halfWidth / shape.halfHeight).toBeCloseTo(1.4);
     expect(shape.halfHeight).toBeLessThan(10);
+  });
+});
+
+describe('requestAll', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** intervals の順にフレームが進み、その後は 16ms。コンパイルを頼んだフレームは 120ms 延びる */
+  function setup(intervals: number[] = []) {
+    let now = 0;
+    let stall = 0;
+    let frames = 0;
+    vi.stubGlobal('requestAnimationFrame', (callback: (now: number) => void) => {
+      now += (intervals[frames - 1] ?? 16) + stall;
+      stall = 0;
+      frames++;
+      callback(now);
+    });
+    let asked = 0;
+    const webgl = {
+      extensions: { has: () => true },
+      getContext: () => ({ RENDERER: 1, getExtension: () => null, getParameter: () => 'OpenGL' }),
+      setRenderTarget() {},
+      compileAsync: async () => {
+        asked++;
+        stall = 120;
+      },
+    } as unknown as THREE.WebGLRenderer;
+    const scene = new THREE.Scene();
+    for (let i = 0; i < 20; i++) scene.add(mesh(`m${i}`));
+    const next = { scene, clipped: new THREE.Group() } as unknown as RiftSide;
+    const portal = createRiftPortal(true);
+    portal.shape(1);
+    const request = (wanted: () => boolean = () => true) => portal.requestAll(webgl, new THREE.PerspectiveCamera(), next, wanted);
+    return { portal, webgl, request, frames: () => frames, asked: () => asked };
+  }
+
+  // 直前に場面を作った余波で 1 フレームだけ長くても、それを普段とみなさない
+  it.each([0, 1])('stops asking though one frame before it was long (%s)', async (at) => {
+    const intervals = [16, 16, 16, 16];
+    intervals[at] = 200;
+    const { request, asked } = setup(intervals);
+    await request();
+    expect(asked()).toBe(1);
+  });
+
+  it('gives back at once when there is nothing to ask for', async () => {
+    const { request, frames } = setup();
+    await request();
+    const before = frames();
+    for (let i = 0; i < 30; i++) await request();
+    const all = frames();
+    await request();
+    expect(frames()).toBe(all);
+    expect(all).toBeGreaterThan(before);
+  });
+
+  it('gives up while measuring the usual frame', async () => {
+    const { request, frames, asked } = setup();
+    await request(() => false);
+    expect(frames()).toBeLessThanOrEqual(1);
+    expect(asked()).toBe(0);
   });
 });

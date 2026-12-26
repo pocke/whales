@@ -45,14 +45,17 @@ for (const style of STYLES) {
   compile(view.scene);
   compile(view.warmUpTargets());
 }
-createRiftPortal(renderer.webgl.capabilities.reversedDepthBuffer);
+const portal = createRiftPortal(renderer.webgl.capabilities.reversedDepthBuffer);
 
-// 画面全体の処理のように、場面に置かれていない材質は、平面に貼ってコンパイルする
-const plane = new THREE.PlaneGeometry();
-for (const [, material] of shadersMade) {
-  if (!renderer.webgl.properties.has(material)) compile(new THREE.Mesh(plane, material));
-}
-// リンクの失敗は、uniform を初めて読むときにコンソールへ出る
-for (const program of renderer.webgl.info.programs ?? []) program.getUniforms();
+// 止まる環境かを調べる小さなシェーダーは、呼んだときに作る
+void portal.probe(renderer.webgl, renderer.camera).then(() => {
+  // 画面全体の処理のように、場面に置かれていない材質は、平面に貼ってコンパイルする
+  const plane = new THREE.PlaneGeometry();
+  for (const [, material] of shadersMade) {
+    if (!renderer.webgl.properties.has(material)) compile(new THREE.Mesh(plane, material));
+  }
+  // リンクの失敗は、uniform を初めて読むときにコンソールへ出る
+  for (const program of renderer.webgl.info.programs ?? []) program.getUniforms();
 
-document.body.dataset.sites = JSON.stringify([...new Set(shadersMade.map(([site]) => site))]);
+  document.body.dataset.sites = JSON.stringify([...new Set(shadersMade.map(([site]) => site))]);
+});

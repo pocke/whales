@@ -46,7 +46,7 @@ export interface StageOptions {
   /** ほかの画風を先に用意するときの進め方。'paced' の間は、フレームが延びる環境なら進めない */
   pacing?(): 'free' | 'paced';
   /** 先回りで最初の描画と焼き込みまでしてよい。false の間はコンパイルだけする */
-  draws?(): boolean;
+  draws(): boolean;
 }
 
 /** 輪が出ていないときに窓が開き始める場所。輪が出る位置 (画面の幅の 50%、高さの 38%) と、出た直後の大きさ */
@@ -54,7 +54,7 @@ const RING_PLACE = { x: 0, y: 0.24, halfHeight: 0.1 };
 
 /** 今の画風の場面を持ち、切り替えの裂け目を進める */
 export function createStyleStage(options: StageOptions) {
-  const { renderer, createView, load, floor, onEvent, onChange, pacing = () => 'free', draws = () => pacing() === 'free' } = options;
+  const { renderer, createView, load, floor, onEvent, onChange, pacing = () => 'free', draws } = options;
   const rift = createRift(options.initial);
   const portal = createRiftPortal(renderer.depthMode === 'reversed', () => renderer.samples);
   // 一度使った画風の場面は残す。作り直すと、切り替えのたびにシェーダーのコンパイルが要る
@@ -74,6 +74,8 @@ export function createStyleStage(options: StageOptions) {
   let progress = 0;
   /** 一度用意し終えた画風。次に選ばれたときは、ほとんど待たない */
   const warmed = new Set<StyleId>([rift.style]);
+  /** WebGL のコンテキストが戻った回数。戻る前に始めた用意は、済んだことにしない */
+  let generation = 0;
   const wanted = (style: StyleId) => rift.phase === 'preparing' && rift.next === style;
 
   /** 途中で要らなくなったら打ち切って false を返す */
@@ -109,13 +111,14 @@ export function createStyleStage(options: StageOptions) {
     preparing = style;
     ready = null;
     progress = 0;
+    const born = generation;
     warm(style, world, herd).then(
       (completed) => {
         preparing = null;
         if (completed && rift.next === style) {
           ready = style;
           progress = 1;
-          warmed.add(style);
+          if (born === generation) warmed.add(style);
         }
         if (rift.next !== style) drop(style);
         if (!rift.next) portal.release();
@@ -181,7 +184,8 @@ export function createStyleStage(options: StageOptions) {
    */
   async function prewarmStyle(style: StyleId, world: World, herd: Herd) {
     const draw = draws();
-    const moved = () => draw !== draws();
+    const born = generation;
+    const moved = () => draw !== draws() || born !== generation;
     const unused = () => style !== rift.style;
     const wantedFirst = () => preferred === null || preferred === style || !remaining(preferred);
     await load(style);
@@ -207,7 +211,7 @@ export function createStyleStage(options: StageOptions) {
       // コンパイルを待つ間に泳ぎに戻ったら、描かない
       () => draw && draws(),
     );
-    if (!finished) return;
+    if (!finished || born !== generation) return;
     compiled.add(style);
     if (!draw) return;
     await slot(async () => {
@@ -258,8 +262,10 @@ export function createStyleStage(options: StageOptions) {
 
   // コンテキストが戻ると、作ったシェーダーは残っていない
   renderer.webgl.domElement.addEventListener('webglcontextrestored', () => {
+    generation++;
     portal.forget();
     compiled.clear();
+    failed.clear();
     warmed.clear();
     warmed.add(rift.style);
     if (prewarming === 'done') prewarming = 'waiting';

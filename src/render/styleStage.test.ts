@@ -490,7 +490,7 @@ describe('the preparation ahead while the style list comes and goes', () => {
     expect(log).not.toContain('draw lowPoly');
   });
 
-  it('compiles a material shared by several meshes once while swimming', async () => {
+  it.each([false, true])('compiles a material shared by several meshes once while swimming (parallel %s)', async (parallel) => {
     const { stage, world, herd, compiled } = setup(
       (view, style) => {
         if (style !== 'lowPoly') return;
@@ -498,6 +498,8 @@ describe('the preparation ahead while the style list comes and goes', () => {
         for (const mesh of view.scene.children as THREE.Mesh[]) mesh.material = material;
       },
       () => 'paced',
+      0,
+      parallel,
     );
     stage.prewarm(world, herd);
     await vi.advanceTimersByTimeAsync(60_000);
@@ -602,5 +604,64 @@ describe('while the style list is open over a moving world', () => {
     await frames(3000);
     expect(log).toContain('draw realistic');
     expect(stage.prewarming).toBe(false);
+  });
+});
+
+describe('leaving the menu and coming back while a style is drawn', () => {
+  it('draws what was skipped before the style counts as prepared', async () => {
+    let pacing: 'free' | 'paced' = 'free';
+    const { stage, world, herd, frames, log } = setup(
+      (view, style) => {
+        if (style !== 'lowPoly') return;
+        // 小さい順に作るので、これが最後になる
+        const last = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({ vertexShader: 'x'.repeat(100_000) }));
+        last.name = 'last';
+        view.scene.add(last);
+      },
+      () => pacing,
+    );
+    const push = log.push.bind(log);
+    let leave = true;
+    log.push = (line) => {
+      if (line === 'compile last' && leave) {
+        leave = false;
+        // コンパイルを待つ間だけ泳いで、次の作業の前にメニューへ戻る
+        pacing = 'paced';
+        setTimeout(() => (pacing = 'free'), 2);
+      }
+      return push(line);
+    };
+    stage.prewarm(world, herd);
+    await frames(3000);
+    expect(stage.prewarming).toBe(false);
+    expect(log).toContain('draw last');
+  });
+});
+
+describe('a context restored halfway through the preparation ahead', () => {
+  it('prepares again what was done before', async () => {
+    const { stage, world, herd, frames, canvas, count } = setup();
+    stage.prewarm(world, herd);
+    while (count('lowPoly') < MESHES / 2) await frames(1);
+    const before = count('lowPoly');
+    canvas.dispatchEvent(new Event('webglcontextrestored'));
+    await frames(600);
+    // 復帰の時点で作りかけだった 1 つは、戻った後のコンテキストに描かれる
+    expect(count('lowPoly') - before).toBeGreaterThanOrEqual(MESHES - 1);
+  });
+
+  it('tries again a style which had failed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let broken = true;
+    const { stage, world, herd, frames, canvas, count } = setup((view, style) => {
+      if (style === 'lowPoly') view.update = () => { if (broken) throw new Error('broken'); };
+    });
+    stage.prewarm(world, herd);
+    await frames(600);
+    broken = false;
+    canvas.dispatchEvent(new Event('webglcontextrestored'));
+    stage.prewarm(world, herd);
+    await frames(600);
+    expect(count('lowPoly')).toBe(MESHES);
   });
 });

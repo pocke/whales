@@ -471,7 +471,7 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
       for (const one of [material ?? []].flat()) drawn.add(one);
     });
 
-  /** コンパイルしてから、その時点で draw() が true なら 1 回描く。target がある物は、同じ形式の 1 画素の複製に描いて、本物を大きくしない */
+  /** コンパイルしてから、その時点で draw() が true なら 1 回描いて true を返す。target がある物は、同じ形式の 1 画素の複製に描いて、本物を大きくしない */
   async function warmOne(
     webgl: THREE.WebGLRenderer,
     camera: THREE.PerspectiveCamera,
@@ -491,10 +491,11 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
       webgl.setRenderTarget(null);
       await compiled;
       await between?.();
-      if (!draw()) return;
+      if (!draw()) return false;
       webgl.setRenderTarget(output);
       webgl.render(object, camera);
       mark(object);
+      return true;
     } finally {
       webgl.setRenderTarget(null);
       scratch?.dispose();
@@ -553,15 +554,17 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
       const { passes, dispose } = passesOf(next);
       try {
         const rest = passes.filter(unasked);
+        if (rest.length === 0) return;
         if (compilesAside(webgl)) {
           for (const item of rest) request(webgl, camera, item, buffer);
           return;
         }
         const frame = () => new Promise<number>(requestAnimationFrame);
         let last = await frame();
+        if (!wanted()) return;
         let now = await frame();
         const intervals: number[] = [];
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < 3 && wanted(); i++) {
           last = now;
           now = await frame();
           intervals.push(now - last);
@@ -644,10 +647,10 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
     async probe(webgl: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
       const object = new THREE.Mesh(
         new THREE.PlaneGeometry(),
-        new THREE.ShaderMaterial({
+        shader({
           defines: { NONCE: Math.random().toFixed(8) },
           vertexShader: 'void main() { gl_Position = vec4(position, 1.); }',
-          fragmentShader: 'void main() { gl_FragColor = vec4(NONCE); }',
+          fragmentShader: 'out vec4 outColor; void main() { outColor = vec4(NONCE); }',
         }),
       );
       const buffer = createBuffer();
@@ -686,22 +689,27 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
       try {
         const queue = passes.filter(draw() ? fresh : unasked).sort((a, b) => size(a) - size(b));
         const requested = new Set<WarmPass>();
+        const drawing = draw();
+        /** 描くつもりで始めて、描けなかった物がある */
+        let missed = false;
         for (const [i, item] of queue.entries()) {
           if (!fresh(item)) continue;
           // 描かないときは、同じ材質をもう頼んであれば何も残っていない。先に頼んだ物は、ここで終わりを待つ
           if (!draw() && !requested.has(item) && !unasked(item)) continue;
-          const work = () => {
+          const work = async () => {
+            // この物の材質は下で頼むので、同じ材質の物を先に頼む列に入れない
+            ask(item.object);
             for (const later of parallel(webgl) ? queue.slice(i + 1, i + ahead()) : []) {
-              if (requested.has(later) || !fresh(later)) continue;
+              if (requested.has(later) || !unasked(later)) continue;
               requested.add(later);
               request(webgl, camera, later, buffer);
             }
             // 頼むフレームと、できあがったものを使うフレームを分ける
-            return warmOne(webgl, camera, item, buffer, () => new Promise(requestAnimationFrame), draw);
+            if (!(await warmOne(webgl, camera, item, buffer, () => new Promise(requestAnimationFrame), draw)) && drawing) missed = true;
           };
           if (!(await run(work))) return false;
         }
-        return true;
+        return !missed;
       } finally {
         buffer.dispose();
         dispose();
