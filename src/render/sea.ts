@@ -169,18 +169,25 @@ float ripples(vec2 p, float cell, float speed, float footprint) {
   float blur = footprint / cell;
   vec2 q = p / cell;
   ivec2 id = ivec2(floor(q)) & ivec2(int(${PATTERN_PERIOD}. / cell) - 1);
-  float h = hash2(id);
-  float phase = fract(time * speed + h);
-  vec2 c = fract(q) - .5 - (vec2(hash2(id + 31), hash2(id.yx + 57)) - .5) * .2;
+  float beat = time * speed + hash2(id);
+  float phase = fract(beat);
+  // 同じ場所に落ち続けると升目の並びが見えるので、輪ごとに場所と大きさを変える
+  ivec2 drop = id + int(mod(floor(beat), 61.)) * ivec2(37, 17);
+  vec2 c = fract(q) - .5 - (vec2(hash2(drop + 31), hash2(drop.yx + 57)) - .5) * .46;
 #if STYLE == 1
   float r = max(abs(c.x), abs(c.y)) * .5 + (abs(c.x) + abs(c.y)) * .5;
 #else
   float r = length(c);
 #endif
   float width = max(STYLE == 2 ? .07 : .035, blur);
-  float size = hash2(id + 89);
+  float size = hash2(drop + 89);
   if (size < .3) return 0.;
-  return (1. - smoothstep(0., width, abs(r - phase * (.12 + .26 * size)))) * (1. - phase) * min(1., .05 / blur);
+  return (1. - smoothstep(0., width, abs(r - phase * (.08 + .18 * size)))) * (1. - phase) * min(1., .05 / blur);
+}
+
+/** 大きさの違う 2 層。片方は回して、升目の行と列がそろわないようにする。回すと升目は √5 分の 1 になる */
+float raindrops(vec2 p, float cell, float footprint) {
+  return ripples(p, cell, 1.3, footprint) + ripples(mat2(2., 1., -1., 2.) * p, cell, 1.7, footprint * 2.236);
 }
 
 ${SWELL_GLSL}
@@ -290,7 +297,7 @@ vec3 fromBelow(vec3 view, vec2 p, float dist, float footprint) {
     color = mix(mirrored, sky, edge);
   }
   if (rainRipple > 0. && dist < 220.) {
-    float rings = ripples(p, 4., 1.3, footprint) + ripples(p + 3.7, 2., 1.7, footprint);
+    float rings = raindrops(p, 4., footprint);
     color += waterBright * waterLight() * min(rings, 1.) * rainRipple * (1. - smoothstep(100., 220., dist));
   }
   return color;
@@ -538,7 +545,7 @@ void main() {
     color += vec3(.02, .19, .13) * facing * streak * auroraShine.z * (.12 + fresnel * .6);
   }
   if (rainRipple > 0. && dist < 420.) {
-    float rings = ripples(p, STYLE == 3 ? 2. : 8., 1.3, footprint) + ripples(p + 3.7, STYLE == 3 ? 1. : 8., 1.7, footprint);
+    float rings = raindrops(p, STYLE == 3 ? 2. : 8., footprint);
     vec3 splash = (sunColor * .5 + ambientColor) * (STYLE == 3 ? .5 : .9);
     color = mix(color, splash, min(rings, 1.) * rainRipple * .65 * (1. - smoothstep(220., 420., dist)));
   }
