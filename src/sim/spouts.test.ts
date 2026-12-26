@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { orientBody } from '../render/orientation';
+import { headSwell } from '../whale/headSwell';
 import { anchorOf, individualOf } from '../whale/individual';
 import { SPECIES, type SpeciesId } from '../whale/species';
 import { createHerd, createSurroundings, stepHerd, type Npc } from './herd';
@@ -29,6 +30,19 @@ const npc = (species: SpeciesId, yaw: number, pitch: number, roll: number): Npc 
 });
 
 describe('emitSpout', () => {
+  it('records how far the enlarged picture book head pushes the blowhole out', () => {
+    const whale = npc('humpback', 0, 0, 0);
+    const pool = createSpoutPool();
+    emitSpout(pool, whale, 12);
+    const spout = pool.find((s) => s.start === 12)!;
+    const variant = SPECIES.humpback.variants.find((v) => v.id === whale.individual.variant)!;
+    const [x, y] = anchorOf(whale.individual, variant.blowhole.position);
+    const swell = headSwell(x / (variant.length * whale.individual.scale));
+    expect(swell).toBeGreaterThan(1.1);
+    expect(spout.swell.y).toBeCloseTo(y * (swell - 1));
+    expect(spout.swell.x).toBeCloseTo(0);
+  });
+
   it.each(['blue', 'sperm', 'narwhal'] as const)('starts at the blowhole of a tilted %s', (species) => {
     const whale = npc(species, 2.1, 0.3, -0.4);
     const pool = createSpoutPool();

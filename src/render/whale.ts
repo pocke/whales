@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { bodyPitch, swimAmplitude, type Vec3, type WhaleState } from '../sim/flight';
 import type { Npc } from '../sim/herd';
 import { clamp } from '../sim/math';
+import { HEAD_SWELL } from '../whale/headSwell';
 import { HEAD_PIVOT, type Individual } from '../whale/individual';
 import type { Lod, WhaleMeshData } from '../whale/buildMesh';
 import type { WhaleMeshes } from '../whale/loadMesh';
@@ -147,7 +148,8 @@ void main() {
 #endif
 #if STYLE == 0
   // 口の開き方は元の形で判定するので、頭を大きくするのはその後にする
-  p.yz *= 1. + .24 * smoothstep(-.05 * L, .26 * L, p.x) * (1. - .5 * smoothstep(.38 * L, .5 * L, p.x));
+  p.yz *= 1. + ${HEAD_SWELL.amount} * smoothstep(${HEAD_SWELL.rise[0]} * L, ${HEAD_SWELL.rise[1]} * L, p.x)
+    * (1. - ${HEAD_SWELL.ease} * smoothstep(${HEAD_SWELL.tip[0]} * L, ${HEAD_SWELL.tip[1]} * L, p.x));
 #endif
   vExtra = iExtra;
 

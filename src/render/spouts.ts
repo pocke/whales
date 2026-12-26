@@ -175,11 +175,12 @@ export function createSpouts(lighting: Lighting, style: StyleId) {
         const age = time - spout.start;
         if (age < 0 || age >= SPOUT_LIFE) continue;
         const [height, spread, split] = FORMS[spout.species];
-        const { position, direction } = spout;
+        const { position, direction, swell } = spout;
+        const big = style === 'pictureBook' ? 1 : 0;
         const at = count++ * STRIDE;
-        array[at] = position.x - origin.x;
-        array[at + 1] = position.y;
-        array[at + 2] = position.z - origin.z;
+        array[at] = position.x + swell.x * big - origin.x;
+        array[at + 1] = position.y + swell.y * big;
+        array[at + 2] = position.z + swell.z * big - origin.z;
         array[at + 3] = age;
         array[at + 4] = direction.x;
         array[at + 5] = direction.y;
