@@ -86,6 +86,36 @@ describe('the marks left on the sea', () => {
   });
 });
 
+describe('the water on a body which jumped out', () => {
+  /** 水から飛び出して、上りながら前へ進む */
+  function jump(seconds: number) {
+    const fx = createWaterFx();
+    stepWaterFx(fx, [body(-1, 12)], 0.1);
+    for (let i = 1; i <= seconds * 10; i++) stepWaterFx(fx, [{ ...body(i * 1.2, 12), x: 10 + i * 0.8 }], 0.1);
+    return fx;
+  }
+
+  it('runs off the body for a few seconds, less and less', () => {
+    const [early] = jump(0.5).wet;
+    const [late] = jump(3).wet;
+    expect(early!.amount).toBeGreaterThan(late!.amount);
+    expect(jump(6).wet).toEqual([]);
+  });
+
+  it('knows how the body is moving', () => {
+    const [wet] = jump(0.5).wet;
+    expect(wet!.vx).toBeCloseTo(8);
+    expect(wet!.vy).toBeCloseTo(12);
+    expect(wet!.length).toBe(14);
+  });
+
+  it('is washed away when the body goes back under', () => {
+    const fx = jump(0.5);
+    stepWaterFx(fx, [body(-1, -12)], 0.1);
+    expect(fx.wet).toEqual([]);
+  });
+});
+
 describe('surfaceCrossing', () => {
   const pitched = (y: number, pitch: number, speed = 8): Body => ({ ...body(y), pitch, speed });
 
