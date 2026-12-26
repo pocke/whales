@@ -85,6 +85,8 @@ export function createStyleStage(options: StageOptions) {
     const view = viewOf(style);
     view.update(world, herd, renderer.camera);
     portal.shape(seed);
+    await portal.requestAll(renderer.webgl, renderer.camera, view, () => wanted(style));
+    if (!wanted(style)) return false;
     await view.warmUp?.(renderer.webgl, renderer.camera);
     if (!wanted(style)) return false;
     progress = 0.2;
@@ -171,7 +173,7 @@ export function createStyleStage(options: StageOptions) {
       if (!unused() || !wantedFirst()) return false;
       await slot(work);
       return true;
-    });
+    }, () => (pacing() === 'free' ? 8 : pace.trusted ? Math.min(8, 2 << pace.level) : 1));
     if (!finished) return;
     await slot(async () => {
       if (!unused()) return;

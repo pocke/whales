@@ -14,20 +14,26 @@ function setup(
   pacing: () => 'free' | 'paced' = () => 'free',
   /** コンパイルでフレームが延びる長さ (ミリ秒) */
   stall = 0,
+  /** KHR_parallel_shader_compile があるか */
+  parallel = false,
 ) {
   /** 温めるためにコンパイルした物の画風を、順に並べる */
   const compiled: string[] = [];
   /** 描画先にした物 */
   const targets: unknown[] = [];
+  /** コンパイルを頼んだ順と描いた順 */
+  const log: string[] = [];
   const webgl = {
     autoClear: true,
+    extensions: { has: () => parallel },
     setRenderTarget: (target: unknown) => void targets.push(target),
     setClearAlpha() {},
-    render() {},
+    render: (object: THREE.Object3D) => void log.push(`draw ${object.name}`),
     getDrawingBufferSize: (size: THREE.Vector2) => size.set(8, 8),
     compileAsync: async (object: THREE.Object3D) => {
       if (stall) vi.setSystemTime(Date.now() + stall);
       compiled.push(object.name);
+      log.push(`compile ${object.name}`);
     },
   };
   const createView = (style: StyleId): StyleView => {
@@ -73,7 +79,7 @@ function setup(
     }
   };
   const count = (style: StyleId) => compiled.filter((name) => name === style).length;
-  return { stage, world, herd, step, frames, compiled, count, targets };
+  return { stage, world, herd, step, frames, compiled, count, targets, log };
 }
 
 beforeEach(() => {
@@ -187,11 +193,11 @@ describe('preparing the other styles ahead', () => {
     expect(count('pictureBook')).toBe(0);
   });
 
-  it('goes on while swimming, two a second at most, when compiling does not stretch the frames', async () => {
+  it('goes on while swimming, two a second at first, when compiling does not stretch the frames', async () => {
     const { stage, world, herd, frames, count, compiled } = setup(undefined, () => 'paced');
     stage.prewarm(world, herd);
-    await frames(2000);
-    expect(compiled.length).toBeLessThanOrEqual(5);
+    await frames(900);
+    expect(compiled.length).toBeLessThanOrEqual(2);
     await vi.advanceTimersByTimeAsync(60_000);
     for (const style of OTHERS) expect(count(style)).toBe(MESHES);
     expect(stage.prewarming).toBe(false);
@@ -338,5 +344,54 @@ describe('how far the preparation has come', () => {
     await frames(600);
     stage.requestStyle('lowPoly');
     expect(stage.quick).toBe(true);
+  });
+});
+
+describe('compiling in the background', () => {
+  /** 最初に画風の物を描くまでに、コンパイルを頼んだ数 */
+  const askedBeforeFirstDraw = (log: string[], style: string) =>
+    new Set(log.slice(0, log.indexOf(`draw ${style}`)).flatMap((line, i) => (line === `compile ${style}` ? [i] : []))).size;
+
+  it('asks for all the shaders of the chosen style before the first one is drawn', async () => {
+    const { stage, step, log } = setup(undefined, undefined, 0, true);
+    stage.requestStyle('lowPoly');
+    await step(60);
+    expect(stage.rift.phase).toBe('opening');
+    expect(askedBeforeFirstDraw(log, 'lowPoly')).toBeGreaterThanOrEqual(MESHES);
+  });
+
+  it('asks for them one at a time without the parallel compile', async () => {
+    const { stage, step, log } = setup();
+    stage.requestStyle('lowPoly');
+    await step(60);
+    expect(askedBeforeFirstDraw(log, 'lowPoly')).toBe(1);
+  });
+
+  it('keeps only a few ahead once asking has stopped the frames', async () => {
+    const { stage, step, log } = setup(undefined, undefined, 120, true);
+    stage.requestStyle('lowPoly');
+    await step(60);
+    expect(stage.rift.phase).toBe('opening');
+    expect(askedBeforeFirstDraw(log, 'lowPoly')).toBeLessThan(MESHES / 2);
+  });
+
+  it('asks for no more after the chosen style is given up', async () => {
+    const { stage, step, frames, count } = setup(undefined, undefined, 0, true);
+    stage.requestStyle('lowPoly');
+    await step(1);
+    await frames(1);
+    stage.requestStyle('pictureBook');
+    await step(60);
+    expect(count('lowPoly')).toBeLessThan(MESHES);
+  });
+
+  it.each([
+    [true, 8],
+    [false, 1],
+  ])('keeps a few shaders in flight while preparing ahead (%s)', async (parallel, asked) => {
+    const { stage, world, herd, frames, log } = setup(undefined, undefined, 0, parallel);
+    stage.prewarm(world, herd);
+    await frames(20);
+    expect(askedBeforeFirstDraw(log, 'lowPoly')).toBe(asked);
   });
 });
