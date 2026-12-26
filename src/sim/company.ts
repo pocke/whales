@@ -11,6 +11,8 @@ const JOIN_HEADING = 0.5;
 const JOIN_MAX_SPEED = CRUISE_SPEED + 2;
 /** この秒数そばを泳ぐと、群れが速さと向きを合わせ始める */
 export const MATCH_SECONDS = 2;
+/** 眠りから離れた群れは、ここまで遠ざかるまでは並び直さない (m) */
+const APART = 250;
 /** 定位置から離れる、速く泳ぐ、向きを大きく変える、のどれかがこの秒数続くと解ける */
 const STRAY_DISTANCE = 150;
 const STRAY_SPEED = CRUISE_SPEED + 5;
@@ -145,6 +147,13 @@ export function stepCompany(herd: Herd, around: Surroundings, dt: number): void 
   }
   for (const pod of herd.pods) {
     if (pod.species !== player.species || pod.leaving) continue;
+    if (pod.aloof) {
+      pod.aloof = pod.whales.some((w) => distance(w.position, player) < APART);
+      pod.near = 0;
+      continue;
+    }
+    // 眠っている仲間だけの群れには、加わる定位置を作れない
+    if (!pod.whales.some((w) => w.behavior.kind === 'swim')) continue;
     const near = pod.whales.some(
       (w) => distance(w.position, player) < minimumGap(w.individual.length, player.length) + NEAR,
     );

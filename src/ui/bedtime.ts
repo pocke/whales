@@ -1,8 +1,8 @@
 import type { CameraState } from '../sim/camera';
 import { stepCamera } from '../sim/camera';
 import type { FloorHeight } from '../sim/flight';
-import { approach, wrapAngle } from '../sim/math';
-import { COMPANIONS, createSleep, restWorld, sleepWeight, startSleep, stepSleep, wake } from '../sim/sleep';
+import { createSleep, restWorld, startSleep, stepSleep, wake } from '../sim/sleep';
+import { steerSleepCamera } from '../sim/sleepCamera';
 import type { World } from '../sim/world';
 import type { Individual } from '../whale/individual';
 import type { Screen, ScreenEvent } from './screen';
@@ -90,17 +90,7 @@ export function createBedtime(
       }
       restWorld(world, player.species, player.length, floor, dt, sleep.phase === 'waking');
       stepSleep(sleep, world.clock, dt);
-      const weight = sleepWeight(sleep);
-      if (sleep.phase === 'sleeping') {
-        camera.lookYaw = wrapAngle(camera.lookYaw + dt * 0.12 * weight);
-        camera.lookPitch = approach(camera.lookPitch, 0.35, dt, 1.5);
-        const wanted = COMPANIONS[player.species] > 0 ? 40 : 28;
-        camera.targetDistance = approach(camera.targetDistance, Math.max(distance, wanted), dt, 1.5);
-      } else {
-        camera.lookYaw = approach(wrapAngle(camera.lookYaw), 0, dt, 0.5);
-        camera.lookPitch = approach(camera.lookPitch, 0, dt, 0.5);
-        camera.targetDistance = approach(camera.targetDistance, distance, dt, 0.6);
-      }
+      steerSleepCamera(camera, sleep, player.species, distance, dt);
       stepCamera(camera, world.whale, { freeLook: true, title: false }, dt, cameraFloor);
       if (sleep.phase === 'awake') {
         camera.targetDistance = distance;

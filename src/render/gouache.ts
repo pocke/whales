@@ -1,8 +1,16 @@
 import * as THREE from 'three';
-import { createRandom, wrapAngle } from '../sim/math';
+import { WAVES } from '../sim/terrainWaves';
+import { createRandom } from '../sim/math';
+import type { World } from '../sim/world';
+import { ANCHORED, createAnchor } from './anchored';
 import { FULL_SCREEN_VERTEX, fullScreenTriangle, shader } from './material';
+import { noiseTexture } from './noiseTexture';
+import type { WhaleInstance } from './whale';
 
 const SIZE = 256;
+/** 海面の高さが収まる幅 (m)。遠い海面は粗い格子で補間するので、その場の波の式とは合わないが、振幅の和は超えない */
+// 水面より下の体を描く面 (seeThrough.ts) と同じ高さにすると、float の丸めで体の画素がまだらに海面とみなされ、影が砂粒状に崩れる
+export const WATER_BAND = WAVES.reduce((sum, { amplitude }) => sum + amplitude, 0.03);
 
 /**
  * 端がつながる RGBA の模様。R と G は向きの違う筆の跡、B は大きな色むら、A は紙の目。
@@ -67,35 +75,12 @@ export function paintPixels(size: number, seed: number) {
   return pixels;
 }
 
-/** 模様を読む周期 (1100, 420, 300, 90) の公倍数。ここで折り返しても模様は飛ばない */
-const SHIFT_PERIOD = 69300;
-
-/**
- * 模様は画面に貼るので、向きを変えた分だけずらして、景色に塗った絵の具のように付いてこさせる。
- * 向きの差を積み上げるので、方位の ±π やズームで飛ばない
- */
-export function createPaintShift() {
-  const shift = { x: 0, y: 0 };
-  let last: { yaw: number; pitch: number } | null = null;
-  return (forward: { x: number; y: number; z: number }, focal: number) => {
-    const yaw = Math.atan2(forward.z, forward.x);
-    const pitch = Math.asin(Math.max(-1, Math.min(1, forward.y)));
-    if (last) {
-      // 真上や真下の近くは方位が急に回るので、画面の動きに合わせて弱める
-      const turned = wrapAngle(yaw - last.yaw) * Math.cos(pitch);
-      shift.x = (shift.x + turned * focal) % SHIFT_PERIOD;
-      shift.y = (shift.y + (pitch - last.pitch) * focal) % SHIFT_PERIOD;
-    }
-    last = { yaw, pitch };
-    return shift;
-  };
-}
-
 const fragmentShader = /* glsl */ `
-uniform sampler2D colorMap, depthMap, paintMap;
-uniform vec4 depthParams;
-uniform vec2 shift;
+precision highp float;
+${ANCHORED}
+uniform sampler2D colorMap, paintMap;
 uniform bool light;
+uniform float waterLevel;
 in vec2 vUv;
 out vec4 outColor;
 
@@ -110,15 +95,64 @@ float nearness(ivec2 p) {
 #endif
 }
 
+/** 輪郭を揺らす量。screen は画面の高さの画素数 */
+vec2 frayNoise(Surface s, float screen) {
+  float level = log2(max(s.dist, 8.) * screenSpan(.2));
+  float period = exp2(floor(level)), blend = smoothstep(.3, .7, fract(level));
+  // 手前の面を選び直す所では画面上の微分が飛ぶので、ミップは 1 周期の画素数から決める
+  float lod = max(log2(64. * max(s.dist, 8.) / (period * .5 * lens.y * screen)), 0.);
+  vec2 noise = vec2(0.);
+  if (blend < 1.) noise += (1. - blend) * textureLod(noiseMap, (mod(s.shift, period) + s.p) / period, lod).rg;
+  if (blend > 0.) noise += blend * textureLod(noiseMap, (mod(s.shift, period * 2.) + s.p) / (period * 2.), lod - 1.).rg;
+  return noise;
+}
+
+vec3 rayThrough(ivec2 p, vec2 size) {
+  return mat3(cameraMatrix) * vec3(((vec2(p) + .5) / size * 2. - 1. + lens.zw) / lens.xy, -1.);
+}
+
+float heightAt(ivec2 p, vec2 size) {
+  return cameraMatrix[3].y + rayThrough(p, size).y / max(nearness(p), 1e-7);
+}
+
+/** この画素の視線が近クリップ面 (renderer.ts の 2 m) を抜ける高さ */
+float nearPlaneHeight(ivec2 p, vec2 size) {
+  return cameraMatrix[3].y + rayThrough(p, size).y * 2.;
+}
+
+/**
+ * 近クリップ面がこの画素で水面を切る見込み (0〜1)。水面の切れ目は波の高さにできる。
+ * 1 と 0 の 2 値にすると、カメラが境をまたぐコマで水平線の縁が一度に消える
+ */
+float nearWater(ivec2 p, vec2 size) {
+  return 1. - smoothstep(${WATER_BAND.toFixed(2)}, ${(WATER_BAND + 0.35).toFixed(2)}, nearPlaneHeight(p, size));
+}
+
+bool inWaterBand(ivec2 p, vec2 size) { return abs(heightAt(p, size)) < ${WATER_BAND.toFixed(2)}; }
+
 void main() {
   vec2 size = vec2(textureSize(colorMap, 0));
   // 模様と縁の太さは、画面の高さ 720 画素を基準にする
   float scale = size.y / 720.;
-  vec2 at = gl_FragCoord.xy / scale + shift;
-  vec4 wide = texture(paintMap, at / 1100. + .37);
+  // 模様は描いた物の表面に貼る。画面に固定すると、見回すたびに輪郭が波打つ
+  Surface surface = surfaceAt(vUv, viewZ(vUv));
+  vec4 wide = anchoredTexture(paintMap, surface, 1100. / 720.);
 
   // 色紙を手で切ったように、輪郭をわずかに揺らす
-  vec2 fray = light ? vec2(0.) : vec2(texture(paintMap, at / 90.).b, texture(paintMap, at.yx / 90. + .5).b) - .5;
+  vec2 fray = vec2(0.);
+  if (!light) {
+    // 輪郭の内と外で揺れが食い違うと縁がちぎれるので、近くの一番手前の面の距離で読む
+    ivec2 q = ivec2(vUv * size);
+    int reach = int(3. * scale + .5);
+    float front = max(nearness(q), max(
+      max(nearness(q + ivec2(reach, 0)), nearness(q - ivec2(reach, 0))),
+      max(nearness(q + ivec2(0, reach)), nearness(q - ivec2(0, reach)))));
+    // 水平線の近くの平らな面は隣の画素との距離の差が大きいので、少しずつ手前の面に寄せる
+    float lifted = smoothstep(1.02, 1.1, front / max(nearness(q), 1e-7));
+    vec2 noise = frayNoise(surface, size.y);
+    if (lifted > 0.) noise = mix(noise, frayNoise(surfaceAt(vUv, 1. / front), size.y), lifted);
+    fray = (noise - .5) * 1.7;
+  }
   vec2 uv = vUv + fray * 5. * scale / size;
   vec4 source = texture(colorMap, uv);
   float alpha = max(source.a, 1e-3);
@@ -145,20 +179,38 @@ void main() {
   float above = nearness(p + ivec2(-drop, drop));
   float crease = (above + nearness(p + ivec2(drop, -drop)) - 2. * here) / max(here, 1e-7);
   float shaded = smoothstep(.12, .3, crease) * step(here, above);
-  color *= mix(vec3(1.), vec3(.66, .66, .82), shaded);
   // 手前の紙の縁は、かすれた濃い線で締める
   float rim = smoothstep(.25, .6, -bend);
+  // 海面は紙ではない。海面の裏と海底が水平線で合わさる所、波が波に重なる所、画面を横切る水面の切れ目を
+  // 段差とみなすと、横一線の影と縁になる。カメラが高いと水面は画面を横切らないので、そのまま紙として描く
+  bool wet = nearPlaneHeight(p, size) < waterLevel;
+  // 影は右下の紙との差からも出るので、水を通して見える海面が右下にある所にも付けない
+  ivec2 front = p + ivec2(-drop, drop), back = p + ivec2(drop, -drop);
+  if (shaded > 0. && cameraMatrix[3].y < 3.
+    && (inWaterBand(front, size) || (nearWater(back, size) >= 1. && inWaterBand(back, size)))) shaded = 0.;
+  // 水の上から見た水平線の縁は残す。水を通して見た海面と、水中の物に接する海面の縁を消す
+  if (rim > 0. && inWaterBand(p, size)) {
+    float below = -${WATER_BAND.toFixed(2)};
+    bool touching = heightAt(p + ivec2(near, 0), size) < below || heightAt(p - ivec2(near, 0), size) < below
+      || heightAt(p + ivec2(0, near), size) < below || heightAt(p - ivec2(0, near), size) < below;
+    rim *= touching ? 0. : 1. - nearWater(p, size);
+  }
+  // 水に溶けて見えない距離には、影も縁も付けない
+  if (wet) {
+    shaded *= 1. - smoothstep(100., 200., 1. / above);
+    rim *= 1. - smoothstep(100., 200., 1. / here);
+  }
+
+  color *= mix(vec3(1.), vec3(.66, .66, .82), shaded);
 
   if (!light) {
-    // 1 画素が覆う長さは模様の座標で 1 / scale なので、読む mip の段は分岐の外の値で決まる
-    vec4 paint = textureLod(paintMap, at / 420., log2(max(${SIZE}. / 420. / scale, 1.)));
-    vec4 fine = textureLod(paintMap, at / 300. + .61, log2(max(${SIZE}. / 300. / scale, 1.)));
+    vec4 paint = anchoredTexture(paintMap, surface, 360. / 720.);
     float dab = mix(paint.r, paint.g, smoothstep(.45, .55, wide.a * .4 + wide.b * .6));
-    color *= 1. + (dab - .5) * .17 + (fine.a - .5) * .1;
+    color *= 1. + (dab - .5) * .17 + (paint.a - .5) * .1;
     // 絵の具が乗り切らず、紙の目が明るく残る
-    float bare = smoothstep(.62, .78, fine.a) * (1. - smoothstep(.3, .55, dab));
+    float bare = smoothstep(.62, .78, paint.a) * (1. - smoothstep(.3, .55, dab));
     color = mix(color, color * 1.3 + .015, bare * .5);
-    rim *= smoothstep(.3, .55, fine.a);
+    rim *= smoothstep(.3, .55, paint.a);
   }
   color = mix(color, color * vec3(.32, .28, .36), rim * .85);
 
@@ -166,21 +218,28 @@ void main() {
 }`;
 
 /** 絵本の画面全体の加工。light の間は、紙の目、筆の跡、輪郭の揺れを省く */
-export function createGouache(quality: () => { readonly light: boolean } = () => ({ light: false })) {
+export function createGouache(
+  quality: () => { readonly light: boolean } = () => ({ light: false }),
+  waterLevel: THREE.IUniform<number> = { value: 0 },
+) {
   const paint = new THREE.DataTexture(paintPixels(SIZE, 7), SIZE, SIZE);
   paint.wrapS = paint.wrapT = THREE.RepeatWrapping;
   paint.magFilter = THREE.LinearFilter;
   paint.minFilter = THREE.LinearMipmapLinearFilter;
   paint.generateMipmaps = true;
+  paint.anisotropy = 4;
   paint.needsUpdate = true;
 
+  // 絵本のクジラは頭が大きい
+  const anchor = createAnchor(true);
+
   const uniforms = {
+    ...anchor.uniforms,
     colorMap: { value: null as THREE.Texture | null },
-    depthMap: { value: null as THREE.Texture | null },
+    noiseMap: { value: noiseTexture() },
     paintMap: { value: paint },
-    depthParams: { value: new THREE.Vector4() },
-    shift: { value: new THREE.Vector2() },
     light: { value: false },
+    waterLevel,
   };
   const scene = new THREE.Scene().add(
     fullScreenTriangle(
@@ -195,23 +254,22 @@ export function createGouache(quality: () => { readonly light: boolean } = () =>
   );
   const screen = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const output = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
-  const forward = new THREE.Vector3();
-  const shift = createPaintShift();
 
   const composite = (renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, source: THREE.WebGLRenderTarget) => {
     output.setSize(source.width, source.height);
     // シェーダーを差し替えるとコンパイルで止まるので、uniform で分ける
     uniforms.light.value = quality().light;
     uniforms.colorMap.value = source.texture;
-    uniforms.depthMap.value = source.depthTexture;
-    const p = camera.projectionMatrix.elements;
-    uniforms.depthParams.value.set(p[10]!, p[14]!, Math.log2(camera.far + 1), 0);
-    const { x, y } = shift(camera.getWorldDirection(forward), 360 * p[5]!);
-    uniforms.shift.value.set(x, y);
+    anchor.setView(camera, source);
     renderer.setRenderTarget(output);
     renderer.render(scene, screen);
     return output.texture;
   };
-  /** 使わない間の描画先を手放す。次に描くと作り直される */
-  return Object.assign(composite, { release: () => output.dispose() });
+  return Object.assign(composite, {
+    update({ origin }: World, list: readonly WhaleInstance[], own: WhaleInstance) {
+      anchor.follow(origin, list, own);
+    },
+    /** 使わない間の描画先を手放す。次に描くと作り直される */
+    release: () => output.dispose(),
+  });
 }
