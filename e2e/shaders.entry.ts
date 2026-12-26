@@ -63,7 +63,7 @@ for (const style of STYLES) {
   const wildlife = createWildlife(1);
   moveWildlife(wildlife, { x: 0, y: 100, z: 0, length: 14 }, [], () => 0, 0.1);
   const creatures = createWildlifeView(lighting, style, wildlife);
-  creatures.draw({ x: 0, z: 0 }, 1);
+  creatures.draw({ x: 0, z: 0 }, 1, { x: 0, y: 0, z: 40 });
   const underwater = createUnderwater(lighting, style, createSeabed(() => -30));
   underwater.update(createWorld(), diver);
   const rings = createRings(lighting, style);

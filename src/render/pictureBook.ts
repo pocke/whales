@@ -105,7 +105,7 @@ export function createPictureBook(
       whales.draw(list, camera.position, camera);
       spouts.draw(herd.spouts, herd.time, state.origin);
       splash.draw(state.origin, state.time);
-      creatures.draw(state.origin, state.time);
+      creatures.draw(state.origin, state.time, camera.position);
       underwater.update(state, camera);
       rings.draw(hidesPlayer() ? ringsWithoutPlayer(chorus.rings) : chorus.rings, herd.time, state.origin, camera.position);
       terrain.update(state);

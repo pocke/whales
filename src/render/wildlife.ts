@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BIRDS, NEAR, type Wildlife } from '../sim/wildlife';
-import { smoothstep } from '../sim/math';
+import { clamp, smoothstep } from '../sim/math';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
 import { REALISTIC_FISH, REALISTIC_FRAGMENT, realisticBirdGeometry, realisticFishGeometry } from './realisticCreatures';
@@ -27,7 +27,8 @@ void main() {
 #if STYLE == 3
   vec3 normal = normalize(vNormal);
   vec3 toEye = normalize(cameraPosition - vWorld);
-  if (dot(normal, toEye) < 0.) normal = -normal;
+  // 胴は外向きの法線のまま塗る。視線との向きで裏返すと、輪郭に点線が出る。薄いひれだけ裏を返す
+  if (vBird < .5 && vPart.x > .5 && !gl_FrontFacing) normal = -normal;
   vec3 color = vBird > .5 ? birdColor(normal) : fishColor(normal, toEye, vColor);
 #else
   vec3 normal = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
@@ -68,10 +69,10 @@ ${COMMON}
 out vec3 vWorld, vColor;
 out float vGlint, vSharp;
 #if STYLE == 3
-in vec2 part;
-out vec2 vPart;
+in vec3 part;
+out vec3 vPart;
 out vec3 vNormal;
-out float vChord, vBird;
+out float vBird;
 #endif
 `;
 
@@ -83,25 +84,23 @@ in vec4 iPlace;
 /** 翼の付け根からの遠さ (0〜1) */
 in float wing;
 in float iPhase, iShow;
-#if STYLE == 3
-in float chord;
-#endif
 
 void main() {
   vec3 p = position;
   // 羽ばたきと滑空を繰り返す
   float beating = smoothstep(-.3, .3, sin(time * (.55 + .4 * iPhase) + iPhase * 13.));
-  float beat = sin(time * (7.5 + 3. * fract(iPhase * 7.)) + iPhase * 6.2832) * beating;
+  float rate = time * (7.5 + 3. * fract(iPhase * 7.)) + iPhase * 6.2832;
+  float beat = sin(rate) * beating;
 #if STYLE == 3
   // 付け根から打ち下ろし、翼の先ほど遅れてしなる
-  float rate = time * (7.5 + 3. * fract(iPhase * 7.)) + iPhase * 6.2832;
   float tipBeat = sin(rate - 1.3) * beating;
   p.y += wing * (beat * .55 + .12 * (1. - beating)) + wing * wing * (tipBeat * .75 + .2 * (1. - beating));
   p.y += .05 * beating * sin(rate + 2.);
-  float slope = (beat * .55 + 2. * wing * tipBeat * .75) / 2.26 * step(.14, abs(position.z)) * sign(position.z);
+  float glide = 1. - beating;
+  // wing は付け根 (.18) から先までを 2.12 で割った値
+  float slope = (beat * .55 + .12 * glide + 2. * wing * (tipBeat * .75 + .2 * glide)) / 2.12 * step(.18, abs(position.z)) * sign(position.z);
   vec3 n = normalize(normal - vec3(0., 0., normal.y * slope));
   vPart = part;
-  vChord = chord;
   vBird = 1.;
 #else
   p.y += wing * wing * (beat * 1.1 + .25 * (1. - beating));
@@ -197,7 +196,6 @@ void main() {
   }
   vec3 p = position;
 #if STYLE == 3
-  // 体の後ろほど大きくしなる
   float wave = time * (13. + 4. * h.y) + h.y * 6.2832 + p.x * 6.;
   float reach = .5 - p.x;
   p.z += sin(wave) * .11 * reach * reach;
@@ -209,7 +207,6 @@ void main() {
   p.yz = mat2(cos(roll), sin(roll), -sin(roll), cos(roll)) * p.yz;
   vNormal = forward * n.x + up * n.y + side * n.z;
   vPart = part;
-  vChord = 0.;
   vBird = 0.;
   float far = clamp(distance(center, cameraPosition) / 70., 1., 1.8);
   float size = (.32 + .28 * h.w) * far * smoothstep(3., 9., distance(center, cameraPosition)) * shows[school];
@@ -231,7 +228,6 @@ void main() {
 #elif STYLE == 2
   vColor = warm ? (above ? vec3(.72, .34, .32) : vec3(.9, .66, .42)) : (above ? vec3(.2, .34, .58) : vec3(.48, .68, .72));
 #else
-  // 背の色。片方の群れは青緑、もう片方は緑寄り
   vColor = warm ? vec3(.05, .17, .11) : vec3(.025, .13, .19);
 #endif
   // 光る帯が群れを横切る
@@ -336,8 +332,9 @@ export function createWildlifeView(lighting: Lighting, style: StyleId, wildlife:
 
   const fish = realistic ? realisticFishGeometry() : fishGeometry();
   const total = wildlife.schools.length * perSchool;
-  fish.setAttribute('iFish', new THREE.InstancedBufferAttribute(Float32Array.from({ length: total }, (_, i) => i % perSchool), 1));
-  fish.setAttribute('iSchool', new THREE.InstancedBufferAttribute(Float32Array.from({ length: total }, (_, i) => Math.floor(i / perSchool)), 1));
+  const schoolCount = wildlife.schools.length;
+  fish.setAttribute('iFish', new THREE.InstancedBufferAttribute(Float32Array.from({ length: total }, (_, i) => Math.floor(i / schoolCount)), 1));
+  fish.setAttribute('iSchool', new THREE.InstancedBufferAttribute(Float32Array.from({ length: total }, (_, i) => i % schoolCount), 1));
   fish.instanceCount = total;
   const fishUniforms = {
     time: { value: 0 },
@@ -362,7 +359,11 @@ export function createWildlifeView(lighting: Lighting, style: StyleId, wildlife:
         target.frustumCulled = false;
         return target;
       }),
-    draw(origin: { x: number; z: number }, time: number) {
+    /** eye は origin からの相対座標 */
+    draw(origin: { x: number; z: number }, time: number, eye: { x: number; y: number; z: number }) {
+      // 写実の魚は頂点が多く、どの群れも遠いときは 1 匹が数画素なので、数を間引く
+      const nearest = Math.min(...wildlife.schools.map((s) => Math.hypot(s.x - origin.x - eye.x, s.y - eye.y, s.z - origin.z - eye.z)));
+      fish.instanceCount = realistic ? Math.round(total * clamp(1 - (nearest - 60) / 200, 0.35, 1)) : total;
       // 世界を置くまでは原点に重なっているので描かない
       object.visible = wildlife.placed;
       birdTime.value = fishUniforms.time.value = time;
