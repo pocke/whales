@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bodyPitch, type Controls } from './flight';
+import { applyLook, bodyPitch, type Controls } from './flight';
 import { createGestures, PLAYER_BODY, poseAt, spiral, startGesture } from './gesture';
 import { addCloud, cloudSpaceOffset, WIND } from './clouds';
 import { createHerd, createSurroundings, stepHerd, type Npc } from './herd';
@@ -243,6 +243,42 @@ describe('the sea moves in awkward places', () => {
     world.whale.targetPitch = -0.4;
     run(2);
     expect(pose()).toEqual(STILL);
+  });
+
+  it('ends the spyhop when the view is lowered little by little', () => {
+    const { run, pose } = sea();
+    run(1.5);
+    run(3, {}, lookUp);
+    run(1, {}, (w) => applyLook(w.whale, 0, -0.02));
+    run(2);
+    expect(pose()).toEqual(STILL);
+  });
+
+  it('keeps diving where the view aims after raising the flukes', () => {
+    const { world, run } = sea(-0.5);
+    run(1.5);
+    run(3.5, { climb: -1 });
+    world.whale.targetPitch = -1;
+    run(8, {}, (w) => applyLook(w.whale, 0, -1e-4));
+    expect(world.whale.targetPitch).toBeLessThan(-0.9);
+  });
+
+  it('twists to the side which is pushed, against a turn still going on', () => {
+    const { world, gestures, moves } = sea(0.5);
+    world.whale.leap = { x: 14, y: 16, z: 0, launch: 16 };
+    world.whale.yawRate = -0.5;
+    const context = { dt: DT, time: 1, length: LENGTH, ground: () => -100 };
+    stepSeaMoves(moves, gestures, world, { ...IDLE, turn: 1 }, context);
+    expect(poseAt(gestures, PLAYER_BODY, 1.8).roll).toBeGreaterThan(0);
+  });
+
+  it('spyhops after coming to rest a little below the surface', () => {
+    const { run, pose } = sea(-4.6);
+    run(1.5);
+    run(2.5, {}, (w) => {
+      if (w.whale.targetPitch === 0 && pose().pitch === 0) w.whale.targetPitch = 0.9;
+    });
+    expect(pose().pitch).toBeGreaterThan(0.8);
   });
 
   it('does not cut into an ability with a twist', () => {

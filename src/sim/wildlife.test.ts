@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BIRDS, createWildlife, moveWildlife, type Flock, type Swimmer } from './wildlife';
+import { BIRDS, createWildlife, moveWildlife, stepWildlife, type Flock, type Swimmer } from './wildlife';
 
 const DT = 1 / 30;
 const whale = (x = 0, y = 100, z = 0, length = 14): Swimmer => ({ x, y, z, length });
@@ -67,6 +67,64 @@ describe('bird flocks', () => {
     expect(longest).toBeLessThan(2);
   });
 
+  it('cruise at the height of a player high above', () => {
+    const wildlife = createWildlife(1);
+    run(wildlife, 1, whale(0, 420, 0));
+    for (const flock of wildlife.flocks) expect(flock.y).toBeGreaterThan(400);
+  });
+
+  it('never fly backwards or through one another while changing the leader', () => {
+    const wildlife = createWildlife(1);
+    const low = whale(0, -50, 0);
+    run(wildlife, 5, low);
+    const flock = wildlife.flocks[0];
+    let slowest = Infinity;
+    let closest = Infinity;
+    let before = flock.birds.map((b) => ({ ...b }));
+    run(wildlife, 40, low, [], () => {
+      flock.birds.forEach((b, i) => {
+        const forward = (b.x - before[i].x) * Math.cos(flock.yaw) + (b.z - before[i].z) * Math.sin(flock.yaw);
+        slowest = Math.min(slowest, forward / DT);
+        for (const other of flock.birds.slice(i + 1)) closest = Math.min(closest, Math.hypot(b.x - other.x, b.y - other.y, b.z - other.z));
+      });
+      before = flock.birds.map((b) => ({ ...b }));
+    });
+    expect(slowest).toBeGreaterThan(0);
+    expect(closest).toBeGreaterThan(2);
+  });
+
+  it('all pass on the same side of a whale', () => {
+    const wildlife = createWildlife(1);
+    run(wildlife, 2, whale(0, -50, 0));
+    const flock = wildlife.flocks[0];
+    const block = whale(flock.x + Math.cos(flock.yaw) * 60, flock.y + 6, flock.z + Math.sin(flock.yaw) * 60);
+    let lowest = 0;
+    let highest = 0;
+    run(wildlife, 8, whale(0, -50, 0), [block], () => {
+      for (const b of flock.birds) {
+        lowest = Math.min(lowest, b.oy);
+        highest = Math.max(highest, b.oy);
+      }
+    });
+    expect(Math.min(highest, -lowest)).toBeLessThan(1);
+  });
+
+  it('climb ahead of a mountain', () => {
+    const wildlife = createWildlife(1);
+    const low = whale(0, -50, 0);
+    const ground = (x: number, z: number) => Math.max(0, 300 - Math.hypot(x - 700, z) * 0.8);
+    moveWildlife(wildlife, low, [], ground, DT);
+    const flock = wildlife.flocks[0];
+    Object.assign(flock, { x: 0, z: 0, y: 45, yaw: 0 });
+    for (const b of flock.birds) Object.assign(b, { x: -20, y: 45, z: 0 });
+    let buried = 0;
+    for (let t = 0; t < 80; t += DT) {
+      moveWildlife(wildlife, low, [], ground, DT);
+      for (const b of flock.birds) buried = Math.min(buried, b.y - ground(b.x, b.z));
+    }
+    expect(buried).toBe(0);
+  });
+
   it('come back near the player once left far behind', () => {
     const wildlife = createWildlife(1);
     run(wildlife, 1);
@@ -100,6 +158,27 @@ describe('fish schools', () => {
     expect(Math.hypot(school.x - player.x, school.z - player.z)).toBeLessThan(40);
   });
 
+  it('stay around a whale at full speed', () => {
+    const { wildlife, school, player } = nearSchool();
+    run(wildlife, 6, player);
+    run(wildlife, 10, player, [], () => (player.x += 28 * DT));
+    expect(Math.hypot(school.x - player.x, school.z - player.z)).toBeLessThan(15);
+  });
+
+  it('gather into a ring around a small whale too', () => {
+    const { wildlife, school, player } = nearSchool();
+    player.length = 5;
+    run(wildlife, 10, player);
+    expect(school.ring).toBeGreaterThan(0.9);
+  });
+
+  it('drift towards the height of the whale', () => {
+    const { wildlife, school, player } = nearSchool();
+    player.y = 800;
+    run(wildlife, 120, player);
+    expect(school.y).toBeGreaterThan(600);
+  });
+
   it('stay in the air while the whale dives', () => {
     const { wildlife, school, player } = nearSchool();
     run(wildlife, 3, player);
@@ -127,5 +206,18 @@ describe('whales near the fish', () => {
     expect(wildlife.near).toHaveLength(4);
     expect(wildlife.near[0].z - school.z).toBeCloseTo(10, 0);
     expect(wildlife.near[1].x - school.x).toBeCloseTo(20, 0);
+  });
+});
+
+describe('stepWildlife', () => {
+  it('reads positions relative to the origin and whales of the herd', () => {
+    const wildlife = createWildlife(1);
+    const world = { whale: { position: { x: 1, y: 100, z: 2 }, yaw: 0 }, origin: { x: 5000, z: -3000 } };
+    const npc = { position: { x: 5010, y: 100, z: -3000 }, yaw: 1, individual: { length: 20 } };
+    stepWildlife(wildlife, world, { pods: [{ whales: [npc] }] }, 14, DT, flat);
+    expect(wildlife.near.map((w) => [w.x, w.z, w.length]).sort()).toEqual([
+      [5001, -2998, 14],
+      [5010, -3000, 20],
+    ]);
   });
 });

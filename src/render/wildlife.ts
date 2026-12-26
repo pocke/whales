@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BIRDS, NEAR, type Wildlife } from '../sim/wildlife';
+import { smoothstep } from '../sim/math';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
 import { RIFT_CLIP_PARS } from './riftClip';
@@ -41,7 +42,8 @@ void main() {
   if (kept < 0.) discard;
   color += riftGlow(kept);
   // 霞に溶け切ると、遠くの群れの形が分からなくなる
-  outColor = vec4(mix(applyFog(color, vWorld), color, vSharp), 1.);
+  float sharp = underwaterPixel(vWorld) || hiddenBySurface(vWorld) ? 0. : vSharp * (1. - cameraCloud);
+  outColor = vec4(mix(applyFog(color, vWorld), color, sharp), 1.);
 }`;
 
 const fragmentShader = /* glsl */ `
@@ -63,7 +65,7 @@ uniform float time;
 in vec4 iPlace;
 /** 翼の付け根からの遠さ (0〜1) */
 in float wing;
-in float iPhase;
+in float iPhase, iShow;
 
 void main() {
   vec3 p = position;
@@ -74,7 +76,7 @@ void main() {
   float c = cos(iPlace.w), s = sin(iPlace.w);
   vec3 turned = vec3(p.x * c - p.z * s, p.y, p.x * s + p.z * c);
   float far = max(1., distance(iPlace.xyz, cameraPosition) / 260.);
-  vec4 world = vec4(iPlace.xyz + turned * min(far, 2.4), 1.);
+  vec4 world = vec4(iPlace.xyz + turned * min(far, 2.4) * iShow, 1.);
   vWorld = world.xyz;
 #if STYLE == 0
   // 白い体に黒い翼の先。遠くでは空に沈まないように暗い色を広げる
@@ -103,7 +105,9 @@ ${vertexHead}
 uniform float time;
 /** xyz: 群れの中心、w: 半径 */
 uniform vec4 schools[2];
-uniform float headings[2];
+/** x: 向き、y: 輪になる度合い、zw: 進む速さ */
+uniform vec4 headings[2];
+uniform float shows[2];
 /** xyz: クジラの位置、w: 体長。axes はクジラの向き */
 uniform vec4 whales[${NEAR}];
 uniform vec2 axes[${NEAR}];
@@ -111,7 +115,7 @@ in float iFish, iSchool;
 
 /** 番号の魚が時刻 t にいる、群れの中心からの位置 */
 vec3 swim(vec4 h, int school, float t) {
-  float radius = schools[school].w, heading = headings[school];
+  float radius = schools[school].w, heading = headings[school].x;
   // 球の渦、輪、帯の 3 つの形を順に移る
   float phase = mod(t / 11. + float(school) * 1.4, 3.);
   float step1 = smoothstep(.7, 1., fract(phase));
@@ -127,14 +131,15 @@ vec3 swim(vec4 h, int school, float t) {
   shapes[2] = vec3(ribbon.x * c - ribbon.z * s, ribbon.y, ribbon.x * s + ribbon.z * c);
   vec3 p = mix(shapes[now], shapes[next], step1);
   // クジラに付いている間は輪になって、体を通り抜けない
-  return mix(p, shapes[1], smoothstep(9., 12.5, radius)) + .25 * sin(vec3(1.3, 1.7, 1.1) * t + h.wxy * 30.);
+  return mix(p, shapes[1], headings[school].y) + .25 * sin(vec3(1.3, 1.7, 1.1) * t + h.wxy * 30.);
 }
 
 void main() {
   int school = int(iSchool), fish = int(iFish);
   vec4 h = vec4(hash2(ivec2(fish, school)), hash2(ivec2(fish + 331, school)), hash2(ivec2(fish + 661, school)), hash2(ivec2(fish + 997, school)));
   vec3 here = swim(h, school, time);
-  vec3 forward = normalize(swim(h, school, time + .12) - here + vec3(1e-5, 0., 0.));
+  vec3 travel = vec3(headings[school].z, 0., headings[school].w);
+  vec3 forward = normalize(swim(h, school, time + .12) - here + travel * .12 + vec3(1e-5, 0., 0.));
   vec3 side = normalize(cross(forward, vec3(0., 1., 0.)) + vec3(0., 0., 1e-4));
   vec3 up = cross(side, forward);
   vec3 center = schools[school].xyz + here;
@@ -152,7 +157,8 @@ void main() {
   // 尾を振る
   p.z += sin(time * 11. + h.y * 6.2832 + p.x * 4.) * .14 * max(-p.x, 0.);
   float far = clamp(distance(center, cameraPosition) / 90., 1., 2.6);
-  float size = (.8 + .5 * h.w) * far;
+  // カメラの目の前を通る魚は、大きな白い面になるので縮める
+  float size = (.8 + .5 * h.w) * far * smoothstep(3., 12., distance(center, cameraPosition)) * shows[school];
   vec4 world = vec4(center + (forward * p.x + up * p.y + side * p.z) * size, 1.);
   vWorld = world.xyz;
   bool above = position.y > .02, warm = school == 1;
@@ -251,6 +257,8 @@ export function createWildlifeView(lighting: Lighting, style: StyleId, wildlife:
   const places = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4).setUsage(THREE.DynamicDrawUsage);
   birds.setAttribute('iPlace', places);
   birds.setAttribute('iPhase', new THREE.InstancedBufferAttribute(Float32Array.from({ length: count }, (_, i) => (i * 0.618) % 1), 1));
+  const shows = new THREE.InstancedBufferAttribute(new Float32Array(count), 1).setUsage(THREE.DynamicDrawUsage);
+  birds.setAttribute('iShow', shows);
   birds.instanceCount = count;
   const birdTime = { value: 0 };
   const birdMesh = new THREE.Mesh(birds, material(birdVertex, { time: birdTime }));
@@ -263,7 +271,8 @@ export function createWildlifeView(lighting: Lighting, style: StyleId, wildlife:
   const fishUniforms = {
     time: { value: 0 },
     schools: { value: wildlife.schools.map(() => new THREE.Vector4()) },
-    headings: { value: wildlife.schools.map(() => 0) },
+    headings: { value: wildlife.schools.map(() => new THREE.Vector4()) },
+    shows: { value: wildlife.schools.map(() => 0) },
     whales: { value: Array.from({ length: NEAR }, () => new THREE.Vector4()) },
     axes: { value: Array.from({ length: NEAR }, () => new THREE.Vector2()) },
   };
@@ -285,18 +294,19 @@ export function createWildlifeView(lighting: Lighting, style: StyleId, wildlife:
     draw(origin: { x: number; z: number }, time: number) {
       // 世界を置くまでは原点に重なっているので描かない
       object.visible = wildlife.placed;
-      // 時刻が大きくなると float の刻みが粗くなって動きが震える
-      birdTime.value = fishUniforms.time.value = time % 3600;
+      birdTime.value = fishUniforms.time.value = time;
       let at = 0;
       for (const flock of wildlife.flocks) {
         for (const bird of flock.birds) {
+          shows.setX(at, smoothstep(flock.age / 4));
           places.setXYZW(at++, bird.x - origin.x, bird.y, bird.z - origin.z, flock.yaw);
         }
       }
-      places.needsUpdate = true;
+      places.needsUpdate = shows.needsUpdate = true;
       wildlife.schools.forEach((school, i) => {
         fishUniforms.schools.value[i].set(school.x - origin.x, school.y, school.z - origin.z, school.radius);
-        fishUniforms.headings.value[i] = school.yaw;
+        fishUniforms.headings.value[i].set(school.yaw, school.ring, school.vx, school.vz);
+        fishUniforms.shows.value[i] = smoothstep(school.age / 4);
       });
       fishUniforms.whales.value.forEach((place, i) => {
         const whale = wildlife.near[i];
