@@ -8,15 +8,24 @@ export const WAVES = [
   { kx: 27, kz: -138, amplitude: 0.12, speed: 1.4 },
 ] as const;
 
-const swell = (kx: number, kz: number, amplitude: number) => ({
-  kx,
-  kz,
-  amplitude,
-  speed: Math.sqrt((9.8 * 2 * Math.PI * Math.hypot(kx, kz)) / PATTERN_PERIOD),
-});
+/** length は波長 (m)、toward は波の進む向き (度) */
+const swell = (length: number, toward: number, amplitude: number) => {
+  const count = PATTERN_PERIOD / length;
+  const kx = -Math.round(count * Math.cos((toward * Math.PI) / 180));
+  const kz = -Math.round(count * Math.sin((toward * Math.PI) / 180));
+  return { kx, kz, amplitude, speed: Math.sqrt((9.8 * 2 * Math.PI * Math.hypot(kx, kz)) / PATTERN_PERIOD) };
+};
 
-/** 写実の海だけに重ねる、短いうねり */
-export const SWELLS = [swell(-123, -176, 0.17), swell(-26, -302, 0.11), swell(-366, -228, 0.08), swell(151, -565, 0.045)] as const;
+/** 写実の海だけに重ねる、短いうねり。向きをばらして、波の山がまっすぐな縞にならないようにする */
+export const SWELLS = [
+  swell(38, 52, 0.13),
+  swell(31, 101, 0.09),
+  swell(26, 78, 0.075),
+  swell(23, 12, 0.07),
+  swell(19, 34, 0.06),
+  swell(17, -8, 0.05),
+  swell(14, 112, 0.04),
+] as const;
 
 let swellGain = 0;
 

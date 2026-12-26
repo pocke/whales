@@ -37,7 +37,7 @@ void main() {
   float y = fade > 0. ? waveHeight(xz + patternOffset) * fade : 0.;
 #if STYLE == 3
   float raised = swellFade(vec3(xz.x, 0., xz.y));
-  if (raised > 0.) y += swell(xz + patternOffset).z * raised;
+  if (raised > 0.) y += swell(xz + patternOffset, 0.).z * raised;
 #endif
   vWorld = vec3(xz.x, y, xz.y);
   vTexel = position.xy;
@@ -338,7 +338,7 @@ void main() {
   color *= mix(vec3(1.), vec3(.7, .86, 1.05), cover * cloudShadowFrame.w);
 
 #if STYLE == 3
-  color = realisticSurface(color, n, V, slope, sea, vWorld.y, lit, unclouded);
+  color = realisticSurface(color, n, V, slope, sea, p, footprint, vWorld.y, lit, unclouded);
   // オーロラは、平らな海の映り込みとして重ねる
   vec3 R = reflect(-V, n);
   float fresnel = .02 + .98 * pow(1. - max(dot(n, V), 0.), 5.);
@@ -372,7 +372,7 @@ void main() {
     color += vec3(.02, .19, .13) * facing * streak * auroraShine.z * (.12 + fresnel * .6);
   }
   if (rainRipple > 0. && dist < 420.) {
-    float rings = ripples(p, STYLE == 3 ? 4. : 8., 1.3, footprint) + ripples(p + 3.7, STYLE == 3 ? 2. : 8., 1.7, footprint);
+    float rings = ripples(p, STYLE == 3 ? 2. : 8., 1.3, footprint) + ripples(p + 3.7, STYLE == 3 ? 1. : 8., 1.7, footprint);
     vec3 splash = (sunColor * .5 + ambientColor) * (STYLE == 3 ? .5 : .9);
     color = mix(color, splash, min(rings, 1.) * rainRipple * .65 * (1. - smoothstep(220., 420., dist)));
   }

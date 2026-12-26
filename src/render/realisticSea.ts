@@ -76,7 +76,7 @@ function createWaveBake() {
       uniforms.waveCount.value = spectra[tier]!.length;
       uniforms.foamKeep.value = Math.exp(-Math.min(Math.abs(time - last), 1) / FOAM_SECONDS);
       // 荒れるほど、低い山でも崩れる
-      uniforms.breaking.value = 0.66 - 0.22 * gain;
+      uniforms.breaking.value = 0.68 - 0.22 * gain;
       last = time;
       const previous = targets[tier]![turn]!;
       turn = 1 - turn;
@@ -123,13 +123,14 @@ export const SWELL_GLSL = /* glsl */ `
 uniform float swellPhases[${SWELLS.length}];
 uniform float swellGain;
 float swellFade(vec3 p) { return 1. - smoothstep(${f(SWELL_REACH / 2)}, ${f(SWELL_REACH)}, distance(p, cameraPosition)); }
-/** xy: 傾き, z: 高さ。p は patternOffset を足した座標 */
-vec3 swell(vec2 p) {
+/** xy: 傾き, z: 高さ。p は patternOffset を足した座標。footprint より短い波は傾きと高さから外す */
+vec3 swell(vec2 p, float footprint) {
   vec3 sum = vec3(0.);
 ${SWELLS.map(
   ({ kx, kz, amplitude }, i) => `  {
     float phase = fract(dot(p, vec2(${kx}., ${kz}.)) / ${PATTERN_PERIOD}.) * 6.283185307 + swellPhases[${i}];
-    sum += ${f(amplitude)} * vec3(vec2(${kx}., ${kz}.) * ${(Math.PI * 2) / PATTERN_PERIOD} * cos(phase), sin(phase));
+    float shown = 1. - smoothstep(${f(PATTERN_PERIOD / Math.hypot(kx, kz) / 10)}, ${f(PATTERN_PERIOD / Math.hypot(kx, kz) / 4)}, footprint);
+    sum += ${f(amplitude)} * shown * vec3(vec2(${kx}., ${kz}.) * ${(Math.PI * 2) / PATTERN_PERIOD} * cos(phase), sin(phase));
   }`,
 ).join('\n')}
   return sum * swellGain;
@@ -173,32 +174,39 @@ vec2 realisticSlope(vec2 p, float dist, float footprint, out Sea sea) {
   // 風の当たる所と凪いだ所で、波の立ち方を少し変える
   vec4 gust = textureLod(detailMap, (p - vec2(${f(WIND.x)}, ${f(WIND.z)}) * time * 4.) / 2048., 2.);
   float rough = (.8 + .4 * gust.r) * (.45 + .55 * swellGain);
-  vec3 long_ = swell(p) * (1. - smoothstep(3., 9., footprint));
+  // うねりは正弦波なので、遠くまで照らすと規則的な縞と格子になる。離れた所はタイルの不規則な波に任せる
+  vec3 long_ = swell(p, footprint) * vec3(vec2(.7 * (1. - smoothstep(50., 200., dist))), 1.);
   // タイルの繰り返しが格子に並んで見えないように、ゆるく曲げて読む
   vec2 bent = p + (gust.ba - .5) * 40.;
   vec4 near = texture(waveMap, ${NEAR.uv.replace('* p /', '* bent /')});
-  vec4 broad = texture(waveMap, ${BROAD.uv});
-  vec2 slope = ${NEAR.slope} * .75 * rough;
-  sea.broad = long_.xy + ${BROAD.slope} * .65 * rough;
-  sea.variance = (${NEAR.variance} * .56 + ${BROAD.variance} * .42) * rough * rough;
+  // 長い波は 2 方向に偏っていて格子に見えるので、大きく曲げて読み、短い波は落とす
+  vec4 broad = texture(waveMap, ${BROAD.uv.replace('* p /', '* (p + (gust.ab - .5) * 100.) /')}, 1.5);
+  // タイルの繰り返しは遠くで格子に見えるので、細かい順に傾きから外して、粗さとしてだけ残す
+  float nearShown = 1. - smoothstep(100., 420., dist);
+  float fineShown = 1. - smoothstep(50., 180., dist);
+  vec2 slope = ${NEAR.slope} * .75 * rough * nearShown;
+  sea.broad = long_.xy + ${BROAD.slope} * .75 * rough;
+  sea.variance = (${NEAR.variance} * .56 + ${BROAD.variance} * .42 + .011 * (1. - nearShown * nearShown)) * rough * rough;
   sea.crest = near.a;
   if (seaDetail > 0) {
     vec4 fine = texture(waveMap, ${FINE.uv.replace('* p /', '* (p - (gust.ab - .5) * 24.) /')});
-    slope += ${FINE.slope} * .55 * rough;
-    sea.variance += ${FINE.variance} * .3 * rough * rough;
-    sea.crest = max(sea.crest, fine.a * .6);
+    slope += ${FINE.slope} * .55 * rough * fineShown;
+    sea.variance += (${FINE.variance} * .3 + .006 * (1. - fineShown * fineShown)) * rough * rough;
   }
   return slope + sea.broad;
 }
 
 /** 水の色に、空の映り込みと、波を透ける光と、太陽のきらめきを重ねる */
-vec3 realisticSurface(vec3 body, vec3 n, vec3 V, vec2 slope, Sea sea, float height, float lit, float unclouded) {
+vec3 realisticSurface(vec3 body, vec3 n, vec3 V, vec2 slope, Sea sea, vec2 p, float footprint, float height, float lit, float unclouded) {
   float spread = sqrt(sea.variance + .0006);
   // 荒れた面は、かすめて見ても映り込みが鏡ほど強くならない
   float facing = max(dot(n, V), spread * .7);
-  float fresnel = .02 + .98 * pow(1. - min(facing, 1.), 5.);
+  // 太陽が低いと、水は暗い藍になり、波は地平線に近い金や桃色の空を映す
+  float low = 1. - smoothstep(.08, .4, sunDir.y);
+  float fresnel = .02 + .08 * low + (.98 - .08 * low) * pow(1. - min(facing, 1.), 5.);
   vec3 R = reflect(-V, n);
-  R.y = max(abs(R.y), spread * .5);
+  R.y = max(abs(R.y), spread * .5) * mix(1., .4, low);
+  body += vec3(.004, .012, .042) * low;
   vec3 color = mix(body, skyColor(normalize(R)), fresnel);
 
   // 太陽に向かって見る波の手前の面は、薄い山を光が抜けて青緑になる
@@ -212,7 +220,19 @@ vec3 realisticSurface(vec3 body, vec3 n, vec3 V, vec2 slope, Sea sea, float heig
   float share = exp(-dot(off, off) / alpha) / (3.14159265 * alpha);
   float reflected = .02 + .98 * pow(1. - max(dot(V, H), 0.), 5.);
   float shine = share * reflected / (4. * max(facing, .08) * H.y * H.y * H.y * H.y);
-  return color + sunColor * min(shine * 1.4, 14.) * smoothstep(-.02, .08, sunDir.y) * unclouded;
+  // 画素より細かい波が多い所は、道を一面に光らせずに、明滅する粒に散らす
+  float scattered = smoothstep(.12, .5, footprint);
+  if (scattered > 0.) {
+    float cell = exp2(floor(log2(max(footprint * 2., .5))));
+    ivec2 id = ivec2(floor(p / cell)) & ivec2(int(${PATTERN_PERIOD}. / cell) - 1);
+    float phase = hash2(id);
+    float spark = smoothstep(.7, 1., hash2(id + ivec2(int(time * (5. + 4. * phase) + phase * 9.) & 255, 0)));
+    // 升目が四角く見えないように、粒は升の中の丸い点にする
+    spark *= 1. - smoothstep(.25, .65, length(fract(p / cell) - .5));
+    shine *= mix(1., .25 + 8. * spark, scattered);
+  }
+  shine = shine * 1.2 / (1. + shine * .3);
+  return color + sunColor * shine * smoothstep(-.02, .08, sunDir.y) * unclouded;
 }
 
 /** 風で崩れた波頭の白い泡と、風下へ伸びる筋 */
@@ -221,14 +241,20 @@ vec3 whitecaps(vec3 color, vec2 p, float crest, float footprint, vec3 light) {
   float windy = smoothstep(1.05, 1.6, swellGain);
   if (windy <= 0.) return color;
   vec2 drift = p - vec2(${f(WIND.x)}, ${f(WIND.z)}) * time;
-  float lace = textureLod(detailMap, drift / 16., log2(max(footprint * 16., 1.))).g;
-  float holes = textureLod(detailMap, mat2(2., 1., -1., 2.) * drift / 8., log2(max(footprint * 70., 1.))).r;
+  // x が風下の向き。泡は風に引き延ばされた形にする
+  vec2 along = mat2(1., -2., 2., 1.) * drift;
   float patchy = textureLod(detailMap, p / 512., 1.).g;
-  float foam = smoothstep(.1, .9, crest * (lace * 1.4 + holes - .5)) * smoothstep(.35, .65, patchy);
-  vec2 along = mat2(1., -2., 2., 1.) * p;
+  vec4 torn = textureLod(detailMap, along / vec2(128., 32.), log2(max(footprint * 18., 1.)));
+  vec2 ragged = along + (torn.ba - .5) * 24.;
+  float lace = textureLod(detailMap, ragged / vec2(64., 16.), log2(max(footprint * 36., 1.))).g;
+  float web = textureLod(detailMap, (ragged + torn.rg * 6.) / vec2(24., 8.), log2(max(footprint * 90., 1.))).r;
+  // 崩れた所は薄い膜とちぎれた網目になって、塗りつぶした塊にはならない
+  float core = smoothstep(.3, 1., crest + (torn.g - .5) * 1.2) * smoothstep(.05, .35, crest);
+  float thread = 1. - smoothstep(0., .1, abs(web - .5));
+  float foam = core * (.25 + .75 * thread) * (.4 + 1.2 * lace) * smoothstep(.35, .65, patchy);
   float streak = textureLod(detailMap, vec2(along.x / 1024., along.y / 64.), log2(max(footprint * 8., 1.))).r;
-  foam += .2 * smoothstep(.62, .85, streak) * smoothstep(.4, .75, holes);
-  return mix(color, vec3(.55, .59, .62) * light, min(foam, .85) * windy);
+  foam += .25 * smoothstep(.62, .85, streak) * smoothstep(.35, .75, lace) * (.4 + .6 * thread);
+  return mix(color, vec3(.55, .59, .62) * light, min(foam, .8) * windy);
 }
 #endif
 `;
