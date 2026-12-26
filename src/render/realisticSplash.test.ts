@@ -88,4 +88,35 @@ describe('createRealisticSplash', () => {
     };
     expect(near(5)).toBe(near(0));
   });
+
+  it('thins out little by little while the quality is lowered, and comes back', () => {
+    const fx = createWaterFx();
+    enter(fx, 1);
+    fx.time += 1;
+    fx.wet.push({ x: 1100, y: 5, z: -2000, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, length: 14, amount: 1, show: 1, since: 1 });
+    let detail = 1;
+    const splash = createRealisticSplash(createLighting('realistic'), 'realistic', fx, () => ({ detail }));
+    const drawn = (seconds: number) => {
+      fx.time += seconds;
+      // しぶきの経った時間は変えずに、時計だけ進める
+      for (const s of fx.splashes) if (s.start >= 0) s.start = fx.time - 1;
+      splash.draw(origin, 0, eye);
+      const [sheet, puffs, droplets, , stream] = meshes(splash);
+      const count = (mesh: ReturnType<typeof meshes>[number]) => Math.min(mesh.geometry.drawRange.count, mesh.geometry.index!.count);
+      return [count(sheet!), puffs!.geometry.instanceCount, count(droplets!), count(stream!)];
+    };
+    const whole = drawn(0);
+
+    detail = 0.4;
+    const [, puffsSoon, dropsSoon, streamSoon] = drawn(0.1);
+    for (const [soon, all] of [[puffsSoon, whole[1]], [dropsSoon, whole[2]], [streamSoon, whole[3]]]) {
+      expect(soon).toBeGreaterThan(all! * 0.7);
+      expect(soon).toBeLessThan(all!);
+    }
+    const low = drawn(1);
+    low.forEach((value, i) => expect(value).toBeLessThan(whole[i]! * 0.65));
+
+    detail = 1;
+    expect(drawn(1)).toEqual(whole);
+  });
 });

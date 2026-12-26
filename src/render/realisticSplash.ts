@@ -9,7 +9,8 @@ import {
   writeCollarPuffs,
   writeSplashPuffs,
 } from '../sim/spray';
-import { createSplashShares, stepSplashShares } from '../sim/splashShare';
+import { smoothstep } from '../sim/math';
+import { approach, createSplashShares, shareStep, stepSplashShares } from '../sim/splashShare';
 import { waveHeight } from '../sim/terrainWaves';
 import type { Splash, WaterFx } from '../sim/waterFx';
 import { COMMON } from './glsl';
@@ -30,6 +31,8 @@ const MAX_PUFFS = 2000;
 const MAX_BURSTS = 8;
 /** 泡立つ水を描く体の数 */
 const MAX_COLLARS = 8;
+/** detail の下限 */
+const MIN_DETAIL = 0.2;
 const KINDS = { enter: 0, exit: 1, drip: 2 };
 
 /** 白い水の明るさ。塊、膜、滴で揃える */
@@ -382,6 +385,7 @@ ${COMMON}
 ${SPRAY_PARS}
 /** x: 一周の中の位置、y: 根元 0 から先端 1、z: 0 は外の膜、1 は内の膜 */
 in vec3 grid;
+uniform float innerSheet;
 in vec4 iPlace, iForm, iShape, iShare;
 out vec3 vWorld, vSunLight;
 out vec2 vGrid;
@@ -414,7 +418,7 @@ void main() {
   vAge = l / rise;
   vSeed = seed + inner * 3.7;
   // 頂点ごとに画面外へ飛ばすと、残る頂点との間に細長い三角形ができる。膜ごとまとめて消す
-  vAlpha = step(.001, l) * (1. - smoothstep(.75, 1.5, l / rise)) * iShare.x;
+  vAlpha = step(.001, l) * (1. - smoothstep(.75, 1.5, l / rise)) * iShare.x * (inner > .5 ? innerSheet : 1.);
   vSunLight = spraySun(world);
   gl_Position = vAlpha > 0. ? projectionMatrix * viewMatrix * vec4(world, 1.) : vec4(2., 2., 2., 1.);
   #include <logdepthbuf_vertex>
@@ -462,12 +466,12 @@ void main() {
   outColor = vec4(applyFog(color, vWorld), min(alpha, 1.));
 }`;
 
-/** 写実の水しぶき。白い水の塊と霧と泡の雲、水の膜、滴。detail は粒の数の割合で、見た目の大きさは変えない */
-export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: WaterFx, detail = 1) {
-  const droplets = Math.round(DROPLETS * Math.min(detail, 1));
+/** 写実の水しぶき。白い水の塊と霧と泡の雲、水の膜、滴。quality().detail (高 1、中 0.7、低 0.4) は粒の数の割合で、毎フレーム読む */
+export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: WaterFx, quality: () => { readonly detail: number } = () => ({ detail: 1 })) {
   const uniforms = {
     ...lighting,
-    droplets: { value: droplets },
+    droplets: { value: DROPLETS },
+    innerSheet: { value: 1 },
     pixelAngle: { value: 0.001 },
   };
   const material = (vertexShader: string, fragmentShader: string) =>
@@ -490,11 +494,11 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
   const names = ['iPlace', 'iForm', 'iShape', 'iShare'];
   const sheet = ringGrid(96, 14, 2);
   const sheets = instances(sheet, names, MAX_BURSTS);
-  const spray = particleGeometry(droplets);
+  const spray = particleGeometry(DROPLETS);
   const sprays = instances(spray, names, MAX_BURSTS);
   const drip = particleGeometry(DRIPS);
   const drips = instances(drip, names, fx.splashes.length);
-  const stream = particleGeometry(Math.round(STREAM_DROPS * Math.min(detail, 1)));
+  const stream = particleGeometry(STREAM_DROPS);
   const streams = instances(stream, names, MAX_WET);
   const dropletMaterial = material(dropletVertex, dropletFragment);
 
@@ -546,10 +550,28 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
 
   const shares = createSplashShares();
 
+  /** いま描いている割合。quality が変わっても、粒が一度に消えないように少しずつ追う */
+  let detail: number | null = null;
+  let drawnAt = 0;
+  const follow = () => {
+    const wanted = Math.min(Math.max(quality().detail, MIN_DETAIL), 1);
+    detail = detail === null ? wanted : approach(detail, wanted, shareStep(fx.time - drawnAt));
+    drawnAt = fx.time;
+    const drops = Math.round(DROPLETS * detail);
+    uniforms.droplets.value = drops;
+    // 四角 1 枚は添字 6 個。粒は番号で散らしてあるので、先頭だけ描いても偏らない
+    spray.setDrawRange(0, drops * 6);
+    stream.setDrawRange(0, Math.round(STREAM_DROPS * detail) * 6);
+    uniforms.innerSheet.value = smoothstep((detail - 0.45) / 0.2);
+    sheet.setDrawRange(0, uniforms.innerSheet.value > 0 ? Infinity : sheet.index!.count / 2);
+    return detail;
+  };
+
   return {
     object,
     warmUpTargets: () => warmUpSamples(meshes),
     draw(origin: { x: number; z: number }, time: number, eye: { x: number; y: number; z: number }) {
+      const share = follow();
       writeSeaSplash(lighting, fx, origin);
       let dripCount = 0;
       for (const splash of fx.splashes) {
@@ -560,8 +582,8 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
 
       let count = 0;
       const collars = Math.min(fx.collars.length, MAX_COLLARS);
-      for (let i = 0; i < collars; i++) count = writeCollarPuffs(written, count, fx.collars[i]!, time, detail);
-      for (const { splash, billow } of bursts) count = writeSplashPuffs(written, count, splash, fx.time - splash.start, detail, billow);
+      for (let i = 0; i < collars; i++) count = writeCollarPuffs(written, count, fx.collars[i]!, time, share);
+      for (const { splash, billow } of bursts) count = writeSplashPuffs(written, count, splash, fx.time - splash.start, 1, billow * share);
       for (let i = 0; i < count; i++) {
         const o = i * PUFF_STRIDE;
         written[o + PUFF.x] = written[o + PUFF.x]! - origin.x;

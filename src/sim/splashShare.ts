@@ -16,6 +16,9 @@ export interface SplashShare {
   body: number;
 }
 
+/** 割合が 1 変わるのにかける秒数あたりの、time 秒の歩み */
+export const shareStep = (seconds: number) => Math.max(seconds, 0) / SECONDS;
+
 export const createSplashShares = () => ({ time: 0, slots: new WeakMap<Splash, { start: number; billow: number; body: number }>() });
 
 /** 画面に占める大きさの目安。消えかけは小さく数える */
@@ -24,7 +27,8 @@ function prominence(s: Splash, age: number, eye: { x: number; y: number; z: numb
   return ((s.size * (0.2 + 0.75 * s.strength)) / Math.max(distance, s.size)) * (1 - 0.7 * Math.min(age / SPLASH_LIFE, 1));
 }
 
-const approach = (from: number, to: number, step: number) => (to > from ? Math.min(to, from + step) : Math.max(to, from - step));
+/** from を to へ step だけ近づける */
+export const approach = (from: number, to: number, step: number) => (to > from ? Math.min(to, from + step) : Math.max(to, from - step));
 
 /** 着水と飛び出しをどれだけ描くか。time と eye はしぶきと同じ時計と座標 */
 export function stepSplashShares(
@@ -33,7 +37,7 @@ export function stepSplashShares(
   time: number,
   eye: { x: number; y: number; z: number },
 ): SplashShare[] {
-  const step = Math.max(time - state.time, 0) / SECONDS;
+  const step = shareStep(time - state.time);
   state.time = time;
   const ranked = splashes
     .filter((s) => s.start >= 0 && s.kind !== 'drip')
