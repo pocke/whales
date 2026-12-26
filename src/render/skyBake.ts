@@ -26,6 +26,18 @@ ${DIRECTION}
 
 vec3 lin(vec3 c) { return pow(c, vec3(2.2)); }
 
+#if STYLE == 2
+float hash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float noise(vec3 x) {
+  vec3 i = floor(x), f = x - i;
+  f = f * f * (3. - 2. * f);
+  return mix(
+    mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
+    mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y),
+    f.z);
+}
+#endif
+
 void main() {
   vec3 d = direction();
   float k = pow(clamp(d.y, 0., 1.), .55);
@@ -39,19 +51,20 @@ void main() {
   vec3 horizon = vec3(.78, .96, .88), middle = vec3(.26, .78, .88), zenith = vec3(.06, .36, .80);
   vec3 nightHorizon = vec3(.12, .42, .58), nightMiddle = vec3(.10, .12, .44), nightZenith = vec3(.05, .03, .22);
 #else
-  vec3 horizon = vec3(.96, .95, .88), middle = vec3(.68, .85, .90), zenith = vec3(.42, .66, .82);
-  vec3 nightHorizon = vec3(.40, .48, .66), nightMiddle = vec3(.24, .31, .54), nightZenith = vec3(.14, .19, .40);
+  vec3 horizon = vec3(.99, .92, .78), middle = vec3(.56, .79, .92), zenith = vec3(.22, .42, .76);
+  vec3 nightHorizon = vec3(.30, .36, .62), nightMiddle = vec3(.11, .17, .45), nightZenith = vec3(.05, .07, .27);
 #endif
 
+#if STYLE == 2
+  vec3 duskHorizon = mix(mix(vec3(.80, .58, .76), vec3(1., .70, .32), side), mix(vec3(.80, .80, .94), vec3(1., .86, .56), side), morning);
+  vec3 duskMiddle = mix(mix(vec3(.62, .46, .76), vec3(.97, .46, .45), side), mix(vec3(.62, .72, .94), vec3(.98, .68, .66), side), morning);
+  vec3 duskZenith = mix(vec3(.28, .30, .68), vec3(.30, .52, .82), morning);
+#else
   vec3 duskHorizon = mix(mix(vec3(.93, .62, .68), vec3(1., .66, .36), side),
                          mix(vec3(.80, .78, .90), vec3(1., .84, .66), side), morning);
   vec3 duskMiddle = mix(mix(vec3(.60, .50, .74), vec3(.96, .55, .52), side),
                         mix(vec3(.66, .74, .92), vec3(.96, .72, .72), side), morning);
   vec3 duskZenith = mix(vec3(.27, .29, .58), vec3(.30, .50, .80), morning);
-#if STYLE == 2
-  duskHorizon = mix(duskHorizon, vec3(1., .93, .85), .35);
-  duskMiddle = mix(duskMiddle, vec3(1., .9, .88), .3);
-  duskZenith = mix(duskZenith, vec3(.75, .75, .9), .35);
 #endif
 
 #if STYLE == 1
@@ -63,6 +76,17 @@ void main() {
   middle = mix(mix(middle, duskMiddle, dusk), nightMiddle, night);
   zenith = mix(mix(zenith, duskZenith, dusk), nightZenith, night);
   vec3 g = k < .45 ? mix(horizon, middle, smoothstep(0., 1., k / .45)) : mix(middle, zenith, smoothstep(0., 1., (k - .45) / .55));
+
+#if STYLE == 2
+  // 濡れた紙に落とした色が混ざる。夕方と朝は暖色と寒色が入り組み、昼は塗り残しの雲が抜ける
+  vec3 at = d * vec3(2.6, 5.5, 2.6);
+  float wet = noise(at) * .65 + noise(at * 2.7 + 5.) * .35;
+  float cool = smoothstep(.45, .68, wet);
+  g = mix(g, mix(vec3(.34, .36, .72), vec3(.52, .40, .72), side), cool * dusk * (1. - night) * .75);
+  g = mix(g, vec3(.16, .34, .72), smoothstep(.5, .75, noise(at * 1.7 + 11.)) * (1. - dusk) * (1. - night) * smoothstep(.05, .5, d.y) * .7);
+  g = mix(g, vec3(.98, .97, .93), smoothstep(.62, .72, wet) * (1. - dusk) * (1. - night) * (1. - overcast) * .8);
+  g = mix(g, vec3(.20, .12, .42), cool * night * .5);
+#endif
 
   float m = max(0., dot(d, trueSun));
   vec3 glow = lin(mix(vec3(1., .97, .8), vec3(1., .66, .36), dusk)) * (pow(m, 12.) * (.12 + .2 * dusk) + pow(m, 90.) * .25);
@@ -124,7 +148,7 @@ void main() {
   // 散乱だけでは日が沈むと真っ黒になるので、月明かりの空を足す
   color += mix(vec3(.030, .058, .125), vec3(.006, .013, .042), pow(up, .5)) * night;
   // 一回散乱では薄明の空が実際より暗いので、青みを足す
-  color += mix(vec3(.05, .065, .13), vec3(.018, .03, .085), up) * smoothstep(.2, -.02, elevation) * (1. - night);
+  color += mix(vec3(.05, .065, .13), vec3(.018, .03, .085), up) * (1. - smoothstep(-.02, .2, elevation)) * (1. - night);
   color += vec3(.10, .15, .30) * pow(max(0., dot(d, moonDir)), 40.) * .35 * night * smoothstep(-.05, .1, moonDir.y);
   outColor = vec4(cloudOver(color), 1);
 }`;

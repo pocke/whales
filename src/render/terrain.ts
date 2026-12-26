@@ -178,8 +178,13 @@ void main() {
     vec2 coarse = faceCenter(vStride * 4.);
     texel = mix(texel, textureLod(heightMap, vec3((coarse + .5) / ${SAMPLES}., float(vLayer)), 0.), morph);
   }
-  p = faceAt.xz + patternOffset;
-  vec2 coarseP = morph > 0. ? vWorld.xz + (faceCenter(vStride * 4.) - vTexel) * vSpacing + patternOffset : p;
+  // p を面の中心に置き換えると、面の境目で微分が跳ねて 1 画素の線が出るので、面の値は別の座標で読む
+  vec2 face = p + (center - vTexel) * vSpacing;
+  vec2 coarseP = morph > 0. ? p + (faceCenter(vStride * 4.) - vTexel) * vSpacing : face;
+  // 面ごとのばらつき。色の明るさと、境目の高さや湿り気をずらすのに使う
+  float jitter = mix(
+    hash2(ivec2(floor(face * .25)) & ivec2(${PATTERN_PERIOD / 4 - 1})),
+    hash2(ivec2(floor(coarseP * .25)) & ivec2(${PATTERN_PERIOD / 4 - 1})), morph);
   float h = texel.r;
   faceAt.y = h;
   float moisture = texel.a;
@@ -196,7 +201,7 @@ void main() {
 #endif
 
 #if STYLE == 1
-  float nz = mix(textureLod(detailMap, p / 2048., 0.).r, textureLod(detailMap, coarseP / 2048., 0.).r, morph);
+  float nz = mix(textureLod(detailMap, face / 2048., 0.).r, textureLod(detailMap, coarseP / 2048., 0.).r, morph);
 #else
   float nz = texture(detailMap, p / 2048.).r;
 #endif
@@ -212,12 +217,20 @@ void main() {
   vec3 sand = lin(vec3(1., .78, .36)), grass = lin(vec3(.50, .78, .18)), forest = lin(vec3(.04, .52, .36)), rock = lin(vec3(.72, .40, .34)), snow = vec3(.96, .97, 1.);
   const float edge = .015;
 #else
-  vec3 sand = lin(vec3(.96, .90, .76)), grass = lin(vec3(.74, .83, .56)), forest = lin(vec3(.45, .65, .51)), rock = lin(vec3(.70, .65, .68)), snow = vec3(.93, .94, .95);
+  vec3 sand = lin(vec3(.93, .78, .50)), grass = lin(vec3(.67, .78, .28)), forest = lin(vec3(.10, .45, .40)), rock = lin(vec3(.54, .42, .62)), snow = vec3(.93, .94, .95);
   const float edge = .08;
 #endif
 
   float woods = moisture + (nz - .5) * .3;
+#if STYLE == 1
+  woods += (jitter - .5) * .14;
+#endif
   vec3 color = mix(grass, forest, smoothstep(.5 - edge, .5 + edge, woods));
+#if STYLE == 2
+  // 黄土と青の絵の具が、面の中に滲んで混ざる
+  color = mix(color, lin(vec3(.82, .58, .22)), smoothstep(.52, .74, texture(detailMap, p / 1024.).g) * .7);
+  color = mix(color, lin(vec3(.20, .30, .60)), smoothstep(.55, .76, texture(detailMap, mat2(1., 1., -1., 1.) * p / 2048.).r) * .6);
+#endif
 
 #if STYLE == 3
   // 近くだけ、木立のまだら模様と起伏を繰り返しのテクスチャで足す
@@ -236,7 +249,12 @@ void main() {
 
   color = mix(color, rock, smoothstep(0., edge * 2.2, (h - 520.) / 900. - (sl - .72) * 1.1 + (nz - .5) * .4));
   color = mix(color, snow, smoothstep(0., edge * 1.8, (h - 1020.) / 500. + (sl - .75) * 1.2 + (nz - .5) * .5));
+#if STYLE == 1
+  // 砂浜の縁は面の中の高さも混ぜて、三角形の並びより緩い線にする
+  color = mix(sand, color, smoothstep(3., 13., mix(h, max(vWorld.y, h - 10.), .7) + (nz - .5) * 8. + (fract(jitter * 7.) - .5) * 3.));
+#else
   color = mix(sand, color, smoothstep(STYLE == 3 ? 3. : 6., STYLE == 3 ? 10. : 11., h + (nz - .5) * 8.));
+#endif
   color = mix(color, sand * .55, smoothstep(0., 40., -h));
 
 #if STYLE == 1
@@ -247,7 +265,8 @@ void main() {
 #if STYLE == 0
   l = mix(smoothstep(.12, .32, l) * .75 + smoothstep(.55, .75, l) * .25, max(l, 0.), .3);
 #elif STYLE == 2
-  l = smoothstep(-.1, .7, l);
+  l += (texture(detailMap, p / 512.).r - .5) * .5;
+  l = smoothstep(.16, .24, l) * .75 + smoothstep(.55, .75, l) * .25;
 #else
   l = max(l, 0.);
 #endif
@@ -259,10 +278,7 @@ void main() {
   float moonlit = smoothstep(1.5, 2.5, sunColor.b / max(sunColor.r, 1e-4));
   color *= mix(vec3(1.), vec3(.45, 1.5, .5), moonlit);
   // 同じ向きの面が並んでも 1 枚ずつ見分けられるように、面ごとに明るさを少し変える
-  float shade = mix(
-    hash2(ivec2(floor(p * .25)) & ivec2(${PATTERN_PERIOD / 4 - 1})),
-    hash2(ivec2(floor(coarseP * .25)) & ivec2(${PATTERN_PERIOD / 4 - 1})), morph);
-  color *= .91 + .18 * shade;
+  color *= .91 + .18 * jitter;
 #endif
 #if STYLE == 1
   float lit = 1. - cloudShadow(faceAt);
