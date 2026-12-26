@@ -240,7 +240,7 @@ void main() {
   vec2 wavelet = vec2(0.);
   if (fine > .02) {
     // 繰り返しが十数 m ごとの列に並んで見えるので、ゆるい模様で座標を曲げる
-    vec2 warp = textureLod(detailMap, mat2(2., 1., -1., 2.) * p / 512., 0.).ba - .5;
+    vec2 warp = textureLod(detailMap, mat2(2., 1., -1., 2.) * p / 1024., 0.).ba - .5;
     mat2 turn = mat2(1., 2., -2., 1.);
     vec2 bent = p + warp * 16. + vec2(.9, 1.6) * time;
     vec2 read = textureGrad(detailMap, mat2(1., 2., -2., 1.) * bent / 32., turn * dpdx / 32., turn * dpdy / 32.).ba;
