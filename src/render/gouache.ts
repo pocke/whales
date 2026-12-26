@@ -76,15 +76,7 @@ export function paintPixels(size: number, seed: number) {
   return pixels;
 }
 
-const fragmentShader = /* glsl */ `
-precision highp float;
-${ANCHORED}
-uniform sampler2D colorMap, paintMap;
-uniform bool light;
-uniform float waterLevel, waveReach;
-in vec2 vUv;
-out vec4 outColor;
-
+const NEARNESS = /* glsl */ `
 /** 視線の奥行きの逆数。平らな面では画面上で直線になるので、2 階差分が面の切れ目だけを拾う */
 float nearness(ivec2 p) {
   // 画面の外を読むと 0 が返り、画面の端が面の切れ目に見える
@@ -94,8 +86,10 @@ float nearness(ivec2 p) {
 #else
   return (d + depthParams.x) / depthParams.y;
 #endif
-}
+}`;
 
+/** 輪郭を揺らすノイズを読む。下地と仕上げで共通 */
+const FRAY = /* glsl */ `
 /** 輪郭を揺らす量。screen は画面の高さの画素数 */
 vec2 frayNoise(Surface s, float screen) {
   float level = log2(max(s.dist, 8.) * screenSpan(.2));
@@ -107,6 +101,65 @@ vec2 frayNoise(Surface s, float screen) {
   if (blend > 0.) noise += blend * textureLod(noiseMap, (mod(s.shift, period * 2.) + s.p) / (period * 2.), lod - 1.).rg;
   return noise;
 }
+
+vec2 frayAt(Surface s, vec2 uv, vec2 size) {
+  // 輪郭の内と外で揺れが食い違うと縁がちぎれるので、近くの一番手前の面の距離で読む
+  ivec2 q = ivec2(uv * size);
+  int reach = int(3. * size.y / 720. + .5);
+  float front = max(nearness(q), max(
+    max(nearness(q + ivec2(reach, 0)), nearness(q - ivec2(reach, 0))),
+    max(nearness(q + ivec2(0, reach)), nearness(q - ivec2(0, reach)))));
+  // 水平線の近くの平らな面は隣の画素との距離の差が大きいので、少しずつ手前の面に寄せる
+  float lifted = smoothstep(1.02, 1.1, front / max(nearness(q), 1e-7));
+  vec2 noise = frayNoise(s, size.y);
+  if (lifted > 0.) noise = mix(noise, frayNoise(surfaceAt(uv, 1. / front), size.y), lifted);
+  return noise;
+}`;
+
+/**
+ * 画面の上でゆっくり変わる量は、縦横半分の大きさで先に求めておく。
+ * 3D ノイズと表面の模様を元の大きさで画素ごとに読むと、内蔵 GPU では仕上げ全体の 4 割ほどを占める
+ */
+const fieldShader = /* glsl */ `
+precision highp float;
+${ANCHORED}
+uniform sampler2D colorMap, paintMap;
+uniform bool light;
+in vec2 vUv;
+out vec4 outColor;
+
+${NEARNESS}
+
+${FRAY}
+
+void main() {
+  vec2 size = vec2(textureSize(colorMap, 0));
+  // この画素の中心は元の画素の境目に当たるので、深度と視線がそろうように元の画素 1 つの中心で読む
+  vec2 at = (vec2(min(ivec2(gl_FragCoord.xy) * 2, ivec2(size) - 1)) + .5) / size;
+  Surface surface = surfaceAt(at, viewZ(at));
+  // 半分の大きさでは微分が 2 倍になる。模様のミップは仕上げる画素の大きさで選ぶ
+  Surface halved = surface;
+  halved.dx *= .5;
+  halved.dy *= .5;
+  halved.turnX *= .5;
+  halved.turnY *= .5;
+  vec4 wide = anchoredTexture(paintMap, halved, 1100. / 720.);
+  vec2 noise = light ? vec2(.5) : frayAt(surface, at, size);
+  outColor = vec4(noise, wide.ba);
+}`;
+
+const fragmentShader = /* glsl */ `
+precision highp float;
+${ANCHORED}
+uniform sampler2D colorMap, paintMap, fieldMap;
+uniform bool light;
+uniform float waterLevel, waveReach;
+in vec2 vUv;
+out vec4 outColor;
+
+${NEARNESS}
+
+${FRAY}
 
 vec3 rayThrough(ivec2 p, vec2 size) {
   return mat3(cameraMatrix) * vec3(((vec2(p) + .5) / size * 2. - 1. + lens.zw) / lens.xy, -1.);
@@ -146,23 +199,21 @@ void main() {
   vec2 size = vec2(textureSize(colorMap, 0));
   // 模様と縁の太さは、画面の高さ 720 画素を基準にする
   float scale = size.y / 720.;
-  // 模様は描いた物の表面に貼る。画面に固定すると、見回すたびに輪郭が波打つ
-  Surface surface = surfaceAt(vUv, viewZ(vUv));
-  vec4 wide = anchoredTexture(paintMap, surface, 1100. / 720.);
+  // xy: 輪郭を揺らすノイズ, z: 色むら, w: 紙の目
+  // 下地の画素 i は、元の画素 2i の中心で求めた値を持つ
+  vec4 field = texture(fieldMap, (gl_FragCoord.xy * .5 + .25) / vec2(textureSize(fieldMap, 0)));
 
   // 色紙を手で切ったように、輪郭をわずかに揺らす
   vec2 fray = vec2(0.);
+  Surface surface;
   if (!light) {
-    // 輪郭の内と外で揺れが食い違うと縁がちぎれるので、近くの一番手前の面の距離で読む
-    ivec2 q = ivec2(vUv * size);
-    int reach = int(3. * scale + .5);
-    float front = max(nearness(q), max(
-      max(nearness(q + ivec2(reach, 0)), nearness(q - ivec2(reach, 0))),
-      max(nearness(q + ivec2(0, reach)), nearness(q - ivec2(0, reach)))));
-    // 水平線の近くの平らな面は隣の画素との距離の差が大きいので、少しずつ手前の面に寄せる
-    float lifted = smoothstep(1.02, 1.1, front / max(nearness(q), 1e-7));
-    vec2 noise = frayNoise(surface, size.y);
-    if (lifted > 0.) noise = mix(noise, frayNoise(surfaceAt(vUv, 1. / front), size.y), lifted);
+    // 模様は描いた物の表面に貼る。画面に固定すると、見回すたびに輪郭が波打つ
+    surface = surfaceAt(vUv, viewZ(vUv));
+    vec2 noise = field.rg;
+    // 水平線の近くは 1 行ごとに距離が大きく変わる。下地の値では揺れが数画素の塊にまとまり、
+    // 波打って見えるので、そこは画素ごとに読む
+    float own = smoothstep(.02, .04, length(surface.dy) / surface.dist);
+    if (own > 0.) noise = mix(noise, frayAt(surface, vUv, size), own);
     fray = (noise - .5) * 1.7;
   }
   vec2 uv = vUv + fray * 5. * scale / size;
@@ -172,13 +223,13 @@ void main() {
 
   // 色数を減らす。明るさを段にして、境目は色むらで揺らす
   float luma = sqrt(max(dot(color, vec3(.3, .6, .1)), 1e-5));
-  float tone = luma * 9. + (wide.b - .5) * .5;
+  float tone = luma * 9. + (field.z - .5) * .5;
   // 段の境目は 1 画素ぶんぼかして、点滅させない
   float soft = clamp(fwidth(tone), 1e-4, .5);
   float level = (floor(tone) + smoothstep(.5 - soft, .5 + soft, fract(tone))) / 9.;
   float stepped = mix(luma, max(level, .03), .55);
   color *= (stepped * stepped) / (luma * luma);
-  color *= vec3(1.04, 1., .93) * (1. + (wide.b - .5) * vec3(.2, .02, -.2));
+  color *= vec3(1.04, 1., .93) * (1. + (field.z - .5) * vec3(.2, .02, -.2));
 
   ivec2 p = ivec2(uv * size);
   float here = nearness(p);
@@ -218,7 +269,7 @@ void main() {
 
   if (!light) {
     vec4 paint = anchoredTexture(paintMap, surface, 360. / 720.);
-    float dab = mix(paint.r, paint.g, smoothstep(.45, .55, wide.a * .4 + wide.b * .6));
+    float dab = mix(paint.r, paint.g, smoothstep(.45, .55, field.w * .4 + field.z * .6));
     color *= 1. + (dab - .5) * .17 + (paint.a - .5) * .1;
     // 絵の具が乗り切らず、紙の目が明るく残る
     float bare = smoothstep(.62, .78, paint.a) * (1. - smoothstep(.3, .55, dab));
@@ -247,28 +298,27 @@ export function createGouache(
   // 絵本のクジラは頭が大きい
   const anchor = createAnchor(true);
 
+  const createTarget = () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+  const field = createTarget();
+  const output = createTarget();
+
   const uniforms = {
     ...anchor.uniforms,
     colorMap: { value: null as THREE.Texture | null },
     noiseMap: { value: noiseTexture() },
     paintMap: { value: paint },
     light: { value: false },
+    fieldMap: { value: field.texture },
     waterLevel,
     waveReach,
   };
-  const scene = new THREE.Scene().add(
-    fullScreenTriangle(
-      shader({
-        uniforms,
-        vertexShader: FULL_SCREEN_VERTEX,
-        fragmentShader,
-        depthTest: false,
-        depthWrite: false,
-      }),
-    ),
-  );
+  const pass = (source: string) => {
+    const material = shader({ uniforms, vertexShader: FULL_SCREEN_VERTEX, fragmentShader: source, depthTest: false, depthWrite: false });
+    return new THREE.Scene().add(fullScreenTriangle(material));
+  };
+  const fieldPass = pass(fieldShader);
+  const painting = pass(fragmentShader);
   const screen = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const output = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
 
   const composite = (renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, source: THREE.WebGLRenderTarget) => {
     output.setSize(source.width, source.height);
@@ -276,16 +326,25 @@ export function createGouache(
     uniforms.light.value = quality().light;
     uniforms.colorMap.value = source.texture;
     anchor.setView(camera, source);
+    field.setSize(Math.ceil(source.width / 2), Math.ceil(source.height / 2));
+    renderer.setRenderTarget(field);
+    renderer.render(fieldPass, screen);
     renderer.setRenderTarget(output);
-    renderer.render(scene, screen);
+    renderer.render(painting, screen);
     return output.texture;
   };
   return Object.assign(composite, {
-    passes: () => [{ object: scene, target: output }],
+    passes: () => [
+      { object: fieldPass, target: field },
+      { object: painting, target: output },
+    ],
     update({ origin }: World, list: readonly WhaleInstance[], own: WhaleInstance) {
       anchor.follow(origin, list, own);
     },
     /** 使わない間の描画先を手放す。次に描くと作り直される */
-    release: () => output.dispose(),
+    release() {
+      field.dispose();
+      output.dispose();
+    },
   });
 }
