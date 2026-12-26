@@ -162,7 +162,7 @@ export function createUi(actions: UiActions) {
   let listOpen = false;
   for (const list of document.querySelectorAll('select')) {
     const look = () => setTimeout(() => (listOpen = CSS.supports('selector(:open)') && list.matches(':open')), 100);
-    for (const type of ['pointerdown', 'keydown', 'keyup', 'change', 'blur']) list.addEventListener(type, look);
+    for (const type of ['pointerdown', 'click', 'keydown', 'keyup', 'change', 'blur']) list.addEventListener(type, look);
   }
   // クジラを選ぶ画面は背景を覆わないので、外側は canvas になる
   for (const outside of [menu, settings, bed, element('view')]) {

@@ -281,6 +281,11 @@ test('drops the second press outside even when it is held for long', async ({ pa
   });
   await page.waitForTimeout(300);
   await shown(page, 'menu');
+  // pointerdown の無い click を送る支援技術もある
+  await page.evaluate(() =>
+    document.getElementById('to-title')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })),
+  );
+  await shown(page, 'title');
 });
 
 test('stays in the photo mode when the picture is pressed', async ({ page }) => {

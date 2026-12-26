@@ -233,6 +233,27 @@ test.describe('on a small screen', () => {
     await expect(body).toHaveAttribute('data-screen', 'select');
   });
 
+  test('closes only the list of hours which a slow press has opened', async ({ page, touch: _ }) => {
+    await start(page);
+    const body = page.locator('body');
+    await page.locator('#open-menu').tap();
+    await page.locator('#menu-sleep').tap();
+    await expect(body).toHaveAttribute('data-screen', 'bed');
+    await page.waitForTimeout(400);
+    const list = (await page.locator('#sleep-hours').boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    const point = { x: list.x + list.width / 2, y: list.y + list.height / 2 };
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    await page.waitForTimeout(250);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(600);
+    await page.touchscreen.tap(8, 8);
+    await page.waitForTimeout(500);
+    await expect(body).toHaveAttribute('data-screen', 'bed');
+    await page.touchscreen.tap(8, 8);
+    await expect(body).toHaveAttribute('data-screen', 'menu');
+  });
+
   test('leaves room above the settings to press outside of them', async ({ page, touch: _ }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await start(page);

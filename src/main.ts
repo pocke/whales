@@ -372,6 +372,7 @@ addEventListener(
   'click',
   (event) => {
     if (event.detail === 0 || pressedTime <= leftByOutside || pressedTime - leftByOutside >= DOUBLE_PRESS) return;
+    leftByOutside = -Infinity;
     event.stopPropagation();
     event.preventDefault();
   },
