@@ -25,6 +25,15 @@ export function loadChoice(storage: GetStorage, query: URLSearchParams): Choice 
   return { species, seed };
 }
 
+/**
+ * 共有された景色で見えているのは送り主の個体。ownSeed はその間だけ渡す。
+ * 種だけを選び直したときは自分の個体にして、同じものを選んだだけなら null を返す
+ */
+export function pickOwn(next: Choice, shown: Choice, ownSeed: number | null): Choice | null {
+  if (ownSeed === null || next.seed !== shown.seed) return next;
+  return next.species === shown.species ? null : { species: next.species, seed: ownSeed };
+}
+
 export function saveChoice(storage: GetStorage, choice: Choice): void {
   try {
     storage().setItem(KEY, JSON.stringify(choice));

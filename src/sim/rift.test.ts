@@ -15,6 +15,8 @@ import {
   type RiftEvent,
   type RiftInput,
 } from './rift';
+import { riftCracks, riftOutline } from './riftShape';
+import { SPECIES, SPECIES_IDS } from '../whale/species';
 import { createTerrain, SEA_LEVEL } from './terrain';
 import { createWorld, stepWorld, type World } from './world';
 
@@ -423,4 +425,27 @@ describe('isDrawn', () => {
       expect(isDrawn(rift, 'realistic')).toBe(true);
     }
   });
+});
+
+describe('a rift opened in low flight', () => {
+  /** 裂け目の形の一番下。半高を 1 とした値 */
+  const bottom = Math.min(
+    ...Array.from({ length: 200 }, (_, seed) => {
+      const outline = riftOutline(seed);
+      return Math.min(...[outline, ...riftCracks(seed, outline)].flat().map(([, y]) => y));
+    }),
+  );
+
+  it.each(SPECIES_IDS.flatMap((species) => [[species, 'land', 0], [species, 'sea', -50]] as const))(
+    'keeps its cracks above the surface for the %s whale over the %s',
+    (species, _, ground) => {
+      const sim = createSim(() => ground, 12);
+      sim.length = SPECIES[species].length;
+      sim.camera = createCamera(sim.world.whale, cameraScaleFor(sim.length));
+      requestStyle(sim.rift, 'lowPoly');
+      step(sim);
+      const { y, halfHeight } = sim.rift.pose!;
+      expect(y + bottom * halfHeight).toBeGreaterThan(0);
+    },
+  );
 });

@@ -226,3 +226,26 @@ describe('narwhal tusk', () => {
     expect(female.fins.filter((v, i) => i % 4 === 3 && v > 0).length).toBe(0);
   });
 });
+
+describe('narwhal fluke', () => {
+  it.each(['male', 'female'] as const)('tips of the %s are not bumpy up close', { timeout: 60_000 }, (variant) => {
+    const mesh = meshOf('narwhal', variant, 'near');
+    const { length } = shapeOf('narwhal', variant);
+    const next = Array.from({ length: mesh.positions.length / 3 }, () => new Set<number>());
+    for (let t = 0; t < mesh.indices.length; t += 3) {
+      for (let k = 0; k < 3; k++) {
+        const [a, b] = [mesh.indices[t + k], mesh.indices[t + ((k + 1) % 3)]];
+        next[a].add(b);
+        next[b].add(a);
+      }
+    }
+    const tip = next
+      .map((_, i) => i)
+      .filter((i) => mesh.fins[4 * i + 1] > 0.8 && Math.abs(mesh.positions[3 * i + 2]) > length * 0.09);
+    const dot = (i: number, j: number) => [0, 1, 2].reduce((sum, a) => sum + mesh.normals[3 * i + a] * mesh.normals[3 * j + a], 0);
+    // 法線が隣と大きく違う頂点が多いほど、面がでこぼこしている
+    const bumpy = tip.filter((i) => [...next[i]].reduce((sum, j) => sum + 1 - dot(i, j), 0) / next[i].size > 0.5);
+    expect(tip.length).toBeGreaterThan(100);
+    expect(bumpy.length / tip.length).toBeLessThan(0.1);
+  });
+});

@@ -400,6 +400,8 @@ const strides = (style: StyleId) =>
 function createLand(source: TerrainSource, origin: World['origin'], uniforms: TerrainUniforms, style: StyleId) {
   const meshStride = strides(style);
   const levelStrides = meshStride.slice(0, MAX_LEVEL + 1);
+  // 毎フレームチャンクの数だけ呼ばれるので、同じ配列を返す
+  const range: [number, number] = [0, 0];
   return [...new Set(levelStrides)].map((stride) =>
     createBatch(
       source,
@@ -411,7 +413,11 @@ function createLand(source: TerrainSource, origin: World['origin'], uniforms: Te
         vertexShader,
         fragmentShader,
       }),
-      (chunk) => [chunk.minHeight - chunkSize(chunk.level) * SKIRT_DEPTH, chunk.maxHeight],
+      (chunk) => {
+        range[0] = chunk.minHeight - chunkSize(chunk.level) * SKIRT_DEPTH;
+        range[1] = chunk.maxHeight;
+        return range;
+      },
       // 水面より上からは、全部が海の底にあるチャンクは見えない
       (chunk, camera) => levelStrides[chunk.level] === stride && (chunk.maxHeight > -2 || camera.position.y < 3),
     ),

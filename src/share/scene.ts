@@ -70,6 +70,14 @@ export function sharedUrl(href: string, scene: Scene): string {
   return url.href;
 }
 
+/** 共有された景色を開いた後に何か選び直したら、再読み込みで選び直す前に戻らない URL にする。地形は変えない */
+export function keptUrl(href: string, world: number): string {
+  const url = new URL(href);
+  url.searchParams.delete(PARAM);
+  url.searchParams.set('world', String(world));
+  return url.href;
+}
+
 /** 別の世界を読み込むための URL。地形や景色を固定する引数を外す */
 export function worldUrl(href: string): string {
   const url = new URL(href);

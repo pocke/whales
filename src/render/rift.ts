@@ -208,18 +208,6 @@ function altered(
   }
 }
 
-/** 深度テストをしない材質 (空) は、裂け目の窓を塗りつぶすので、描く間だけテストさせる */
-const testingDepth = (root: THREE.Object3D, draw: () => void) =>
-  altered(
-    root,
-    (material) => {
-      if (material.depthTest) return undefined;
-      material.depthTest = true;
-      return () => (material.depthTest = false);
-    },
-    draw,
-  );
-
 /** root 以下の、透ける材質の物か、それ以外の物だけを描く */
 function only(root: THREE.Object3D, transparent: boolean, draw: () => void) {
   const hidden: THREE.Object3D[] = [];
@@ -351,7 +339,7 @@ export function createRiftPortal(reversedDepth: boolean) {
         webgl.setClearAlpha(1);
         webgl.autoClear = false;
         webgl.render(maskScene, camera);
-        testingDepth(next.scene, () => webgl.render(next.scene, camera));
+        webgl.render(next.scene, camera);
         webgl.autoClear = true;
       },
       drawCurrent(webgl, camera) {
@@ -360,10 +348,10 @@ export function createRiftPortal(reversedDepth: boolean) {
         // 雲は深度を書かないので、打ち抜きより後に重ねる。潮より上に描くのは、裂け目が無いときの順と同じ
         const draw = (root: THREE.Object3D, transparent: boolean) => () =>
           only(root, transparent, () => webgl.render(root, camera));
-        testingDepth(current.scene, draw(current.scene, false));
+        draw(current.scene, false)();
         punching(next.clipped, draw(next.clipped, false));
         punching(next.clipped, draw(next.clipped, true));
-        testingDepth(current.scene, draw(current.scene, true));
+        draw(current.scene, true)();
         webgl.render(edge, camera);
         if (current.composite) webgl.render(edgeDepth, camera);
         webgl.autoClear = true;
@@ -406,7 +394,7 @@ export function createRiftPortal(reversedDepth: boolean) {
           webgl.setRenderTarget(null);
           await compiled;
           webgl.setRenderTarget(buffer);
-          testingDepth(object, () => webgl.render(object, camera));
+          webgl.render(object, camera);
           webgl.setRenderTarget(null);
           const materials = materialsOf(object);
           if (materials.every((m) => drawn.has(m)) && performance.now() - slice < WARM_SLICE) continue;
