@@ -357,6 +357,8 @@ test('keeps the menu open when its button is pressed twice', async ({ page }) =>
 });
 
 test('goes through every screen with the keyboard alone', async ({ page }) => {
+  // GPU=1 の Chromium は、キーだけで開いた設定を CDP の Esc で閉じると、その後の Pointer Lock を WrongDocumentError で断る
+  if (process.env.GPU) await page.addInitScript(() => Object.assign(Element.prototype, { requestPointerLock: undefined }));
   await open(page);
   const press = (key: string) => page.keyboard.press(key);
   const tabTo = async (selector: string) => {
