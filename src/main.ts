@@ -661,8 +661,10 @@ function start() {
     const swimming = screen.name === 'playing' || screen.name === 'title';
     // 大きさを変えると画面が消えるので、このフレームで描く前に変える
     // タイトルの間は先回りの用意でもフレームが長くなるので、重さの見積もりに入れない
-    const preparing = rifts.rift.phase !== 'idle' || rifts.prewarmWorking || (screen.name === 'title' && rifts.prewarming);
-    if (!drawInterval && swimming && quality.frame(interval, !terrainReady || preparing)) resize();
+    const preparing = rifts.rift.phase !== 'idle' || (screen.name === 'title' && rifts.prewarming);
+    // 先回りの作業中のフレームは数えない。busy にすると溜めた分が毎回捨てられて、段が下がらない
+    const measured = !drawInterval && swimming && !rifts.prewarmWorking;
+    if (measured && quality.frame(interval, !terrainReady || preparing)) resize();
     times.forEach((time, i) => frame(time, i === times.length - 1));
     requestAnimationFrame(tick);
   };

@@ -154,6 +154,11 @@
     animation: none;
   }
 
+  /* 0.3 秒の間は隠しておく */
+  .rift-hint.quick .spot {
+    animation: rift-open 1ms 0.3s both;
+  }
+
   /* animationend で隠すので、消さずに一瞬にする */
   .rift-hint.leaving .spot {
     animation: rift-leave 1ms forwards;

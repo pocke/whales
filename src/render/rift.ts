@@ -299,12 +299,22 @@ const WARM_SLICE = 8;
 /** 選ばれた画風の用意で、描く物より先にコンパイルを頼んでおく数 */
 const AHEAD = 4;
 /**
- * 裏でコンパイルできる環境でまとめて頼むときの、1 回に頼む数。全部を一度に頼むと、裏でコンパイルできると
- * 言いながら画面を止めるドライバーで 1 秒を超えて止まるので、少ない数から始める
+ * compilesAside でない環境でまとめて頼むときの、1 回に頼む数。全部を一度に頼むと 1 秒を超えて止まる
+ * ドライバーがあるので、少ない数から始める
  */
 const BATCHES = [1, 2, 4, 8];
-/** 頼んだ後のフレームがこれより長ければ、まとめて頼むのをやめる (ミリ秒) */
+/** 頼んだ後のフレームが普段よりこれだけ長ければ、まとめて頼むのをやめる (ミリ秒) */
 const STALLED = 50;
+
+/**
+ * ANGLE の Direct3D 版は、頼んだコンパイルを別のスレッドで進めて画面を止めないので、全部を一度に頼む。
+ * WSL2 の Mesa のように、拡張があっても頼むだけで止まるドライバーと区別する
+ */
+function compilesAside(webgl: THREE.WebGLRenderer) {
+  const gl = webgl.getContext();
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  return /Direct3D/.test(String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
+}
 
 /** 裂け目の窓と縁。裂け目が開いている間の描画を受け持つ */
 export function createRiftPortal(reversedDepth: boolean, samples: () => number = () => 4) {
@@ -441,20 +451,34 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
   }
 
   /** 一度描いた材質。コンパイル済みなので、まとめて描いても長く止まらない */
-  const drawn = new WeakSet<THREE.Material>();
+  let drawn = new WeakSet<THREE.Material>();
   const materialsOf = (object: THREE.Object3D) => {
     const materials: THREE.Material[] = [];
     object.traverse((child) => void materials.push(...[(child as THREE.Mesh).material ?? []].flat()));
     return materials;
   };
 
-  /** コンパイルしてから 1 回描く。target がある物は、同じ形式の 1 画素の複製に描いて、本物を大きくしない */
+  /** コンパイルを頼んだことのある材質 */
+  let asked = new WeakSet<THREE.Material>();
+  const ask = (object: THREE.Object3D) => {
+    for (const material of materialsOf(object)) asked.add(material);
+  };
+  /** 隠れた物と数が 0 の物は、描いても何も描かれないので、描いたことにしない */
+  const mark = (object: THREE.Object3D) =>
+    object.traverseVisible((child) => {
+      const { geometry, material } = child as THREE.Mesh;
+      if ((geometry as THREE.InstancedBufferGeometry | undefined)?.instanceCount === 0) return;
+      for (const one of [material ?? []].flat()) drawn.add(one);
+    });
+
+  /** コンパイルしてから、draw なら 1 回描く。target がある物は、同じ形式の 1 画素の複製に描いて、本物を大きくしない */
   async function warmOne(
     webgl: THREE.WebGLRenderer,
     camera: THREE.PerspectiveCamera,
     { object, target }: WarmPass,
     buffer: THREE.WebGLRenderTarget,
     between?: () => Promise<unknown>,
+    draw = true,
   ) {
     const scratch = target?.clone();
     scratch?.setSize(1, 1);
@@ -463,14 +487,16 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
       // シェーダーの種類は出力先で決まるので、描く先を指定してからコンパイルする
       webgl.setRenderTarget(output);
       const compiled = webgl.compileAsync(object, camera);
+      ask(object);
       webgl.setRenderTarget(null);
       await compiled;
       await between?.();
+      if (!draw) return;
       webgl.setRenderTarget(output);
       webgl.render(object, camera);
-      webgl.setRenderTarget(null);
-      for (const material of materialsOf(object)) drawn.add(material);
+      mark(object);
     } finally {
+      webgl.setRenderTarget(null);
       scratch?.dispose();
     }
   }
@@ -481,13 +507,18 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
   function request(webgl: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, { object, target }: WarmPass, buffer: THREE.WebGLRenderTarget) {
     const scratch = target?.clone();
     scratch?.setSize(1, 1);
-    webgl.setRenderTarget(scratch ?? buffer);
-    void webgl.compileAsync(object, camera);
-    webgl.setRenderTarget(null);
-    scratch?.dispose();
+    try {
+      webgl.setRenderTarget(scratch ?? buffer);
+      void webgl.compileAsync(object, camera);
+      ask(object);
+    } finally {
+      webgl.setRenderTarget(null);
+      scratch?.dispose();
+    }
   }
 
   const fresh = ({ object }: WarmPass) => !materialsOf(object).every((m) => drawn.has(m));
+  const unasked = (item: WarmPass) => fresh(item) && !materialsOf(item.object).every((m) => asked.has(m));
 
   /** next を描くのに使う物。使い終わったら dispose を呼ぶ */
   function passesOf(next: RiftSide) {
@@ -507,28 +538,39 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
   return {
     shape,
     pass,
+    /** 用意したシェーダーが失われたときに、記録を捨てる */
+    forget() {
+      drawn = new WeakSet();
+      asked = new WeakSet();
+    },
     /**
-     * 裏でコンパイルできる環境では、next のシェーダーを、完了を待たずに全部頼む。頼むだけでフレームが
-     * 延びるドライバーでは途中でやめて、残りは warmUp が少しずつ先に頼む
+     * 裏でコンパイルできる環境では、next のシェーダーを、完了を待たずに全部頼む。compilesAside でない環境は、
+     * 少しずつ頼み、頼むだけでフレームが延びたら途中でやめる。残りは warmUp が少しずつ先に頼む
      */
     async requestAll(webgl: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, next: RiftSide, wanted: () => boolean) {
       if (!parallel(webgl)) return;
       const buffer = createBuffer();
       const { passes, dispose } = passesOf(next);
       try {
-        const rest = passes.filter(fresh);
-        let last = await new Promise<number>(requestAnimationFrame);
-        let stalls = 0;
-        for (let turn = 0; rest.length > 0 && stalls < 1 && wanted(); turn++) {
+        const rest = passes.filter(unasked);
+        if (compilesAside(webgl)) {
+          for (const item of rest) request(webgl, camera, item, buffer);
+          return;
+        }
+        const frame = () => new Promise<number>(requestAnimationFrame);
+        let last = await frame();
+        let now = await frame();
+        const usual = now - last;
+        for (let turn = 0; rest.length > 0 && wanted(); turn++) {
           for (const item of rest.splice(0, BATCHES[Math.min(turn, BATCHES.length - 1)])) request(webgl, camera, item, buffer);
           // 別のプロセスでの作業は、頼んだ次のフレームより後に画面を止めることもある
           let longest = 0;
           for (let i = 0; i < 2; i++) {
-            const now = await new Promise<number>(requestAnimationFrame);
-            longest = Math.max(longest, now - last);
             last = now;
+            now = await frame();
+            longest = Math.max(longest, now - last);
           }
-          if (longest > STALLED) stalls++;
+          if (longest - usual > STALLED) return;
         }
       } finally {
         buffer.dispose();
@@ -556,7 +598,7 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
         for (const [i, item] of passes.entries()) {
           if (!wanted()) return;
           const later = passes[i + AHEAD - 1];
-          if (i > 0 && parallel(webgl) && later && fresh(later)) request(webgl, camera, later, buffer);
+          if (i > 0 && parallel(webgl) && later && unasked(later)) request(webgl, camera, later, buffer);
           const first = fresh(item);
           await warmOne(webgl, camera, item, buffer);
           onProgress((i + 1) / passes.length);
@@ -621,6 +663,8 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
       run: (work: () => Promise<void>) => Promise<boolean>,
       /** コンパイルを同時に頼んでおく数。裏でコンパイルできる環境でだけ、2 以上が効く */
       ahead: () => number = () => 1,
+      /** false なら、コンパイルだけする。最初の描画は画面を止めることがある */
+      draw = true,
     ) {
       if (!punch.geometry.getAttribute('point')) shape(0);
       const buffer = createBuffer();
@@ -632,7 +676,7 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
           return total + vertexShader.length + fragmentShader.length;
         }, 0);
       try {
-        const queue = [...passes].sort((a, b) => size(a) - size(b));
+        const queue = passes.filter(draw ? fresh : unasked).sort((a, b) => size(a) - size(b));
         const requested = new Set<WarmPass>();
         for (const [i, item] of queue.entries()) {
           if (!fresh(item)) continue;
@@ -643,7 +687,7 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
               request(webgl, camera, later, buffer);
             }
             // 頼むフレームと、できあがったものを使うフレームを分ける
-            return warmOne(webgl, camera, item, buffer, () => new Promise(requestAnimationFrame));
+            return warmOne(webgl, camera, item, buffer, () => new Promise(requestAnimationFrame), draw);
           };
           if (!(await run(work))) return false;
         }

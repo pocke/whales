@@ -16,7 +16,10 @@ function setup(
   stall = 0,
   /** KHR_parallel_shader_compile があるか */
   parallel = false,
+  /** ドライバーが名乗る描画の方式 */
+  driver = 'OpenGL',
 ) {
+  const canvas = new EventTarget();
   /** 温めるためにコンパイルした物の画風を、順に並べる */
   const compiled: string[] = [];
   /** 描画先にした物 */
@@ -26,9 +29,12 @@ function setup(
   const webgl = {
     autoClear: true,
     extensions: { has: () => parallel },
+    domElement: canvas,
+    getContext: () => ({ RENDERER: 1, getExtension: () => null, getParameter: () => `ANGLE (GPU ${driver})` }),
     setRenderTarget: (target: unknown) => void targets.push(target),
     setClearAlpha() {},
     render: (object: THREE.Object3D) => void log.push(`draw ${object.name}`),
+    compile() {},
     getDrawingBufferSize: (size: THREE.Vector2) => size.set(8, 8),
     compileAsync: async (object: THREE.Object3D) => {
       if (stall) vi.setSystemTime(Date.now() + stall);
@@ -79,7 +85,7 @@ function setup(
     }
   };
   const count = (style: StyleId) => compiled.filter((name) => name === style).length;
-  return { stage, world, herd, step, frames, compiled, count, targets, log };
+  return { stage, world, herd, step, frames, compiled, count, targets, log, canvas };
 }
 
 beforeEach(() => {
@@ -193,19 +199,18 @@ describe('preparing the other styles ahead', () => {
     expect(count('pictureBook')).toBe(0);
   });
 
-  it('goes on while swimming, two a second at first, when compiling does not stretch the frames', async () => {
+  it('goes on compiling while swimming, two a second at first, when it does not stretch the frames', async () => {
     const { stage, world, herd, frames, count, compiled } = setup(undefined, () => 'paced');
     stage.prewarm(world, herd);
     await frames(900);
     expect(compiled.length).toBeLessThanOrEqual(2);
     await vi.advanceTimersByTimeAsync(60_000);
     for (const style of OTHERS) expect(count(style)).toBe(MESHES);
-    expect(stage.prewarming).toBe(false);
   });
 
   it('stops while swimming when compiling stretches the frames, and goes on when the screen stands still', async () => {
     let pacing: 'free' | 'paced' = 'paced';
-    const { stage, world, herd, frames, compiled, count } = setup(undefined, () => pacing, 120);
+    const { stage, world, herd, frames, compiled, log } = setup(undefined, () => pacing, 120);
     stage.prewarm(world, herd);
     await frames(3000);
     // 小さなシェーダー 1 つで分かる
@@ -213,7 +218,68 @@ describe('preparing the other styles ahead', () => {
     expect(stage.prewarming).toBe(true);
     pacing = 'free';
     await frames(3000);
-    for (const style of OTHERS) expect(count(style)).toBe(MESHES);
+    for (const style of OTHERS) expect(log).toContain(`draw ${style}`);
+  });
+
+  it('only compiles while swimming, and draws when the screen stands still', async () => {
+    let pacing: 'free' | 'paced' = 'paced';
+    const warmUps: string[] = [];
+    const { stage, world, herd, frames, log } = setup(
+      (view, style) => {
+        view.warmUp = async () => void warmUps.push(style);
+      },
+      () => pacing,
+    );
+    stage.prewarm(world, herd);
+    await vi.advanceTimersByTimeAsync(60_000);
+    for (const style of OTHERS) expect(log).toContain(`compile ${style}`);
+    for (const style of OTHERS) expect(log).not.toContain(`draw ${style}`);
+    expect(warmUps).toEqual([]);
+    expect(stage.prewarming).toBe(true);
+    pacing = 'free';
+    await frames(3000);
+    for (const style of OTHERS) expect(log).toContain(`draw ${style}`);
+    expect(warmUps).toEqual([...OTHERS]);
+    expect(stage.prewarming).toBe(false);
+  });
+
+  it('starts nothing for another style once a style has been chosen', async () => {
+    const { stage, world, herd, frames, log } = setup(undefined, () => 'paced');
+    stage.prewarm(world, herd);
+    await frames(900);
+    stage.requestStyle('realistic');
+    const before = log.length;
+    await frames(700);
+    expect(log.slice(before).filter((line) => line.endsWith('lowPoly'))).toEqual([]);
+  });
+
+  // 隠れた物は何も描かれないので、同じ材質の見本を描くまで、描いたことにしない
+  it('draws the sample of a material which only a hidden mesh has used', async () => {
+    const material = new THREE.MeshBasicMaterial();
+    const named = (name: string) => {
+      const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
+      mesh.name = name;
+      return mesh;
+    };
+    const { stage, world, herd, frames, log } = setup((view, style) => {
+      if (style !== 'lowPoly') return;
+      const hidden = named('hidden');
+      hidden.visible = false;
+      view.scene.add(hidden);
+      view.warmUpTargets = () => new THREE.Group().add(named('sample'));
+    });
+    stage.prewarm(world, herd);
+    await frames(600);
+    expect(log).toContain('draw sample');
+  });
+
+  it('forgets what it has prepared when the context is restored', async () => {
+    const { stage, world, herd, frames, canvas } = setup();
+    stage.prewarm(world, herd);
+    await frames(600);
+    canvas.dispatchEvent(new Event('webglcontextrestored'));
+    stage.requestStyle('lowPoly');
+    expect(stage.quick).toBe(false);
   });
 
   it('gives back the buffers of the styles it prepared', async () => {
@@ -373,6 +439,13 @@ describe('compiling in the background', () => {
     await step(60);
     expect(stage.rift.phase).toBe('opening');
     expect(askedBeforeFirstDraw(log, 'lowPoly')).toBeLessThan(MESHES / 2);
+  });
+
+  it('asks Direct3D for all of them even when a frame is long', async () => {
+    const { stage, step, log } = setup(undefined, undefined, 120, true, 'Direct3D11');
+    stage.requestStyle('lowPoly');
+    await step(60);
+    expect(askedBeforeFirstDraw(log, 'lowPoly')).toBeGreaterThanOrEqual(MESHES);
   });
 
   it('asks for no more after the chosen style is given up', async () => {

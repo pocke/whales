@@ -11,8 +11,15 @@ const EVEN_STEPS = 3;
 /** 別のプロセスでの作業は、頼んだ数フレーム後に画面を止める */
 const TRAILING_FRAMES = 3;
 
+/** ページの表示と非表示が替わった回数 */
+function hideCounter() {
+  let count = 0;
+  globalThis.document?.addEventListener('visibilitychange', () => count++);
+  return () => count;
+}
+
 /** 泳いでいる間に、ほかの画風の用意を続けてよいかを、掛かった時間を見て決める */
-export function createPrewarmPace(frame: () => Promise<number> = () => new Promise(requestAnimationFrame)) {
+export function createPrewarmPace(frame: () => Promise<number> = () => new Promise(requestAnimationFrame), hides = hideCounter()) {
   /** 直近の回が延びたかどうか */
   const stretched: boolean[] = [];
   let good = 0;
@@ -34,8 +41,11 @@ export function createPrewarmPace(frame: () => Promise<number> = () => new Promi
     get trusted() {
       return good >= 2 && !halted;
     },
-    /** 前の作業から間が空いて、フレームが揃っているのを待ってから、work を実行して、その間のフレームの延びを調べる。終わったときに counts が false なら判定しない */
-    async measure(work: () => Promise<unknown>, counts: () => boolean) {
+    /**
+     * 前の作業から間が空いて、フレームが揃っているのを待ってから、work を実行して、その間のフレームの延びを調べる。
+     * 終わったときに counts が false なら判定しない。待つ間に proceed が false になったら、work を呼ばずに false を返す
+     */
+    async measure(work: () => Promise<unknown>, counts: () => boolean, proceed: () => boolean = () => true) {
       let last = await frame();
       const next = async () => {
         const now = await frame();
@@ -47,6 +57,7 @@ export function createPrewarmPace(frame: () => Promise<number> = () => new Promi
       let usual = 0;
       for (;;) {
         recent.push(await next());
+        if (!proceed()) return false;
         if (recent.length > USUAL_FRAMES) recent.shift();
         if (recent.length < USUAL_FRAMES || last - finished < GAPS[level]!) continue;
         const sorted = [...recent].sort((a, b) => a - b);
@@ -54,6 +65,7 @@ export function createPrewarmPace(frame: () => Promise<number> = () => new Promi
         usual = sorted[USUAL_FRAMES / 2 - 1]!;
         if (sorted.at(-1)! - usual <= STRETCH) break;
       }
+      const hidden = hides();
       let done = false;
       let failure: { error: unknown } | null = null;
       work().then(
@@ -69,7 +81,8 @@ export function createPrewarmPace(frame: () => Promise<number> = () => new Promi
       }
       finished = last;
       if (failure) throw (failure as { error: unknown }).error;
-      if (!counts()) return;
+      // 非表示の間はフレームが止まるので、延びに数えない
+      if (!counts() || hides() !== hidden) return true;
       const stretch = longest - usual;
       stretched.push(stretch > STRETCH);
       if (stretched.length > RECENT) stretched.shift();
@@ -82,6 +95,7 @@ export function createPrewarmPace(frame: () => Promise<number> = () => new Promi
         }
       }
       if (stretch > FREEZE || stretched.filter(Boolean).length >= 2) halted = true;
+      return true;
     },
   };
 }

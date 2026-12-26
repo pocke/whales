@@ -119,6 +119,32 @@ describe('createPrewarmPace', () => {
     expect(started).toBeGreaterThan(30);
   });
 
+  it('gives up the step when it is no longer allowed while waiting', async () => {
+    const { pace } = setup();
+    let allowed = 3;
+    let worked = false;
+    const ran = await pace.measure(async () => void (worked = true), () => true, () => allowed-- > 0);
+    expect(ran).toBe(false);
+    expect(worked).toBe(false);
+  });
+
+  // 非表示の間は requestAnimationFrame が止まり、戻った最初の間隔が長くなる
+  it('does not judge a step during which the page was hidden', async () => {
+    let now = 0;
+    let pending = 0;
+    let hides = 0;
+    const pace = createPrewarmPace(
+      async () => {
+        now += 16 + pending;
+        pending = 0;
+        return now;
+      },
+      () => hides,
+    );
+    await pace.measure(async () => void ((pending = 60_000), hides++), () => true);
+    expect(pace.halted).toBe(false);
+  });
+
   it('does not judge a step during which the screen changed', async () => {
     const { pace, run } = setup();
     await run(120, () => false);
