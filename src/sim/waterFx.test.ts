@@ -742,3 +742,42 @@ describe('coming up gently with no control held', () => {
     });
   }
 });
+
+describe('coming up level with the climb key', () => {
+  /** climb を seconds 秒だけ押して水平のまま浮き、弾けた強さと、体の中心が出た時の上下の速さを返す */
+  function rise(length: number, seconds: number, depth: number) {
+    const stage = createWaterStage();
+    const world = createWorld();
+    const herd = createHerd(1);
+    herd.pods.length = 0;
+    const { whale } = world;
+    Object.assign(whale, { speed: CRUISE_SPEED, bodyLength: length });
+    whale.position.y = -depth;
+    const strengths = new Map<number, number>();
+    let fastest = 0;
+    let atMiddle = NaN;
+    for (let i = 0; i < 60 * 8 && whale.position.y < 5; i++) {
+      whale.idleTime = 0;
+      const before = whale.position.y;
+      stepWhale(whale, { ...NO_CONTROLS, climb: i / 60 < seconds ? 1 : 0 }, 1 / 60, () => -300);
+      fastest = Math.max(fastest, whale.verticalSpeed);
+      if (before < 0 && whale.position.y >= 0) atMiddle = whale.verticalSpeed;
+      stepWaterStage(stage, world, herd, length, 1 / 60, NO_CONTROLS, createGestures());
+      for (const s of stage.fx.splashes) if (s.start >= 0 && s.kind === 'exit') strengths.set(s.start, s.strength);
+    }
+    return { strengths: [...strengths.values()], fastest, atMiddle };
+  }
+
+  it.each([4.5, 14, 25])('splashes as strongly as the body really rises (%d m)', (length) => {
+    const { strengths, atMiddle } = rise(length, 8, 20);
+    expect(strengths).toHaveLength(1);
+    expect(strengths[0]).toBeCloseTo((atMiddle / 16) * 1.15, 1);
+  });
+
+  it.each([[14, 2], [25, 3]])('stays calm when the key is only tapped (%d m, %d m deep)', (length, depth) => {
+    const { strengths, fastest } = rise(length, 0.35, depth);
+    expect(fastest).toBeGreaterThan(2);
+    expect(fastest).toBeLessThan(3);
+    expect(strengths).toEqual([]);
+  });
+});

@@ -2,7 +2,6 @@ import { clamp, smoothstep } from './math';
 import { bodyExtent, CALM_SPEED, domeOf, GIRTH, girthAt, passageOf, type Dome, type Passage } from './passage';
 import { FOOTPRINT_LIFE, RETIRE_SECONDS, visibility, type Footprint } from './seaReaction';
 import { splashShape } from './spray';
-import { dragAt } from './flight';
 
 /** 水面を横切ったかを調べるクジラ。位置はワールド座標 */
 export interface Body {
@@ -20,8 +19,8 @@ export interface Body {
   opacity?: number;
   /** 鼻先の上に張り出す頭の高さ。体長との比 */
   brow?: number;
-  /** 水の抵抗を受ける体だけが持つ。0〜1 のダッシュの勢い */
-  dash?: number;
+  /** 水の抵抗を受ける体だけが持つ。水面に出て抵抗が抜けたときの上下の速さ */
+  clearVy?: number;
 }
 
 /** 体が水面を横切っている場所。水の盛り上がりを描く */
@@ -322,7 +321,7 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
           ? 'enter'
           : null;
     // 鼻先が出る時はまだ水の抵抗で遅く、中心が出る頃には速くなるので、弾けるかと強さは抵抗が抜けた後の速さで決める
-    const vy = leading === 'exit' && body.dash !== undefined ? (body.vy * dragAt(0, body.dash)) / dragAt(body.y, body.dash) : body.vy;
+    const vy = leading === 'exit' ? (body.clearVy ?? body.vy) : body.vy;
     const calm = Math.abs(vy) < CALM_SPEED;
     // 端がゆっくり触れた後で勢いがついたら、中心が越える時に弾ける
     const kind = leading ?? (centre !== track.passed || (track.quiet && !calm) ? centre : null);

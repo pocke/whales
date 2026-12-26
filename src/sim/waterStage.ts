@@ -1,5 +1,5 @@
 import type { SpeciesId } from '../whale/species';
-import { bodyPitch, type Controls, type FloorHeight, type Vec3 } from './flight';
+import { bodyPitch, dragAt, type Controls, type FloorHeight, type Vec3, type WhaleState } from './flight';
 import { PLAYER_BODY, poseAt, type Gestures } from './gesture';
 import type { Herd, Npc } from './herd';
 import { createSeabed } from './seabed';
@@ -52,6 +52,10 @@ function dripFlukes(stage: WaterStage, body: Body, time: number) {
   dripFrom(stage.fx, body.x - Math.cos(body.yaw) * back, y, body.z - Math.sin(body.yaw) * back, body.length * 0.4);
 }
 
+/** 抵抗が掛かるのは泳いで進む分だけで、上昇の操作で浮く速さは水中でも変わらない */
+const clearRise = ({ verticalSpeed, speed, pitch, dash, position }: WhaleState) =>
+  verticalSpeed + speed * Math.sin(pitch) * (dragAt(0, dash) - dragAt(position.y, dash));
+
 /**
  * 仕草と、水面を横切ったクジラのしぶきを進め、鳴らす音を返す。stepWorld の後に呼ぶ。
  * gestures は描画が体に反映している物を渡す
@@ -85,7 +89,7 @@ export function stepWaterStage(
       pitch: bodyPitch(whale),
       speed: whale.speed,
       brow: playerSpecies && BROW[playerSpecies],
-      dash: whale.dash,
+      clearVy: whale.leap ? undefined : clearRise(whale),
     }),
   ];
   dripFlukes(stage, bodies[0], herd.time);
