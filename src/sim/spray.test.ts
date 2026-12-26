@@ -59,6 +59,21 @@ describe('writeSplashPuffs', () => {
     }
   });
 
+  it('thins out billow by billow as its share goes down, without moving the rest', () => {
+    const shared = (share: number) => {
+      const out = new Float32Array(2000 * PUFF_STRIDE);
+      const count = writeSplashPuffs(out, 0, splash(), 0.8, 1, share);
+      let alpha = 0;
+      for (let i = 0; i < count; i++) alpha += out[i * PUFF_STRIDE + PUFF.alpha]!;
+      return { count, alpha };
+    };
+    const whole = shared(1);
+    expect(shared(0.25).count).toBeLessThan(whole.count * 0.4);
+    expect(shared(0).count).toBe(0);
+    for (let share = 0; share < 1; share += 0.02) expect(shared(share + 0.02).alpha - shared(share).alpha).toBeLessThan(whole.alpha * 0.08);
+    expect(puffs(splash(), 0.8).length).toBe(whole.count);
+  });
+
   it('does not make billows from drips', () => {
     expect(puffs(splash({ kind: 'drip' }), 0.5)).toEqual([]);
   });

@@ -9,6 +9,7 @@ import {
   writeCollarPuffs,
   writeSplashPuffs,
 } from '../sim/spray';
+import { createSplashShares, stepSplashShares } from '../sim/splashShare';
 import { waveHeight } from '../sim/terrainWaves';
 import type { Splash, WaterFx } from '../sim/waterFx';
 import { COMMON } from './glsl';
@@ -25,13 +26,10 @@ const DRIPS = 40;
 const STREAM_DROPS = 2600;
 const MAX_WET = 2;
 const MAX_PUFFS = 2000;
-/** 同時に描く着水と飛び出しの数。古いものから諦める */
-const MAX_BURSTS = 4;
+/** 着水と飛び出しの膜と滴の枠。描くのは目立つ 4 件だが、入れ替わる間は薄れる側も残る */
+const MAX_BURSTS = 8;
 /** 泡立つ水を描く体の数 */
 const MAX_COLLARS = 8;
-/** 新しい順にこの件数までは塊を全部描く */
-const FULL_BURSTS = 2;
-const OLD_BURST_DETAIL = 0.25;
 const KINDS = { enter: 0, exit: 1, drip: 2 };
 
 /** 白い水の明るさ。塊、膜、滴で揃える */
@@ -176,6 +174,7 @@ in vec2 corner;
 in float particle;
 in vec4 iPlace; // xyz: 起きた場所, w: 経った秒数
 in vec4 iForm; // x: 体長, y: 強さ, z: 種類, w: 乱数の種
+in vec4 iShare; // x: 濃さ
 in vec4 iShape; // x: 届く高さ, y: 根元の半径, z: 届くまでの秒, w: 体の向き
 out vec3 vWorld, vSunLight;
 out vec2 vUv;
@@ -253,7 +252,7 @@ void main() {
   vec3 world = center + right * offset.x + top * offset.y;
   alpha *= thin / (thin + stretch * .5);
   vUv = corner;
-  vAlpha = alpha;
+  vAlpha = alpha * iShare.x;
   vWorld = world;
   vSunLight = spraySun(center);
   vGlint = step(.9, h2) * (.5 + .5 * sin(age * 23. + h3 * 40.));
@@ -377,7 +376,7 @@ ${COMMON}
 ${SPRAY_PARS}
 /** x: 一周の中の位置、y: 根元 0 から先端 1、z: 0 は外の膜、1 は内の膜 */
 in vec3 grid;
-in vec4 iPlace, iForm, iShape;
+in vec4 iPlace, iForm, iShape, iShare;
 out vec3 vWorld, vSunLight;
 out vec2 vGrid;
 out float vAge, vAlpha, vSeed;
@@ -409,7 +408,7 @@ void main() {
   vAge = l / rise;
   vSeed = seed + inner * 3.7;
   // 頂点ごとに画面外へ飛ばすと、残る頂点との間に細長い三角形ができる。膜ごとまとめて消す
-  vAlpha = step(.001, l) * (1. - smoothstep(.75, 1.5, l / rise));
+  vAlpha = step(.001, l) * (1. - smoothstep(.75, 1.5, l / rise)) * iShare.x;
   vSunLight = spraySun(world);
   gl_Position = vAlpha > 0. ? projectionMatrix * viewMatrix * vec4(world, 1.) : vec4(2., 2., 2., 1.);
   #include <logdepthbuf_vertex>
@@ -482,7 +481,7 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
   const puffs = instances(puffGeometry, ['iPlace', 'iLook', 'iShade', 'iMotion'], MAX_PUFFS);
   const written = new Float32Array(MAX_PUFFS * PUFF_STRIDE);
 
-  const names = ['iPlace', 'iForm', 'iShape'];
+  const names = ['iPlace', 'iForm', 'iShape', 'iShare'];
   const sheet = ringGrid(96, 14, 2);
   const sheets = instances(sheet, names, MAX_BURSTS);
   const spray = particleGeometry(droplets);
@@ -515,7 +514,8 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
 
   const scratch = { distance: new Float32Array(MAX_PUFFS), order: new Uint16Array(MAX_PUFFS) };
 
-  const put = (array: Float32Array, index: number, splash: Splash, origin: { x: number; z: number }, time: number) => {
+  /** share は膜と滴の濃さ */
+  const put = (array: Float32Array, index: number, splash: Splash, origin: { x: number; z: number }, time: number, share = 1) => {
     const { height, radius, rise } = splashShape(splash);
     array.set(
       [
@@ -532,36 +532,30 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
         radius,
         rise,
         splash.yaw,
+        share,
       ],
-      index * 12,
+      index * 16,
     );
   };
 
-  const bursts: Splash[] = [];
+  const shares = createSplashShares();
 
   return {
     object,
     warmUpTargets: () => warmUpSamples(meshes),
     draw(origin: { x: number; z: number }, time: number, eye: { x: number; y: number; z: number }) {
       writeSeaSplash(lighting, fx, origin);
-      bursts.length = 0;
       let dripCount = 0;
       for (const splash of fx.splashes) {
-        if (splash.start < 0) continue;
-        if (splash.kind === 'drip') put(drips.array, dripCount++, splash, origin, time);
-        else bursts.push(splash);
+        if (splash.start >= 0 && splash.kind === 'drip') put(drips.array, dripCount++, splash, origin, time);
       }
-      bursts.sort((a, b) => b.start - a.start);
-      bursts.length = Math.min(bursts.length, MAX_BURSTS);
+      const world = { x: eye.x + origin.x, y: eye.y, z: eye.z + origin.z };
+      const bursts = stepSplashShares(shares, fx.splashes, fx.time, world);
 
       let count = 0;
       const collars = Math.min(fx.collars.length, MAX_COLLARS);
       for (let i = 0; i < collars; i++) count = writeCollarPuffs(written, count, fx.collars[i]!, time, detail);
-      // 何件も重なると互いに隠れるのに、塗る面積は件数ぶん増えるので、古いものは塊を減らす
-      for (const [i, splash] of bursts.entries()) {
-        const share = i < FULL_BURSTS ? detail : detail * OLD_BURST_DETAIL;
-        count = writeSplashPuffs(written, count, splash, fx.time - splash.start, share);
-      }
+      for (const { splash, billow } of bursts) count = writeSplashPuffs(written, count, splash, fx.time - splash.start, detail, billow);
       for (let i = 0; i < count; i++) {
         const o = i * PUFF_STRIDE;
         written[o + PUFF.x] = written[o + PUFF.x]! - origin.x;
@@ -581,11 +575,13 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
       }
       show(meshes[1], puffGeometry, puffs.buffer, count);
 
-      const shown = bursts.length;
-      // 新しい着水を後に描く
-      for (let i = 0; i < shown; i++) {
-        put(sheets.array, i, bursts[shown - 1 - i]!, origin, time);
-        put(sprays.array, i, bursts[shown - 1 - i]!, origin, time);
+      let shown = 0;
+      // 目立つ着水を後に描く
+      for (let i = bursts.length - 1; i >= 0 && shown < MAX_BURSTS; i--) {
+        const { splash, body } = bursts[i]!;
+        if (body <= 0) continue;
+        put(sheets.array, shown, splash, origin, time, body);
+        put(sprays.array, shown++, splash, origin, time, body);
       }
       show(meshes[0], sheet, sheets.buffer, shown);
       show(meshes[2], spray, sprays.buffer, shown);
@@ -595,7 +591,7 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
         const body = fx.wet[i]!;
         const x = body.x - origin.x;
         const z = body.z - origin.z;
-        streams.array.set([x, body.y, z, fx.time % 600, body.length, body.amount, body.yaw, body.pitch, body.vx, body.vy, body.vz, 0], i * 12);
+        streams.array.set([x, body.y, z, fx.time % 600, body.length, body.amount, body.yaw, body.pitch, body.vx, body.vy, body.vz, 0, 0, 0, 0, 0], i * 16);
         lighting.wetBody.value[i]!.set(x, body.y, z, body.length);
       }
       lighting.wetAmount.value.set(wet > 0 ? fx.wet[0]!.amount : 0, wet > 1 ? fx.wet[1]!.amount : 0);

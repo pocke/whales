@@ -36,7 +36,7 @@ function arc(up: number, t: number) {
 }
 
 /** out の at 番目から書いて、書いた後の数を返す。位置はワールド座標 */
-export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, age: number, detail: number): number {
+export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, age: number, detail: number, share = 1): number {
   if (splash.kind === 'drip') return at;
   const { size, strength, seed, yaw } = splash;
   const { height, radius, rise } = splashShape(splash);
@@ -47,6 +47,8 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
 
   /** along と across は体の向きとその横。中心からのずれ (o*) は陰影に使う */
   function put(i: number, along: number, across: number, y: number, r: number, alpha: number, erosion: number, kind: number, vAlong = 0, vAcross = 0, vy = 0) {
+    // share を下げると、番号ごとに決まった順で 1 個ずつ薄れて消える
+    alpha *= smoothstep((share * 1.15 - random(seed, i, 13)) / 0.15);
     if (count >= capacity || alpha <= 0.004) return;
     const x = forward.x * along - forward.z * across;
     const z = forward.z * along + forward.x * across;

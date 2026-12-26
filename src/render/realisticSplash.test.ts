@@ -55,16 +55,37 @@ describe('createRealisticSplash', () => {
     expect(sheet!.geometry.getAttribute('iPlace').getY(0)).toBeCloseTo(height);
   });
 
-  it('keeps the newest splashes when there are too many, relative to the origin', () => {
+  it('draws at most four splashes, the most prominent ones, relative to the origin', () => {
     const fx = createWaterFx();
     enter(fx, 9);
+    // 経った時間をそろえて、遠さだけで順位が決まるようにする
+    for (const s of fx.splashes) if (s.start >= 0) s.start = fx.time;
     const splash = make(fx);
     splash.draw(origin, 0, eye);
     const [sheet] = meshes(splash);
     const place = sheet!.geometry.getAttribute('iPlace');
     const xs = Array.from({ length: sheet!.geometry.instanceCount }, (_, i) => place.getX(i));
-    expect(xs.length).toBeLessThan(9);
-    expect(Math.max(...xs)).toBe(1108 - origin.x);
-    expect(Math.min(...xs)).toBe(1109 - xs.length - origin.x);
+    // 後から入ったクジラほど目から遠い
+    expect(xs.sort((a, b) => a - b)).toEqual([0, 1, 2, 3].map((id) => 1100 + id - origin.x));
+  });
+
+  it('keeps all billows of a near splash when small ones happen far away', () => {
+    const near = (extra: number) => {
+      const fx = createWaterFx();
+      enter(fx, 1);
+      fx.time += 1;
+      for (let id = 1; id <= extra; id++) {
+        const body = (y: number): Body => ({ id, x: 1100 + id * 300, y, z: -2000, vy: -2, length: 5, yaw: 0, pitch: -0.3, speed: 3 });
+        stepWaterFx(fx, [body(1)], 0.001);
+        stepWaterFx(fx, [body(-1)], 0.001);
+      }
+      fx.collars.length = 0;
+      fx.splashes[0]!.start = fx.time - 1;
+      const splash = make(fx);
+      splash.draw(origin, 0, eye);
+      const look = meshes(splash)[1]!.geometry.getAttribute('iPlace');
+      return Array.from({ length: meshes(splash)[1]!.geometry.instanceCount }, (_, i) => look.getX(i)).filter((x) => x < 1100 + 150 - origin.x).length;
+    };
+    expect(near(5)).toBe(near(0));
   });
 });
