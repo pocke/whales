@@ -529,7 +529,7 @@ function start() {
     if (resting) {
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);
-      gatherSleepers(bedtime.sleep, herd, world, player, seabed, dt);
+      gatherSleepers(bedtime.sleep, herd, surroundings, player, seabed, dt);
       wakeHerd(world, herd, floor);
       stepChorus(chorus, herd, surroundings, dt);
       relayVoices(chorus.sounds, dt);

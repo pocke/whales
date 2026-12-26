@@ -12,7 +12,7 @@ const whaleAt = (seed: number, x: number, z: number): WhaleInstance => ({
 /** 眠っている間の 1 フレーム分。company は仲間の定位置の番号 */
 function frame(others: WhaleInstance[], slots: number[]) {
   const sleep: Sleep = createSleep();
-  Object.assign(sleep, { phase: 'sleeping', settled: 1, company: new Map(slots.map((slot, i) => [others[i]!.individual, slot])) });
+  Object.assign(sleep, { phase: 'sleeping', settled: 1, company: new Map(slots.map((slot, i) => [others[i]!.individual, { slot, rest: 1 }])) });
   const own = whaleAt(1, 0, 0);
   const list = [own, ...others];
   createRestingWhales(sleep)(list, own);
@@ -20,9 +20,9 @@ function frame(others: WhaleInstance[], slots: number[]) {
 }
 
 describe('the company of a sleeping whale', () => {
-  it('fills only the places no real whale has taken', () => {
-    expect(frame([whaleAt(2, 10, 10)], [2])).toHaveLength(4);
-    expect(frame([], [])).toHaveLength(4);
+  it('draws only the whales of the simulation', () => {
+    expect(frame([whaleAt(2, 10, 10)], [2])).toHaveLength(2);
+    expect(frame([], [])).toHaveLength(1);
   });
 
   it('closes the eyes of the company, and leaves them where the simulation put them', () => {
