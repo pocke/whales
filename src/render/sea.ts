@@ -524,14 +524,9 @@ void main() {
   // 月の光は弱いので、色はそのままに明るさをそろえて帯が見えるようにする
   vec3 glint = sunColor / max(max(sunColor.r, max(sunColor.g, sunColor.b)), .35);
 #if STYLE == 1
-  // 面の傾きで照り返すと、三角の並びが梯子の形に光る。平らな海の照り返す道の中に、小さなひし形の粒を散らす
+  // 面の傾きで照り返すと三角の並びが梯子の形に光り、粒を散らすと面の中の点々に見えるので、道に入る面を丸ごと明るくする
   float road = smoothstep(.975, .999, normalize(V + sunDir).y);
-  vec2 diamond = vec2(p.x + p.y, p.x - p.y) / 4.;
-  float twinkle = hash2(ivec2(floor(diamond)) & ivec2(${PATTERN_PERIOD / 4 - 1}));
-  float spot = step(.55, fract(twinkle * 7. + time * (.25 + twinkle * .35))) * step(max(abs(fract(diamond).x - .3 - .4 * fract(twinkle * 13.)), abs(fract(diamond).y - .3 - .4 * fract(twinkle * 29.))), .28);
-  // 粒が画素より細かくなると明滅がちらつくので、ならした明るさに寄せる
-  float grainy = (1. - smoothstep(200., 900., dist)) * (1. - smoothstep(.8, 2.5, footprint));
-  color += glint * road * mix(.16, .05 + spot * .6, grainy) * unclouded;
+  color += glint * road * .2 * unclouded;
 #else
   color += glint * smoothstep(.997, .999, highlight) * .35 * unclouded;
 #endif
