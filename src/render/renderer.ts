@@ -158,7 +158,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     /** 前に呼んでから、確保の失敗やコンテキストの喪失が起きたか */
     failed: () => gl.isContextLost() || gl.getError() !== gl.NO_ERROR,
     depthMode: reversedDepthBuffer ? 'reversed' : logarithmicDepthBuffer ? 'logarithmic' : 'standard',
-    resize(width: number, height: number, pixelRatio: number) {
+    resize(width: number, height: number, pixelRatio: number, samples = 4) {
+      // サンプル数は確保し直さないと変わらない
+      if (target.samples !== samples) {
+        target.samples = samples;
+        target.dispose();
+      }
       renderer.setPixelRatio(pixelRatio);
       renderer.setSize(width, height, false);
       target.setSize(Math.floor(width * pixelRatio), Math.floor(height * pixelRatio));

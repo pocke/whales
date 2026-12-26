@@ -10,6 +10,8 @@ export interface Quality {
   detail: number;
   /** 海や画面全体の処理を、計算の少ない版で描く */
   light: boolean;
+  /** 本体の描画先の MSAA のサンプル数 */
+  samples: number;
 }
 
 /**
@@ -22,9 +24,9 @@ export type QualityLevel = 'high' | 'medium' | 'low';
 export type QualityChoice = QualityLevel | 'auto';
 
 export const QUALITY: Record<QualityLevel, Quality> = {
-  high: { scale: 1, seabed: 1, detail: 1, light: false },
-  medium: { scale: 0.8, seabed: 0.65, detail: 0.7, light: false },
-  low: { scale: 0.62, seabed: 0.4, detail: 0.4, light: true },
+  high: { scale: 1, seabed: 1, detail: 1, light: false, samples: 4 },
+  medium: { scale: 0.8, seabed: 0.65, detail: 0.7, light: false, samples: 2 },
+  low: { scale: 0.62, seabed: 0.4, detail: 0.4, light: true, samples: 2 },
 };
 
 /** 自動で動く段。解像度を先に下げる */
@@ -32,7 +34,7 @@ const STEPS: Quality[] = [
   QUALITY.high,
   { ...QUALITY.high, scale: 0.88 },
   { ...QUALITY.high, scale: 0.76 },
-  { scale: 0.68, seabed: 0.65, detail: 0.6, light: true },
+  { scale: 0.68, seabed: 0.65, detail: 0.6, light: true, samples: 2 },
   QUALITY.low,
 ];
 

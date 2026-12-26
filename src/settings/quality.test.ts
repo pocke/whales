@@ -253,3 +253,9 @@ describe('automatic quality for each style', () => {
     expect(control.current).toEqual(QUALITY.low);
   });
 });
+
+describe('MSAA', () => {
+  it('keeps four samples for the high picture and takes two below it', () => {
+    expect([QUALITY.high, QUALITY.medium, QUALITY.low].map((q) => q.samples)).toEqual([4, 2, 2]);
+  });
+});
