@@ -82,7 +82,11 @@ export function createPictureBook(
       clouds.prepare(renderer, camera);
     },
     composite: gouache ?? watercolor?.composite ?? clouds.composite,
-    release: gouache?.release,
+    release() {
+      gouache?.release();
+      watercolor?.release();
+      clouds.release?.();
+    },
     restart: clouds.restart,
     async warmUp(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
       await watercolor?.warmUp(renderer);

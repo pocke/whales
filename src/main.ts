@@ -401,7 +401,7 @@ function start() {
   let resized = false;
   const resize = () => {
     resized = true;
-    renderer.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 1.5) * quality.current.scale);
+    renderer.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 1.5) * quality.current.scale, quality.current.samples);
     document.body.dataset.quality = `${settings.values.quality} ${quality.current.scale}`;
     needsRender = true;
   };
