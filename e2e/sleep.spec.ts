@@ -25,6 +25,10 @@ const shown = (page: Page, name: string, options?: { timeout: number }) =>
 const hour = (page: Page) =>
   page.evaluate(() => (window as unknown as { whales: { world: World } }).whales.world.clock.hour);
 
+/** 押さなくても十数秒で同じ時刻に起きるので、早送りが縮んだことを見る */
+const hurried = (page: Page) =>
+  page.waitForFunction(() => ((window as unknown as { whales: { world: World } }).whales.world.clock.skip?.duration ?? 14) < 14, null, WAKE);
+
 async function swim(page: Page, url = './?debug&time=20&speed=0') {
   await page.addInitScript(() => Object.assign(Element.prototype, { requestPointerLock: undefined }));
   await page.goto(url);
@@ -47,17 +51,16 @@ test('sleeps until the morning, skipping the night even with the time stopped', 
   expect(await hour(page)).toBeCloseTo(6, 2);
 });
 
-test('wakes halfway on a key, keeping the hour reached', async ({ page }) => {
+test('hurries to the hour chosen when woken by a key', async ({ page }) => {
   await swim(page);
   await page.keyboard.press('KeyN');
   await page.locator('#sleep-hours').selectOption('6');
   await page.locator('#sleep-start').click();
   await expect.poll(() => hour(page), WAKE).toBeGreaterThan(20.5);
-  await page.keyboard.press('KeyW');
-  const woken = await hour(page);
+  await Promise.all([hurried(page), page.keyboard.press('KeyW')]);
+  await expect(page.locator('#sleep-notice')).toHaveAttribute('hidden', '');
   await shown(page, 'playing', WAKE);
-  expect(Math.abs((await hour(page)) - woken)).toBeLessThan(0.5);
-  expect(woken).toBeGreaterThan(20);
+  expect(await hour(page)).toBeCloseTo(2, 2);
 });
 
 test('opens from the button on the screen, leaves the digits to the length, and wakes on Escape', async ({ page }) => {
@@ -71,10 +74,10 @@ test('opens from the button on the screen, leaves the digits to the length, and 
   expect(await page.evaluate(() => localStorage.getItem('whales.style'))).toBeNull();
   await page.locator('#sleep-start').click();
   await shown(page, 'sleeping');
-  await page.keyboard.press('Escape');
+  await page.waitForTimeout(700);
+  await Promise.all([hurried(page), page.keyboard.press('Escape')]);
   await shown(page, 'playing', WAKE);
-  // 20 時から 20 時間の 16 時まで行かずに起きる
-  expect(Math.abs((await hour(page)) - 16)).toBeGreaterThan(1);
+  expect(await hour(page)).toBeCloseTo(16, 2);
 });
 
 test('gives up going to sleep back to the menu it was opened from', async ({ page }) => {
@@ -96,6 +99,17 @@ test('falls asleep after the rift has closed, and wakes', async ({ page }) => {
   expect(await hour(page)).toBeCloseTo(4, 2);
 });
 
+test('hurries to the hour chosen when pressed before the rift has closed', async ({ page }) => {
+  await swim(page);
+  await page.keyboard.press('2');
+  await page.keyboard.press('KeyN');
+  await page.locator('#sleep-start').click();
+  await Promise.all([hurried(page), page.keyboard.press('KeyW')]);
+  await expect(page.locator('body')).toHaveAttribute('data-rift', 'idle lowPoly');
+  await shown(page, 'playing', WAKE);
+  expect(await hour(page)).toBeCloseTo(4, 2);
+});
+
 test.describe('touch', () => {
   test.use({ viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true });
 
@@ -110,8 +124,9 @@ test.describe('touch', () => {
     await expect(page.locator('#sleep-start')).toBeInViewport({ ratio: 1 });
     await page.locator('#sleep-start').tap();
     await shown(page, 'sleeping');
-    await page.locator('canvas').first().tap();
+    await page.waitForTimeout(700);
+    await Promise.all([hurried(page), page.locator('canvas').first().tap()]);
     await shown(page, 'playing', WAKE);
-    expect(await hour(page)).toBeLessThan(23);
+    expect(await hour(page)).toBeCloseTo(4, 2);
   });
 });
