@@ -119,10 +119,27 @@ export const forwardVector = (yaw: number, pitch: number): Vec3 => ({
 /** 実際の上下の動きが向きとずれる分だけ、頭を上げ下げする */
 export const bodyPitch = (whale: WhaleState): number => {
   // 弧の間は速さを更新しないので、上下の速さとの差を傾きに足すと、飛び出した瞬間に頭が跳ね上がる
-  if (whale.leap) return whale.pitch;
-  const drift = whale.verticalSpeed - whale.speed * Math.sin(whale.pitch);
-  return clamp(whale.pitch + 0.5 * Math.atan2(drift, whale.speed), -PITCH_LIMIT, PITCH_LIMIT);
+  return whale.leap ? whale.pitch : clamp(tilted(whale, whale.pitch), -PITCH_LIMIT, PITCH_LIMIT);
 };
+
+const tilted = ({ verticalSpeed, speed }: WhaleState, pitch: number) =>
+  pitch + 0.5 * Math.atan2(verticalSpeed - speed * Math.sin(pitch), speed);
+
+/** 弧を途中で打ち切る。体の傾きと上下の速さは、打ち切る前のまま続く */
+export function cutLeap(whale: WhaleState): void {
+  if (!whale.leap) return;
+  const drawn = whale.pitch;
+  whale.leap = null;
+  // tilted は pitch について単調に増える
+  let low = drawn - Math.PI / 4;
+  let high = drawn + Math.PI / 4;
+  for (let i = 0; i < 30; i++) {
+    const middle = (low + high) / 2;
+    if (tilted(whale, middle) < drawn) low = middle;
+    else high = middle;
+  }
+  whale.pitch = low;
+}
 
 const speedRatio = (speed: number) => (speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED);
 

@@ -243,17 +243,28 @@ describe('restingPose', () => {
 });
 
 describe('falling asleep in the middle of a leap', () => {
-  it('does not snap the head up', () => {
+  const cases = [
+    { length: 30, pitch: 0.3, dash: 0, frames: 1 },
+    { length: 14, pitch: 0.7, dash: 0, frames: 1 },
+    { length: 14, pitch: 0.7, dash: 0, frames: 150 },
+    { length: 4.5, pitch: 1, dash: 1, frames: 1 },
+    { length: 30, pitch: 1, dash: 1, frames: 200 },
+  ];
+
+  it.each(cases)('snaps neither the head nor the rise and fall ($length m, pitch $pitch, dash $dash, frame $frames)', (at) => {
     const world = createWorld();
     const { whale } = world;
-    Object.assign(whale.position, { y: -25 });
-    whale.pitch = whale.targetPitch = 0.3;
-    whale.bodyLength = 30;
     const sea = () => -200;
-    while (!whale.leap) stepWhale(whale, { turn: 0, climb: 1, throttle: 0 }, 1 / 60, sea);
-    stepWhale(whale, NO_CONTROLS, 1 / 60, sea);
+    whale.position.y = -40;
+    whale.pitch = whale.targetPitch = at.pitch;
+    whale.bodyLength = at.length;
+    while (!whale.leap) stepWhale(whale, { turn: 0, climb: 1, throttle: 0, dash: at.dash }, 1 / 60, sea);
+    for (let i = 0; i < at.frames; i++) stepWhale(whale, { ...NO_CONTROLS, dash: at.dash }, 1 / 60, sea);
+    expect(whale.leap).not.toBeNull();
     const before = bodyPitch(whale);
-    restWorld(world, 'humpback', 30, sea, 1 / 60);
+    const { verticalSpeed } = whale;
+    restWorld(world, 'humpback', at.length, sea, 1 / 60);
     expect(Math.abs(bodyPitch(whale) - before)).toBeLessThan(0.06);
+    expect(Math.abs(whale.verticalSpeed - verticalSpeed)).toBeLessThan(2);
   });
 });
