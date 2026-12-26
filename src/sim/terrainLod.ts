@@ -18,7 +18,8 @@ export interface ChunkView {
   forwardZ: number;
 }
 
-export const chunkKey = ({ level, ix, iz }: ChunkId) => `${level}:${ix}:${iz}`;
+/** ix, iz が -2^20 以上 2^20 未満なら重ならない */
+export const chunkKey = ({ level, ix, iz }: ChunkId) => ((ix + 0x100000) * 0x200000 + (iz + 0x100000)) * 8 + level;
 
 /** 距離がこの範囲で、レベル level の頂点が 1 段粗い形へ連続的に変わる。end は親を分割する距離 */
 export const morphRange = (level: number, splitFactor: number) => {
@@ -42,7 +43,8 @@ export function selectChunks(view: ChunkView, splitFactor: number, ready: (id: C
     const size = chunkSize(level);
     const dx = Math.max(ix * size - view.x, 0, view.x - (ix + 1) * size);
     const dz = Math.max(iz * size - view.z, 0, view.z - (iz + 1) * size);
-    return Math.hypot(dx, dz);
+    // Math.hypot は呼ぶたびに確保するので、訪れるチャンクの数だけ呼ぶここでは使わない
+    return Math.sqrt(dx * dx + dz * dz);
   };
 
   const children = ({ level, ix, iz }: ChunkId): ChunkId[] =>
@@ -52,7 +54,7 @@ export function selectChunks(view: ChunkView, splitFactor: number, ready: (id: C
     const size = chunkSize(id.level);
     const dx = (id.ix + 0.5) * size - view.x;
     const dz = (id.iz + 0.5) * size - view.z;
-    const length = Math.hypot(dx, dz) || 1;
+    const length = Math.sqrt(dx * dx + dz * dz) || 1;
     const behind = 1 - (dx * view.forwardX + dz * view.forwardZ) / length;
     wanted.push({ id, priority: distance * (1 + behind * 0.6) - size * 2 });
   }
