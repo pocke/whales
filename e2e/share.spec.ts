@@ -92,7 +92,21 @@ test('moves to another world and stays there', async ({ page }) => {
   await open(page, './');
   await page.locator('#start').click();
   await page.keyboard.press('Escape');
-  await Promise.all([page.waitForEvent('load'), page.locator('#menu-new-world').click()]);
+  const button = page.locator('#menu-new-world');
+  const status = page.locator('#share-status');
+  const place = await button.boundingBox();
+  // ダブルクリックの 2 回目は、確認の答えにしない
+  await button.dblclick();
+  await expect(status).toHaveText('Press again to leave this world');
+  expect(await button.boundingBox()).toEqual(place);
+  // メニューを開き直したら、もう 1 回の確認から
+  await page.locator('#resume').click();
+  await page.keyboard.press('Escape');
+  await expect(status).toHaveText('');
+  await button.click();
+  await page.waitForTimeout(600);
+  expect(await page.evaluate(() => localStorage.getItem('whales.world'))).toBeNull();
+  await Promise.all([page.waitForEvent('load'), button.click()]);
   await expect(page.locator('#start')).toBeEnabled({ timeout: 120_000 });
   const chosen = await page.evaluate(() => localStorage.getItem('whales.world'));
   expect(chosen).toMatch(/^\d+$/);
