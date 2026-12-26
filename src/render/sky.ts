@@ -49,10 +49,11 @@ vec3 stars(vec3 d, float pixel) {
   float twinkle = .78 + .22 * sin(twinkleTime * (1.5 + 3. * h) + 40. * h2);
   float dist = length(offset);
 #if STYLE == 0
-  float big = step(.9, hash3(key + 73));
-  float radius = max((.0026 + .0022 * h) * (1. + big * .8), pixel * 1.1);
+  float big = step(.72, hash3(key + 73));
+  float radius = max((.0026 + .0022 * h) * (1. + big * 1.3), pixel * 1.1);
   float shape = 1. - smoothstep(radius * .45, radius, dist);
-  vec2 q = abs(offset) / (radius * 3.2);
+  // 光条はます目の端までの長さで止める
+  vec2 q = abs(offset) / min(radius * 3.2, .01);
   shape = max(shape, big * (1. - smoothstep(.2, 1., sqrt(q.x) + sqrt(q.y))) * .9);
   return mix(vec3(1., .86, .5), vec3(.85, .93, 1.), h) * shape * twinkle * (.6 + .5 * h);
 #elif STYLE == 1
@@ -73,6 +74,31 @@ vec3 stars(vec3 d, float pixel) {
   return mix(vec3(1., .82, .66), vec3(.72, .82, 1.), h) * shape * brightness * mix(1., twinkle, .6);
 #endif
 }
+
+#if STYLE == 0
+/** 手描きの風。長い尾の先が渦を巻く線を、空の決まった向きに置いてゆっくり流す */
+float curls(vec3 d, float pixel) {
+  float line = 0.;
+  for (int i = 0; i < 5; i++) {
+    float turn = float(i) * 1.33 + twinkleTime * .006;
+    float high = .09 + .07 * fract(float(i) * .618);
+    vec3 center = normalize(vec3(cos(turn), high, sin(turn)));
+    if (dot(d, center) < .96) continue;
+    vec3 right = normalize(vec3(-center.z, 0., center.x));
+    vec2 q = vec2(dot(d, right), dot(d, cross(right, center))) / (.03 + .012 * fract(float(i) * .37));
+    if (i % 2 == 1) q.x = -q.x;
+    float width = max(.055, pixel / .035);
+    float r = length(q);
+    float angle = atan(q.y, q.x) / 6.2831853 + .25;
+    float spiral = abs(fract((r / .42) - fract(angle)) - .5) * .42;
+    float coil = (1. - smoothstep(width * .5, width, spiral)) * (1. - smoothstep(.92, 1.02, r)) * step(.16, r);
+    float tail = abs(q.y + 1. - sin(q.x * 1.3) * .12 * (1. - smoothstep(-1.5, 0., q.x)));
+    float trail = (1. - smoothstep(width * .5, width, tail)) * step(q.x, 0.) * smoothstep(-4.5, -2.5, q.x);
+    line = max(line, max(coil, trail));
+  }
+  return line;
+}
+#endif
 
 /** noise3 と同じ座標で、焼いてあるノイズを引く。空の全面で何度も計算すると重いので */
 vec4 baked(vec3 p) {
@@ -221,6 +247,9 @@ void main() {
     color = mix(color, cloudFogColor * mix(.48, .82, smoothstep(.42, .72, thick)), cover * .85);
   }
   float clear = 1. - smoothstep(.1, .6, overcast);
+#if STYLE == 0
+  if (clear > 0. && d.y < .3) color = mix(color, color * 1.25 + .12, curls(d, pixel) * clear * (1. - .8 * night));
+#endif
   if (night > 0.) {
     vec3 s = starRotation * d;
     float visible = night * night * smoothstep(.02, .22, d.y) * clear;
