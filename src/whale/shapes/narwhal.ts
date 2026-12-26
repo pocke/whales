@@ -10,6 +10,7 @@ export const NARWHAL_FEATURES: Features = {
 export function narwhalShape(sex: 'male' | 'female'): Shape {
   return {
     length: sex === 'male' ? 4.6 : 4,
+    nearCells: 224,
     nose: 0.012,
     body: [
       [0.012, 0.014, -0.031, 0.025],
@@ -59,9 +60,9 @@ export function narwhalShape(sex: 'male' | 'female'): Shape {
           [0, 0.035, -0.028, 0.01],
           [0.16, 0.022, -0.072, 0.008],
           [0.45, -0.008, -0.094, 0.006, 0.002],
-          [0.72, -0.022, -0.095, 0.0045, 0.008],
-          [0.9, -0.03, -0.086, 0.0038, 0.018],
-          [1, -0.042, -0.064, 0.003, 0.028],
+          [0.72, -0.022, -0.095, 0.0065, 0.008],
+          [0.9, -0.03, -0.086, 0.006, 0.018],
+          [1, -0.042, -0.064, 0.0058, 0.028],
         ],
         blend: 0.012,
         mirrored: true,

@@ -143,6 +143,42 @@ describe('breaching', () => {
     expect(whale.yaw).toBeGreaterThan(0.5);
   });
 
+  it('does not leap into a cliff right ahead', () => {
+    const takeoff = aimed(-30, 0.8, 24);
+    while (!takeoff.leap) stepWhale(takeoff, NO_CONTROLS, 1 / 60, sea);
+    for (let gap = 0; gap <= 60; gap += 5) {
+      const edge = takeoff.position.x + gap;
+      const cliff = (x: number) => (x > edge ? 60 : -40);
+      const whale = aimed(-30, 0.8, 24);
+      let deepest = 0;
+      for (let t = 0; t < 8; t += 1 / 60) {
+        stepWhale(whale, NO_CONTROLS, 1 / 60, cliff);
+        deepest = Math.max(deepest, cliff(whale.position.x) - whale.position.y);
+      }
+      expect(deepest, `cliff ${gap}m ahead`).toBeLessThanOrEqual(0);
+    }
+  });
+
+  it.each([
+    ['a low beach', 3, NO_CONTROLS, 14],
+    ['a low beach with a long body', 1, NO_CONTROLS, 26],
+    ['a shore while climbing', 3, { turn: 0, climb: 1, throttle: 0 }, 14],
+  ] as const)('still leaps towards %s', (_, height, controls, length) => {
+    const jumper = () => Object.assign(aimed(-30, 0.8, 24), { bodyLength: length });
+    const takeoff = jumper();
+    while (!takeoff.leap) stepWhale(takeoff, controls, 1 / 60, sea);
+    for (const gap of [15, 30, 60]) {
+      const edge = takeoff.position.x + gap;
+      const whale = jumper();
+      let leapt = false;
+      for (let t = 0; t < 8; t += 1 / 60) {
+        stepWhale(whale, controls, 1 / 60, (x) => (x > edge ? height : -40));
+        leapt ||= whale.leap !== null;
+      }
+      expect(leapt, `${height}m land ${gap}m ahead`).toBe(true);
+    }
+  });
+
   it('jumps higher with a longer body', () => {
     const top = (length: number) => {
       const whale = aimed(-30, 0.8, 24);

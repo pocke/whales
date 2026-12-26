@@ -4,6 +4,7 @@ import type { Herd } from '../sim/herd';
 import { smoothstep } from '../sim/math';
 import { SEA_LEVEL } from '../sim/terrain';
 import { moonPhase, skimStrength, TRAIL_LIFE } from '../sim/nightSky';
+import { lowPolyLight } from '../sim/lowPolyLight';
 import { overcastAt, rainAt, rainbowStrength, weatherLight } from '../sim/weather';
 import { CELESTIAL_POLE, daylight, starAngle } from '../sim/timeLight';
 import { cloudDensityAt, type World } from '../sim/world';
@@ -37,7 +38,7 @@ vec3 stars(vec3 d, float pixel) {
   vec3 a = abs(d);
   int face = a.x > a.y && a.x > a.z ? 0 : a.y > a.z ? 1 : 2;
   vec3 v = face == 0 ? d.yzx : face == 1 ? d.zxy : d;
-  float cells = STYLE == 3 ? 110. : STYLE == 2 ? 36. : 48.;
+  float cells = STYLE == 3 ? 110. : STYLE == 2 ? 36. : STYLE == 1 ? 30. : 48.;
   vec2 p = (v.xy / abs(v.z) * .5 + .5) * cells;
   ivec2 cell = ivec2(floor(p));
   ivec3 key = ivec3(cell, face * 2 + (v.z > 0. ? 1 : 0));
@@ -57,7 +58,7 @@ vec3 stars(vec3 d, float pixel) {
   shape = max(shape, big * (1. - smoothstep(.2, 1., sqrt(q.x) + sqrt(q.y))) * .9);
   return mix(vec3(1., .86, .5), vec3(.85, .93, 1.), h) * shape * twinkle * (.6 + .5 * h);
 #elif STYLE == 1
-  float radius = max(.0034 + .003 * h * h, pixel * 1.4);
+  float radius = max(.005 + .007 * h * h, pixel * 1.4);
   vec2 q = abs(offset);
   float shape = 1. - smoothstep(radius - pixel, radius, q.x + q.y);
   return mix(vec3(1., .9, .62), vec3(.75, .9, 1.), step(.5, h2)) * shape * twinkle * (.6 + .5 * h);
@@ -221,6 +222,36 @@ vec3 auroraLight(vec3 d) {
   return sum * reach * aurora.z * (STYLE == 3 ? .13 : .22);
 }
 
+#if STYLE == 1
+/** 方角と高さの升目を半分ずつずらした三角形で、d を含む面の中心の向き */
+vec3 skyFacet(vec3 d, out float shade) {
+  const float columns = 22., rows = .15;
+  vec2 q = vec2((atan(d.z, d.x) * ${1 / (2 * Math.PI)} + .5) * columns, asin(clamp(d.y, -1., 1.)) / rows);
+  // 列の境目ごとに高さをずらして、面の大きさと帯の縁を不揃いにする
+  float c = floor(q.x);
+  q.y += mix(hash2(ivec2(int(mod(c, columns)), 0)), hash2(ivec2(int(mod(c + 1., columns)), 0)), fract(q.x)) * .7 - .35;
+  int row = int(floor(q.y));
+  float shift = .5 * float(row & 1);
+  float y = fract(q.y), x = fract(q.x - shift);
+  float i = floor(q.x - shift);
+  vec2 center;
+  int part;
+  if (x >= y * .5 && x <= 1. - y * .5) {
+    center = vec2(.5, 1. / 3.);
+    part = 0;
+  } else {
+    part = x < .5 ? -1 : 1;
+    center = vec2(x < .5 ? 0. : 1., 2. / 3.);
+  }
+  float column = mod(i + shift + center.x, columns);
+  // 三角の向きで空の色が段違いにならないように、色を読む高さは帯の中央へ寄せる
+  float elevation = (float(row) + .5 + (center.y - .5) * .4) * rows;
+  float azimuth = (column / columns - .5) * ${2 * Math.PI};
+  shade = hash2(ivec2(int(column * 2. + .5), row * 3 + part));
+  return vec3(cos(elevation) * cos(azimuth), sin(elevation), cos(elevation) * sin(azimuth));
+}
+#endif
+
 void main() {
   vec3 d = normalize(vDir);
   if (underwaterRay(d)) {
@@ -232,12 +263,22 @@ void main() {
     return;
   }
   float pixel = length(fwidth(d)) * .7;
+#if STYLE == 1
+  float shade;
+  vec3 facet = skyFacet(d, shade);
+  vec3 color = skyColor(facet) * (.91 + .18 * shade);
+#else
   vec3 color = skyColor(d);
+#endif
   float horizon = smoothstep(-.005, .012, d.y);
 
   if (overcast > 0.) {
     // 雲の模型だけでは空が埋まらないので、奥に一面の雲を敷く。風の向きにゆっくり流れる
+#if STYLE == 1
+    vec2 deck = facet.xz / (abs(facet.y) + .16);
+#else
     vec2 deck = d.xz / (abs(d.y) + .16);
+#endif
     vec3 at = vec3(deck * 1.3 - deckDrift, 4.);
     float thick = baked(at).r * .65 + baked(at * 3.1).g * .35;
 #if STYLE == 1
@@ -267,6 +308,14 @@ void main() {
   float toSun = dot(d, trueSun);
 #if STYLE == 3
   color += sunDiscColor * smoothstep(.99995, .99998, toSun) * 30. * horizon * (1. - sunVeil);
+#elif STYLE == 1
+  // 太陽は、明るさの違う 2 枚重ねの六角形
+  vec3 side = normalize(cross(trueSun, vec3(0., 1., 0.)));
+  vec2 at = vec2(dot(d, side), dot(d, cross(side, trueSun))) / .045;
+  vec2 a = abs(at);
+  float hex = max(a.x * .866 + a.y * .5, a.y);
+  float disc = step(0., toSun) * (1. - smoothstep(1. - pixel / .045, 1., hex));
+  color += sunDiscColor * disc * (hex < .6 ? 1.6 : 1.) * horizon * (1. - sunVeil);
 #else
   color += sunDiscColor * smoothstep(.9993, .9994, toSun) * 1.2 * horizon * (1. - sunVeil);
 #endif
@@ -428,7 +477,8 @@ export function createSky(lighting: Lighting, style: StyleId) {
       const { weather, sky: night } = world;
       const altitude = camera.position.y;
       const overcast = overcastAt(weather.overcast, altitude);
-      const light = weatherLight(daylight(hour, realistic), overcast);
+      const clearLight = daylight(hour, realistic);
+      const light = weatherLight(style === 'lowPoly' ? lowPolyLight(clearLight) : clearLight, overcast);
       applyDaylight(lighting, light);
       const raining = rainAt(weather.rain, altitude);
       lighting.fogParams.value.x = fogBase * (1 + (realistic ? 2.2 : 1.2) * raining);

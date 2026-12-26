@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PATTERN_PERIOD } from '../sim/terrainWaves';
+import { WAVE_READS } from './realisticSea';
+import realistic from './realisticSea.ts?raw';
 import source from './sea.ts?raw';
 
 /** 回転させて繰り返し模様を読んでいる所の、行列と繰り返しの幅 */
@@ -9,12 +11,37 @@ function turnedReads() {
     matrix: numbers(m[1]!),
     period: numbers(m[2]!.replace(/^vec2\(|\)$/g, '')),
   }));
-  const ripples = [...source.matchAll(/turned\(p, ([\d.]+), vec2\([^()]+\), mat2\(([^()]+)\)\)/g)].map((m) => ({
-    matrix: numbers(m[2]!),
-    period: [2 * Number(m[1])],
-  }));
-  return [...inline, ...ripples];
+  const tiles = Object.values(WAVE_READS).map(({ turn, scale }) => ({ matrix: [...turn], period: [scale] }));
+  return [...inline, ...tiles];
 }
+
+/** `#if STYLE ...` の分岐を解いて、その画風でコンパイルされる行を返す。STYLE 以外の条件は残す */
+function compiledFor(style: number) {
+  const stack: { active: boolean; done: boolean }[] = [];
+  const out: string[] = [];
+  for (const line of source.split('\n')) {
+    const [, directive, condition = ''] = line.match(/^\s*#(if|elif|else|endif)\b\s*(.*)$/) ?? [];
+    const holds = () => (/\bSTYLE\b/.test(condition) ? Boolean(new Function('STYLE', `return ${condition}`)(style)) : true);
+    const top = stack.at(-1);
+    if (directive === 'if') {
+      const active = holds();
+      stack.push({ active, done: active });
+    } else if (directive === 'elif') {
+      top!.active = !top!.done && holds();
+      top!.done ||= top!.active;
+    } else if (directive === 'else') top!.active = !top!.done;
+    else if (directive === 'endif') stack.pop();
+    else if (stack.every((branch) => branch.active)) out.push(line);
+  }
+  return out.join('\n');
+}
+
+describe('sea highlight', () => {
+  it('is left to realisticSurface in the realistic style', () => {
+    expect(compiledFor(2)).toContain('smoothstep(.997, .999, highlight)');
+    expect(compiledFor(3)).not.toContain('highlight');
+  });
+});
 
 describe('sea patterns', () => {
   it('do not move when the origin is shifted by the pattern period', () => {
@@ -28,5 +55,11 @@ describe('sea patterns', () => {
         expect((y * PATTERN_PERIOD) / v!).toSatisfy(Number.isInteger);
       }
     }
+  });
+
+  it('keep the foam of the realistic sea in place too', () => {
+    const periods = [...realistic.matchAll(/ \/ vec2\(([\d.]+), ([\d.]+)\)/g)].flatMap((m) => [Number(m[1]), Number(m[2])]);
+    expect(periods.length).toBeGreaterThanOrEqual(6);
+    for (const period of periods) expect(PATTERN_PERIOD % period).toBe(0);
   });
 });

@@ -40,6 +40,7 @@ export function createLighting(style: StyleId = 'pictureBook') {
     echoAim: { value: new THREE.Vector4() },
     waterLevel: { value: 0 },
     waterTime: { value: 0 },
+    waveReach: { value: 0.65 },
     causticMap: { value: causticTexture() },
     ...createSeaSplash(style),
     /** 水から出て濡れている体。xyz: 中心, w: 体長 */

@@ -1,4 +1,5 @@
 import { emptyGeometry, loftShape, type Geometry } from './loft';
+import { buildLowPolyMesh } from './lowPolyMesh';
 import { shapeField, type Shape } from './shape';
 import { shapeOf, type SpeciesId } from './species';
 import { surfaceNets, type MeshData } from './surfaceNets';
@@ -10,6 +11,8 @@ export type Lod = (typeof LODS)[number];
 export interface WhaleMeshData extends MeshData {
   /** 頂点ごとに [胸びれ, 尾びれ, 背びれ, 牙] の重み */
   fins: Float32Array;
+  /** 頂点ごとの塗り分け (lowPolyMesh.ts の PAINT)。ローポリのメッシュだけが持つ */
+  paint?: Float32Array;
 }
 
 /** sdf は格子の間隔、loft は面の大きさを体長で割った値 */
@@ -17,7 +20,6 @@ const DETAIL = {
   near: { method: 'sdf', size: 1 / 190, tusk: [12, 140] },
   mid: { method: 'sdf', size: 1 / 70, tusk: [8, 60] },
   far: { method: 'loft', size: 1 / 13, tusk: [4, 4] },
-  lowPoly: { method: 'loft', size: 1 / 36, tusk: [6, 48] },
 } as const;
 
 function normalsOf(positions: number[], indices: number[]) {
@@ -81,6 +83,7 @@ const join = (a: WhaleMeshData, b: WhaleMeshData): WhaleMeshData => {
 };
 
 export function buildWhaleMesh(species: SpeciesId, variant: string, lod: Lod): WhaleMeshData {
+  if (lod === 'lowPoly') return buildLowPolyMesh(species, variant);
   const shape = shapeOf(species, variant);
   const detail = DETAIL[lod];
   const size = (lod === 'near' && shape.nearCells ? 1 / shape.nearCells : detail.size) * shape.length;

@@ -126,6 +126,22 @@ describe('createWhaleView', () => {
     expect(asked.every((key) => key.endsWith(' far'))).toBe(true);
   });
 
+  // 画風を切り替えた先は far を頼まないので、先読みが無いとローポリのメッシュで代わりに描く
+  it('preloads the far meshes too when the game starts in the low poly style', () => {
+    const asked: string[] = [];
+    const meshes: WhaleMeshes = {
+      get: (species, variant, lod) => {
+        asked.push(`${species} ${variant} ${lod}`);
+        return undefined;
+      },
+      load: () => Promise.reject(new Error()),
+      onLoad: () => {},
+    };
+    createWhaleView(lighting(), 'lowPoly', meshes).preload();
+    expect(asked.filter((key) => key.endsWith(' far'))).toHaveLength(7);
+    expect(asked.filter((key) => key.endsWith(' lowPoly'))).toHaveLength(7);
+  });
+
   it('has a material ready to compile for every species and variant before any whale is drawn', () => {
     const view = createWhaleView(lighting(), 'pictureBook', loadedMeshes());
     const targets = view.warmUpTargets().children as THREE.Mesh[];

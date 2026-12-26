@@ -250,3 +250,7 @@ export function riftOpenness(rift: Rift): number {
   if (rift.phase === 'opening') return smoothstep(rift.time / OPEN_SECONDS);
   return rift.phase === 'diving' ? 1 : 0;
 }
+
+/** いま画面に style の画風が見えるか。裂け目が開いている間は、奥の画風も見える */
+export const isDrawn = (rift: Rift, style: StyleId) =>
+  rift.style === style || ((rift.phase === 'opening' || rift.phase === 'diving') && rift.next === style);

@@ -61,6 +61,19 @@ test('shares a link which starts at the same view and leaves the saved settings 
   expect(kept).toEqual(saved);
 });
 
+test('keeps what was changed in a shared view over a reload', async ({ page }) => {
+  await open(page, './?s=1.5.0.420.0.0.720.0.orca.7');
+  await page.locator('#title-select').click();
+  await page.locator('[data-species="blue"]').click();
+  await expect(page.locator('body')).toHaveAttribute('data-whale', /^blue /);
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('whales.whale')!));
+  expect(saved).toEqual({ species: 'blue', seed: 1 });
+  expect(new URL(page.url()).searchParams.toString()).toBe('world=5');
+  await page.reload();
+  await expect(page.locator('#start')).toBeEnabled({ timeout: 120_000 });
+  await expect(page.locator('body')).toHaveAttribute('data-whale', /^blue /);
+});
+
 test('flies through a rift opened on the title of a shared view', async ({ page }) => {
   await open(page, './?debug&s=1.1.0.420.0.0.720.0.humpback.1');
   await page.keyboard.press('2');
@@ -79,7 +92,21 @@ test('moves to another world and stays there', async ({ page }) => {
   await open(page, './');
   await page.locator('#start').click();
   await page.keyboard.press('Escape');
-  await Promise.all([page.waitForEvent('load'), page.locator('#menu-new-world').click()]);
+  const button = page.locator('#menu-new-world');
+  const status = page.locator('#share-status');
+  const place = await button.boundingBox();
+  // ダブルクリックの 2 回目は、確認の答えにしない
+  await button.dblclick();
+  await expect(status).toHaveText('Press again to leave this world');
+  expect(await button.boundingBox()).toEqual(place);
+  // メニューを開き直したら、もう 1 回の確認から
+  await page.locator('#resume').click();
+  await page.keyboard.press('Escape');
+  await expect(status).toHaveText('');
+  await button.click();
+  await page.waitForTimeout(600);
+  expect(await page.evaluate(() => localStorage.getItem('whales.world'))).toBeNull();
+  await Promise.all([page.waitForEvent('load'), button.click()]);
   await expect(page.locator('#start')).toBeEnabled({ timeout: 120_000 });
   const chosen = await page.evaluate(() => localStorage.getItem('whales.world'));
   expect(chosen).toMatch(/^\d+$/);

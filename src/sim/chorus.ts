@@ -87,6 +87,8 @@ export interface Chorus {
   calling: WeakMap<Npc, number>;
   playerCallEnd: number;
   playerSongEnd: number;
+  /** 音を消している間は、歌が聞こえないので声を塞がない */
+  muted: boolean;
   /** プレイヤーを迎えたことを知らせ済みの群れ */
   greeted: WeakSet<Pod>;
   turns: WeakMap<Pod, number>;
@@ -111,6 +113,7 @@ export const createChorus = (seed: number): Chorus => ({
   calling: new WeakMap(),
   playerCallEnd: 0,
   playerSongEnd: 0,
+  muted: false,
   greeted: new WeakSet(),
   turns: new WeakMap(),
   random: createRandom(seed),
@@ -130,6 +133,12 @@ const isCalling = (chorus: Chorus, herd: Herd, npc: Npc) => herd.time < (chorus.
 /** ゲームの外にいる間も歌は鳴り進むので、その秒数ぶん早く歌い終える */
 export function passSong(chorus: Chorus, seconds: number): void {
   chorus.playerSongEnd -= seconds;
+}
+
+/** 音を消すと鳴りかけの歌も止まるので、歌い終えた扱いにする */
+export function muteChorus(chorus: Chorus, muted: boolean): void {
+  chorus.muted = muted;
+  if (muted) chorus.playerSongEnd = 0;
 }
 
 /** クジラを選び直したら、次のクジラはすぐ鳴ける */
@@ -207,7 +216,7 @@ export function singOut(chorus: Chorus, herd: Herd, around: Surroundings, seed: 
   chorus.nextPlayerSong = herd.time + PLAYER_SONG_INTERVAL;
   const { player } = around;
   const variation = chorus.songs++;
-  chorus.playerSongEnd = voiceEnd(herd, 'humpback', 'song', seed, variation);
+  chorus.playerSongEnd = chorus.muted ? 0 : voiceEnd(herd, 'humpback', 'song', seed, variation);
   chorus.sounds.push({ species: 'humpback', kind: 'song', position: copy(player), seed, follow: player, variation });
   addRing(chorus, 'call', herd.time, player, player.length, player);
   const heard = herd.pods
@@ -221,12 +230,24 @@ export function singOut(chorus: Chorus, herd: Herd, around: Surroundings, seed: 
   return true;
 }
 
+/** プレイヤーへの返事の輪と方向の弧を出し、同じ種なら群れを呼び寄せる */
+function respond(chorus: Chorus, herd: Herd, around: Surroundings, { pod, greeting }: Pending, npc: Npc): void {
+  const { player } = around;
+  addRing(chorus, 'reply', herd.time, npc.position, npc.individual.length, npc.position);
+  const bearing = Math.atan2(npc.position.z - player.z, npc.position.x - player.x);
+  addRing(chorus, 'toward', herd.time, player, player.length, player, bearing);
+  if (!greeting && pod.species === player.species) pod.drawnUntil = herd.time + DRAWN_SECONDS;
+}
+
 function utter(chorus: Chorus, herd: Herd, around: Surroundings, pending: Pending): void {
   const { pod, toPlayer, kind, greeting } = pending;
   const free = (whale: Npc) => !isSinging(chorus, herd, whale) && (kind !== 'song' || !isCalling(chorus, herd, whale));
   const npc = free(pending.npc) ? pending.npc : pod.whales.find(free);
-  if (!npc) return;
-  const { player } = around;
+  if (!npc) {
+    // 歌っている最中は声を返さないので、輪と方向の弧、同じ種の群れの呼び寄せだけをする
+    if (toPlayer && kind === 'reply' && !greeting) respond(chorus, herd, around, pending, pending.npc);
+    return;
+  }
   const sound: Sound = { species: pod.species, kind, position: copy(npc.position), seed: voiceSeed(npc), follow: npc.position };
   if (kind === 'song') {
     sound.variation = chorus.songs++;
@@ -235,11 +256,8 @@ function utter(chorus: Chorus, herd: Herd, around: Surroundings, pending: Pendin
     chorus.calling.set(npc, voiceEnd(herd, pod.species, kind, sound.seed));
   }
   chorus.sounds.push(sound);
-  addRing(chorus, toPlayer ? 'reply' : 'distant', herd.time, npc.position, npc.individual.length, npc.position);
-  if (!toPlayer) return;
-  const bearing = Math.atan2(npc.position.z - player.z, npc.position.x - player.x);
-  addRing(chorus, 'toward', herd.time, player, player.length, player, bearing);
-  if (!greeting && pod.species === player.species) pod.drawnUntil = herd.time + DRAWN_SECONDS;
+  if (toPlayer) respond(chorus, herd, around, pending, npc);
+  else addRing(chorus, 'distant', herd.time, npc.position, npc.individual.length, npc.position);
 }
 
 function sing(chorus: Chorus, herd: Herd, npc: Npc): void {

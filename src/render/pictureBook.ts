@@ -50,7 +50,7 @@ export function createPictureBook(
   const spouts = createSpouts(lighting, style);
   const rings = createRings(lighting, style);
   const fx = createAbilityFx(lighting, style, abilities);
-  const terrain = createTerrainView(lighting, style, terrainSource);
+  const terrain = createTerrainView(lighting, style, terrainSource, quality);
   const sky = createSky(lighting, style);
   const clouds = createClouds(lighting, style, sky.overlay);
   const underwater = createUnderwater(lighting, style, water.items, () => quality().seabed);
@@ -76,6 +76,7 @@ export function createPictureBook(
     settleFrames: clouds.settleFrames,
     prepare(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
       sky.prepare(renderer, camera);
+      terrain.prepare(renderer);
       clouds.prepare(renderer, camera);
     },
     composite: gouache ?? watercolor?.composite ?? clouds.composite,
@@ -96,6 +97,7 @@ export function createPictureBook(
           fx.warmUpTarget(),
           ...underwater.warmUpTargets(),
           ...sky.warmUpTargets(),
+          ...terrain.warmUpTargets(),
         ),
     preload: () => whales.preload(),
     update(state: World, herd: Herd, camera: THREE.Camera) {
@@ -118,11 +120,12 @@ export function createPictureBook(
       rest(list, own);
       whales.draw(list, camera.position, camera);
       spouts.draw(herd.spouts, herd.time, state.origin);
+      // 波の高さは地形の更新で画風ごとに切り替わるので、水面を見る splash と underwater より先に呼ぶ
+      terrain.update(state);
       splash.draw(state.origin, state.time, camera.position);
       creatures.draw(state.origin, state.time, camera.position);
       underwater.update(state, camera);
       rings.draw(hidesPlayer() ? ringsWithoutPlayer(chorus.rings) : chorus.rings, herd.time, state.origin, camera.position);
-      terrain.update(state);
       sky.update(state, herd);
       clouds.update(state);
       watercolor?.update(state);
