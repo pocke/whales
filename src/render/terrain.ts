@@ -49,7 +49,8 @@ vec2 coarseNormalAt(ivec2 t, int layer, float size, vec2 baked) {
 #if STYLE == 1
 /**
  * 陸は格子の間隔が step の三角形を 1 枚の平らな面にする。海の底は、上に置く物がずれないように元の高さのまま。
- * 面が大きいと尾根で本当の地面より高くなり、地面に沿って泳ぐクジラが潜るので、陸は少し低くする
+ * 面が大きいと谷や斜面で本当の地面より高くなり、地面に沿って泳ぐクジラやカメラが潜る。
+ * 持ち上げる量を抑え、陸を少し低くする
  */
 float faceted(ivec2 t, int layer, int step) {
   float h = heightAt(t, layer);
@@ -62,7 +63,7 @@ float faceted(ivec2 t, int layer, int step) {
       e1 = low + ivec2(0, step);
     }
     float flatHeight = (heightAt(e0, layer) + heightAt(e1, layer)) * .5;
-    h = mix(h, flatHeight, smoothstep(2., 30., flatHeight));
+    h = mix(h, min(flatHeight, h + 4.), smoothstep(2., 30., flatHeight));
   }
   return h - clamp(h * .5, 0., 10.);
 }
@@ -84,7 +85,12 @@ void main() {
   // 1 段粗いチャンクの格子に無い頂点は、粗い方の辺の上へ高さを寄せる
   int parentStep = 2 * meshStride[level + 1];
   ivec2 r = t % parentStep;
+#if STYLE == 1
+  // 粗い格子にある頂点も、親は面をまとめて高さを変えるので、同じように寄せる
+  if (k > 0.) {
+#else
   if (k > 0. && (r.x != 0 || r.y != 0)) {
+#endif
     ivec2 low = t - r;
     ivec2 e0 = low, e1 = low + parentStep * ivec2(min(r.x, 1), min(r.y, 1));
     if (r.x != 0 && r.y != 0) {
@@ -173,7 +179,9 @@ void main() {
     texel = mix(texel, textureLod(heightMap, vec3((coarse + .5) / ${SAMPLES}., float(vLayer)), 0.), morph);
   }
   p = faceAt.xz + patternOffset;
+  vec2 coarseP = morph > 0. ? vWorld.xz + (faceCenter(vStride * 4.) - vTexel) * vSpacing + patternOffset : p;
   float h = texel.r;
+  faceAt.y = h;
   float moisture = texel.a;
 #else
   vec4 texel = texture(heightMap, vec3((vTexel + .5) / ${SAMPLES}., float(vLayer)));
@@ -188,7 +196,7 @@ void main() {
 #endif
 
 #if STYLE == 1
-  float nz = textureLod(detailMap, p / 2048., 0.).r;
+  float nz = mix(textureLod(detailMap, p / 2048., 0.).r, textureLod(detailMap, coarseP / 2048., 0.).r, morph);
 #else
   float nz = texture(detailMap, p / 2048.).r;
 #endif
@@ -244,14 +252,17 @@ void main() {
   l = max(l, 0.);
 #endif
 #if STYLE == 1
-  // 同じ向きの面が並んでも 1 枚ずつ見分けられるように、面ごとに明るさを少し変える
   // 光に色が付く時刻は、地の色を明るさだけに寄せて光と影の色を出す
   float tinted = smoothstep(.45, .75, 1. - min(sunColor.r, min(sunColor.g, sunColor.b)) / max(max(sunColor.r, max(sunColor.g, sunColor.b)), 1e-4));
   color = mix(color, vec3(dot(color, vec3(.3, .55, .15))) * 1.25, tinted * .8);
   // 夜の陸は空の藍と分かれる、暗い青緑にする
   float moonlit = smoothstep(1.5, 2.5, sunColor.b / max(sunColor.r, 1e-4));
   color *= mix(vec3(1.), vec3(.45, 1.5, .5), moonlit);
-  color *= .91 + .18 * hash2(ivec2(floor(p * .25)) & ivec2(${PATTERN_PERIOD / 4 - 1}));
+  // 同じ向きの面が並んでも 1 枚ずつ見分けられるように、面ごとに明るさを少し変える
+  float shade = mix(
+    hash2(ivec2(floor(p * .25)) & ivec2(${PATTERN_PERIOD / 4 - 1})),
+    hash2(ivec2(floor(coarseP * .25)) & ivec2(${PATTERN_PERIOD / 4 - 1})), morph);
+  color *= .91 + .18 * shade;
 #endif
 #if STYLE == 1
   float lit = 1. - cloudShadow(faceAt);
@@ -274,7 +285,11 @@ void main() {
 #endif
   color *= sunColor * l * lit * (STYLE == 3 ? 1. : .85) + ambientColor * (.55 + .45 * shadingNormal.y);
   color *= 1. + glimmer * 2.2 * clamp(shadingNormal.y, 0., 1.);
+#if STYLE == 1
+  vec3 hazy = applyFog(color, faceAt);
+#else
   vec3 hazy = applyFog(color, vWorld);
+#endif
 #if STYLE == 1
   // もやは面どうしの明るさの差も消すので、もやの後にも平らな地面との差を掛ける
   hazy *= 1. + clamp(dot(shadingNormal, sunDir) - sunDir.y, -.6, .3) * .28 * lit * smoothstep(1500., 7000., dist);
