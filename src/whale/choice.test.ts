@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createSelector, loadChoice, saveChoice } from './choice';
+import { createSelector, loadChoice, pickOwn, saveChoice } from './choice';
 
 function memory(initial: string | null = null) {
   let value = initial;
@@ -88,5 +88,25 @@ describe('createSelector', () => {
     await settle();
     expect(state).toHaveBeenLastCalledWith('failed');
     expect(shown).not.toHaveBeenCalled();
+  });
+});
+
+describe('pickOwn', () => {
+  const shown = { species: 'orca', seed: 7 } as const;
+
+  it('keeps the own individual when only the species of a borrowed whale is changed', () => {
+    expect(pickOwn({ species: 'blue', seed: 7 }, shown, 3)).toEqual({ species: 'blue', seed: 3 });
+  });
+
+  it('takes the individual which the player asked for', () => {
+    expect(pickOwn({ species: 'orca', seed: 8 }, shown, 3)).toEqual({ species: 'orca', seed: 8 });
+  });
+
+  it('chooses nothing when the borrowed whale itself is picked again', () => {
+    expect(pickOwn(shown, shown, 3)).toBeNull();
+  });
+
+  it('takes everything as asked for a whale of the player', () => {
+    expect(pickOwn({ species: 'blue', seed: 7 }, shown, null)).toEqual({ species: 'blue', seed: 7 });
   });
 });

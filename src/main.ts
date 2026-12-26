@@ -46,7 +46,7 @@ import { createDebugPanel } from './ui/debug';
 import { loadDrawInterval, parseOptions } from './ui/debugOptions';
 import { INITIAL_SCREEN, isMuffled, nextScreen, type ScreenEvent } from './ui/screen';
 import { createUi } from './ui/ui';
-import { createSelector, loadChoice, saveChoice, type Choice } from './whale/choice';
+import { createSelector, loadChoice, pickOwn, saveChoice, type Choice } from './whale/choice';
 import { individualOf, type Individual } from './whale/individual';
 import { createWhaleMeshes } from './whale/loadMesh';
 import { SPECIES } from './whale/species';
@@ -79,6 +79,8 @@ addEventListener('keydown', (event) => {
   if (next && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) requestStyle(next);
 });
 let choice = shared ? { species: shared.species, seed: shared.seed } : loadChoice(storage, query);
+/** 送り主の個体を借りている間の、自分の個体のシード */
+let ownSeed = shared ? loadChoice(storage, query).seed : null;
 let player = individualOf(choice.species, choice.seed);
 const floor = (x: number, z: number) => Math.max(SEA_LEVEL, terrain.height(x, z));
 placeAt(world, shared ? sceneStart(shared, terrain) : overrideStart(findStart(terrain), options, floor));
@@ -220,7 +222,10 @@ createSharing(storage, () => sceneOf(world, terrainSeed, shownStyle, choice));
 /** 共有された景色は、泳ぎ始めるまでそのままにする */
 let held = shared !== null;
 
-const chooseWhale = (next: Choice) => {
+const chooseWhale = (picked: Choice) => {
+  const next = pickOwn(picked, choice, ownSeed);
+  if (!next) return;
+  ownSeed = null;
   if (next.species !== choice.species || next.seed !== choice.seed) {
     relayVoices.silence(surroundings.player);
     hush(chorus);
