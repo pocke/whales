@@ -49,9 +49,9 @@ export function createPictureBook(
   swimmers: () => readonly SwapMember[] | null = () => null,
 ) {
   const scene = new THREE.Scene();
-  const gouache = style === 'pictureBook' ? createGouache(quality) : null;
   const clip = createRiftClip();
   const lighting = { ...createLighting(style), ...clip };
+  const gouache = style === 'pictureBook' ? createGouache(quality, lighting.waterLevel) : null;
   const whales = createWhaleView(lighting, style, meshes);
   const spouts = createSpouts(lighting, style);
   const rings = createRings(lighting, style);
@@ -159,7 +159,8 @@ export function createPictureBook(
       forest.update(state, camera, bodies);
       sky.update(state, herd);
       clouds.update(state);
-      watercolor?.update(state);
+      watercolor?.update(state, list, own);
+      gouache?.update(state, list, own);
     },
   };
 }
