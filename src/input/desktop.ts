@@ -4,9 +4,10 @@ import type { PlayerInput } from '../sim/input';
 /** [正の向きのキー, 負の向きのキー] */
 const BINDINGS: Record<keyof Controls, readonly [readonly string[], readonly string[]]> = {
   turn: [['KeyD'], ['KeyA']],
-  climb: [['KeyQ'], ['ShiftLeft', 'ShiftRight']],
+  climb: [['Space'], ['KeyC']],
   throttle: [['KeyW'], ['KeyS']],
-  dash: [['Space'], []],
+  // Windows は右の Shift を 8 秒押し続けると「フィルターキー」の確認を出すので、左だけにする
+  dash: [['ShiftLeft'], []],
 };
 
 export class KeyState {
@@ -76,7 +77,7 @@ export function createDesktopInput(canvas: HTMLCanvasElement, actions: InputActi
     if (event.code === 'Space') {
       event.preventDefault();
       spaceHeldInPlay = true;
-      // ボタンにフォーカスがあるときの Space は、そのボタンへの操作のつもりかもしれないのでダッシュしない
+      // ボタンにフォーカスがあるときの Space は、そのボタンへの操作のつもりかもしれないので上昇しない
       if ((event.target as Element | null)?.closest?.('button')) return;
     }
     keys.press(event.code);
@@ -88,6 +89,8 @@ export function createDesktopInput(canvas: HTMLCanvasElement, actions: InputActi
       spaceHeldInPlay = false;
     }
     keys.release(event.code);
+    // Windows では、両方の Shift を押すと、先に離した方の keyup が届かない
+    if (event.code.startsWith('Shift') && !event.shiftKey) keys.release('ShiftLeft');
   });
   addEventListener('blur', () => {
     releaseAll();
@@ -128,8 +131,10 @@ export function createDesktopInput(canvas: HTMLCanvasElement, actions: InputActi
     (event) => {
       if (!actions.isPlaying()) return;
       event.preventDefault();
+      // Shift を押している間のホイールを、横のスクロールとして送るブラウザがある
+      const delta = event.deltaY || (event.shiftKey ? event.deltaX : 0);
       // deltaMode 1 は行単位 (Firefox)
-      zoom += event.deltaY * (event.deltaMode === 1 ? 33 : 1) * ZOOM_SENSITIVITY;
+      zoom += delta * (event.deltaMode === 1 ? 33 : 1) * ZOOM_SENSITIVITY;
     },
     { passive: false },
   );
