@@ -48,7 +48,7 @@ export interface StageOptions {
 export function createStyleStage(options: StageOptions) {
   const { renderer, createView, load, floor, onEvent, onChange } = options;
   const rift = createRift(options.initial);
-  const portal = createRiftPortal(renderer.depthMode === 'reversed');
+  const portal = createRiftPortal(renderer.depthMode === 'reversed', () => renderer.samples);
   // 一度使った画風の場面は残す。作り直すと、切り替えのたびにシェーダーのコンパイルが要る
   const views = new Map<StyleId, StyleView>();
   const viewOf = (style: StyleId) => {

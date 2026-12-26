@@ -179,6 +179,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     },
     webgl: renderer,
     camera,
+    /** 本体の描画先の MSAA のサンプル数 */
+    get samples() {
+      return target.samples;
+    },
     render(view: View, state: Viewpoint, rift?: RiftPass) {
       aim(state);
       view.prepare?.(renderer, camera);

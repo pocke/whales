@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLighting } from './material';
 import { createRealisticClouds } from './realisticClouds';
+import { createRiftPortal } from './rift';
 import { createWatercolor } from './watercolor';
 
 afterEach(() => vi.restoreAllMocks());
@@ -19,5 +20,18 @@ describe('leaving a style', () => {
     const dispose = released();
     createRealisticClouds(createLighting()).release!();
     expect(dispose).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe('the buffer behind the rift', () => {
+  it('takes as many samples as the main render target', () => {
+    let samples = 2;
+    const portal = createRiftPortal(true, () => samples);
+    const buffer = () => portal.pass({} as never, {} as never).buffer;
+    expect(buffer().samples).toBe(2);
+    const dispose = released();
+    samples = 4;
+    expect(buffer().samples).toBe(4);
+    expect(dispose).toHaveBeenCalledTimes(1);
   });
 });
