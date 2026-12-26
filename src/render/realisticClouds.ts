@@ -218,7 +218,9 @@ void main() {
 const compositeShader = /* glsl */ `
 ${SCENE_DISTANCE}
 uniform sampler2D sceneColor, cloudColor, cloudInfo;
+uniform mat4 cameraMatrix;
 uniform vec4 lens;
+uniform float waterLevel;
 in vec2 vUv;
 out vec4 outColor;
 
@@ -245,6 +247,10 @@ void main() {
     }
   }
   vec4 cloud = sum / total;
+  // 水中から始まる視線には重ねない。判定は glsl.ts の underwaterRay と同じ
+  vec3 ray = mat3(cameraMatrix) * vec3((ndc.x + lens.z) / lens.x, (ndc.y + lens.w) / lens.y, -1.) / stretch;
+  vec3 forward = -cameraMatrix[2].xyz;
+  if (cameraPosition.y - waterLevel <= 3. && cameraPosition.y + ray.y * 2. / max(dot(ray, forward), .2) < waterLevel) cloud = vec4(0.);
   // alpha は裂け目の合成が使う被覆率。打ち抜いた所にも雲は重なるので、雲の分を足す
   outColor = scene * (1. - cloud.a) + cloud;
 }`;
@@ -346,7 +352,7 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
     );
   const marchScene = pass({ ...lighting, ...camera, ...march }, marchShader);
   const resolveScene = pass({ ...camera, ...resolve }, resolveShader);
-  const compositeScene = pass({ ...camera, ...composite }, compositeShader);
+  const compositeScene = pass({ ...camera, ...composite, waterLevel: lighting.waterLevel }, compositeShader);
   const screen = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
   const previousOffset = { x: 0, z: 0 };
