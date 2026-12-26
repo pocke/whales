@@ -172,17 +172,17 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
 export function writeCollarPuffs(out: Float32Array, at: number, c: Crossing, time: number, detail: number): number {
   const capacity = Math.floor(out.length / PUFF_STRIDE);
   const forward = { x: Math.cos(c.yaw), z: Math.sin(c.yaw) };
-  const n = Math.round(34 * Math.min(detail, 1));
+  const n = Math.round(96 * Math.min(detail, 1));
   let count = at;
   for (let i = 0; i < n && count < capacity; i++) {
     const h = (channel: number) => random(c.id + 7, i, channel);
     const phase = (time * (0.8 + 0.7 * h(1)) + h(2)) % 1;
     const a = i * 2.39996;
-    const along = Math.cos(a) * (c.long + 0.3 + phase * c.wide * 0.7);
-    const across = Math.sin(a) * (c.wide + 0.2 + phase * c.wide * 0.8);
-    const r = c.wide * (0.2 + 0.3 * h(3)) * (0.7 + phase * 0.6);
-    const lift = Math.sin(Math.PI * phase) * c.wide * c.churn * (0.2 + 0.8 * h(4) ** 2);
-    const alpha = 0.85 * c.opacity * (0.3 + 0.7 * c.churn) * Math.sin(Math.PI * phase);
+    const along = Math.cos(a) * (c.long * (0.9 + 0.2 * h(7)) + phase * c.wide * 0.5);
+    const across = Math.sin(a) * (c.wide * (0.85 + 0.3 * h(8)) + phase * c.wide * 0.6);
+    const r = c.wide * (0.08 + 0.16 * h(3)) * (0.7 + phase * 0.6);
+    const lift = Math.sin(Math.PI * phase) * c.wide * c.churn * (0.1 + 0.6 * h(4) ** 2);
+    const alpha = 0.7 * c.opacity * (0.3 + 0.7 * c.churn) * Math.sin(Math.PI * phase);
     if (alpha <= 0.004) continue;
     const o = count++ * PUFF_STRIDE;
     out[o + PUFF.x] = c.x + forward.x * along - forward.z * across;
