@@ -196,6 +196,11 @@ function closePhoto() {
   if (mode.current !== 'touch' && !playingUnlocked && input.canLockPointer) void input.requestLock();
 }
 
+function showCurrentPlace() {
+  starting.visit(world.whale.position.y < SEA_LEVEL ? 'sea' : 'sky');
+  ui.showStartPlace(starting.place);
+}
+
 /** 群れの時間が止まる画面に移った時刻 (ミリ秒) */
 let pausedAt: number | null = null;
 
@@ -212,7 +217,8 @@ const dispatch = (event: ScreenEvent) => {
     preview = { camera: createCamera(world.whale, camera.scale), seconds: 0 };
     preview.camera.lookYaw = -2.3;
   }
-  if (previous === 'select' && screen.name !== 'select') starting.closed();
+  if (event === 'toTitle' || (screen.name === 'select' && screen.from === 'menu')) showCurrentPlace();
+  if (previous === 'select' && screen.name !== 'select') starting.settle();
   if (screen.name === 'photo' && previous !== 'photo') photo.enter(camera, world.clock, world.whale, player.length);
   if (previous === 'photo' && screen.name !== 'photo') photo.exit();
   needsRender = true;
@@ -281,6 +287,7 @@ canvas.addEventListener('pointerdown', (event) => {
 
 const ui = createUi({
   requestPlay,
+  closeMenu,
   playUnlocked() {
     audio.unlock();
     playingUnlocked = true;
@@ -308,8 +315,14 @@ const ui = createUi({
   back: () => dispatch('back'),
   chooseWhale,
   chooseStartPlace(place) {
+    if (screen.name === 'title') showCurrentPlace();
+    if (place !== starting.place) {
+      leaveSharedView();
+      held = false;
+    }
     starting.choose(place);
     ui.showStartPlace(place);
+    if (screen.name === 'title') starting.settle();
   },
   chooseStyle(next) {
     requestStyle(next);
@@ -333,10 +346,22 @@ const input = createDesktopInput(canvas, {
     }
     ui.lockChanged();
   },
-  lockFailed: () => dispatch('refused'),
+  lockFailed: () => dispatch(closingMenu ? 'granted' : 'refused'),
 });
 
+/** 固定を断られても、メニューに戻さずに泳ぐ */
+let closingMenu = false;
+
+function closeMenu() {
+  // ダブルタップの 2 回目は、開いたメニューの外に当たる
+  if (performance.now() - menuOpened < 300) return;
+  if (playingUnlocked) return dispatch('back');
+  requestPlay();
+  closingMenu = true;
+}
+
 function requestPlay() {
+  closingMenu = false;
   audio.unlock();
   if (screen.pending) return;
   playingUnlocked = false;
@@ -357,7 +382,8 @@ ui.setLanguage(loadLanguage(storage, navigator.language));
 ui.setInputMode(mode.current);
 ui.showChoice(choice, player);
 ui.showStyle(style);
-ui.showStartPlace(starting.place);
+if (shared) showCurrentPlace();
+else ui.showStartPlace(starting.place);
 ui.show(screen);
 
 function start() {
