@@ -146,7 +146,8 @@ vec3 applyFog(vec3 color, vec3 worldPosition) {
 #if defined(STYLE) && STYLE == 1
   // 霧は段で濃くなり、遠くの山の形を残す
   f = (floor(f * 4.) + smoothstep(.42, .58, fract(f * 4.))) * .25;
-  f *= .82;
+  // 見える範囲の端では空の色まで溶かして、チャンクの出現を隠す
+  f = mix(f * .82, 1., smoothstep(18000., 27000., l));
 #endif
   color = mix(color, skyColor(normalize(vec3(d.x, max(d.y, fogParams.y), d.z))), f);
   if (mist.x > 0.) color = mix(color, mistColor(d), mistAmount(cameraPosition, d, l));

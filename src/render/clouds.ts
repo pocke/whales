@@ -108,11 +108,11 @@ void main() {
   vec3 toEye = cameraPosition - vWorld;
   float range = length(toEye);
   vec3 V = toEye / range;
-  vec3 shape = normalize(vCloudNormal);
 #if STYLE == 1
   vec3 N = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
   if (dot(N, V) < 0.) N = -N;
 #else
+  vec3 shape = normalize(vCloudNormal);
   // 共有するノイズのミップは写実の雲のためのもので、こちらは一番細かい段を読む
   vec4 noise = textureLod(noiseMap, vNoise / 520., 0.);
   // 球ごとの法線より雲全体の向きを強くして、球の継ぎ目を目立たなくする
