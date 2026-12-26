@@ -9,7 +9,7 @@
   <body data-screen="title">
     <canvas id="view"></canvas>
 
-    <section id="title" aria-labelledby="title-heading">
+    <section id="title" aria-labelledby="title-heading" hidden>
       <h1 id="title-heading">whales</h1>
       <p data-i18n="tagline"></p>
       <div class="setting choice" role="group" aria-labelledby="title-place-label">
@@ -24,6 +24,8 @@
       </div>
       <p id="status" role="status" data-i18n="loading"></p>
     </section>
+    <!-- 本体のプログラムが届く前に、上の文言を入れてタイトルを出す -->
+    <script data-inline="src/i18n/titleTexts.ts"></script>
 
     <aside id="hud" hidden>
       <dl class="controls"></dl>
