@@ -267,7 +267,7 @@ void main() {
   }
 
   float high = (${CIRRUS.height}. - ro.y) / rd.y;
-  if (rd.y > .03 && alpha < 1. && clipDistance > min(high, ${CIRRUS.skyDistance}.)) {
+  if (rd.y > .03 && alpha < 1. && farAlpha < 1. && sunVeil < 1. && overcast < 1. && clipDistance > min(high, ${CIRRUS.skyDistance}.)) {
     float veil = cirrus(ro.xz + rd.xz * high, high * .002 / rd.y) * smoothstep(.03, .2, rd.y) * (1. - alpha) * (1. - farAlpha) * (1. - sunVeil) * (1. - overcast);
     vec3 lit = sunColor * (.5 + .5 * phase) + ambientColor * .7;
     cirrusColor = mix(lit, applyFog(lit, ro + rd * high), .5) * veil;
