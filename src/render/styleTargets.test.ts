@@ -19,7 +19,15 @@ describe('leaving a style', () => {
   it('gives back the buffers of the realistic clouds', () => {
     const dispose = released();
     createRealisticClouds(createLighting()).release!();
-    expect(dispose).toHaveBeenCalledTimes(4);
+    expect(dispose).toHaveBeenCalledTimes(5);
+  });
+});
+
+describe('the ray march of the realistic clouds', () => {
+  it('draws into one buffer and leaves splitting it to a later pass', () => {
+    const [march, split] = createRealisticClouds(createLighting()).passes!();
+    expect(march!.target!.textures).toHaveLength(1);
+    expect(split!.target!.textures).toHaveLength(2);
   });
 });
 

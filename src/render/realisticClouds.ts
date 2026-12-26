@@ -58,8 +58,8 @@ uniform vec2 cirrusShift, farShift;
 uniform float sunVeil, overcast;
 uniform float frame;
 in vec2 vUv;
-layout(location = 0) out vec4 outColor;
-layout(location = 1) out vec4 outInfo;
+// 出力を 2 つにすると、ANGLE の Direct3D は最初の描画でこのシェーダーを作り直して画面が止まるので、1 つに詰める
+layout(location = 0) out highp uvec4 outPacked;
 
 float surface(vec3 p) {
   vec3 uvw = vec3((p.x - volumeCorner.x) / ${VOLUME.size}.,
@@ -276,9 +276,21 @@ void main() {
   float distance = weight > 0. ? weighted / weight : min(clipDistance, ${MAX_DISTANCE}.);
   vec3 color = vec3(0.);
   if (weight > 0.) color = applyFog(sum / weight, ro + rd * distance) * alpha;
-  outColor = vec4(color + cirrusColor + farColor, alpha + cirrusAlpha + farAlpha);
+  vec4 cloud = vec4(color + cirrusColor + farColor, alpha + cirrusAlpha + farAlpha);
   // 半精度に収まるように km で持つ
-  outInfo = vec4(distance / 1000., min(clipDistance, 60000.) / 1000., 0., 1.);
+  vec2 distances = vec2(distance, min(clipDistance, 60000.)) / 1000.;
+  outPacked = uvec4(packHalf2x16(cloud.rg), packHalf2x16(cloud.ba), packHalf2x16(distances), 0u);
+}`;
+
+const splitShader = /* glsl */ `
+uniform highp usampler2D packedMap;
+layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outInfo;
+
+void main() {
+  uvec4 packed = texelFetch(packedMap, ivec2(gl_FragCoord.xy), 0);
+  outColor = vec4(unpackHalf2x16(packed.x), unpackHalf2x16(packed.y));
+  outInfo = vec4(unpackHalf2x16(packed.z), 0., 1.);
 }`;
 
 const resolveShader = /* glsl */ `
@@ -371,6 +383,17 @@ const half = () => {
   return target;
 };
 
+/** レイマーチの結果を、色と距離を半精度にして詰めたもの */
+const packedHalf = () =>
+  new THREE.WebGLRenderTarget(1, 1, {
+    format: THREE.RGBAIntegerFormat,
+    type: THREE.UnsignedIntType,
+    internalFormat: 'RGBA32UI',
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+    depthBuffer: false,
+  });
+
 /** 雲を重ねた後に描くもの。手前の物体には depth を読んで隠れる */
 export interface Overlay {
   scene: THREE.Scene;
@@ -434,6 +457,7 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
     );
   }
 
+  const packed = packedHalf();
   const raw = half();
   let history = half();
   let next = half();
@@ -479,6 +503,14 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
       ),
     );
   const marchScene = pass({ ...lighting, ...camera, ...march }, marchShader);
+  const splitScene = pass({ packedMap: { value: packed.texture } }, splitShader);
+  // 先回りの用意は描き先の複製に描くので、packed が未確保のまま読むことがある。
+  // three.js は未確保のテクスチャの代わりに整数でない空テクスチャを結ぶので、GL のエラーになる
+  splitScene.onBeforeRender = (renderer) => {
+    const target = renderer.getRenderTarget();
+    renderer.initRenderTarget(packed);
+    renderer.setRenderTarget(target);
+  };
   const resolveScene = pass({ ...camera, ...resolve }, resolveShader);
   const compositeScene = pass({ ...camera, ...composite, waterLevel: lighting.waterLevel }, compositeShader);
   const screen = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -494,13 +526,14 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
     // 前の結果を 9 割残すので、32 回で最初の画の寄与が 4% を切る
     settleFrames: 32,
     passes: () => [
-      { object: marchScene, target: raw },
+      { object: marchScene, target: packed },
+      { object: splitScene, target: raw },
       { object: resolveScene, target: next },
       { object: compositeScene, target: output },
       ...(overlay ? [{ object: overlay.scene, target: output }] : []),
     ],
     release() {
-      for (const target of [raw, history, next, output]) target.dispose();
+      for (const target of [packed, raw, history, next, output]) target.dispose();
       // 確保し直した履歴は空なので混ぜない
       valid = false;
     },
@@ -511,7 +544,7 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
       // 前の合成で履歴を入れ替えたまま描くと、描き先と同じテクスチャを読む
       resolve.historyColor.value = history.textures[0]!;
       resolve.historyInfo.value = history.textures[1]!;
-      for (const [scene, target] of [[marchScene, raw], [resolveScene, next], [compositeScene, output]] as const) {
+      for (const [scene, target] of [[marchScene, packed], [splitScene, raw], [resolveScene, next], [compositeScene, output]] as const) {
         renderer.setRenderTarget(target);
         const compiling = renderer.compileAsync(scene, screen);
         renderer.setRenderTarget(null);
@@ -546,7 +579,7 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
       if (!compiled) {
         compiled = true;
         // 地図が届いた後の最初の描画でコンパイルすると、そのフレームが止まるので、先に始めておく
-        for (const scene of [marchScene, resolveScene, compositeScene]) renderer.compile(scene, screen);
+        for (const scene of [marchScene, splitScene, resolveScene, compositeScene]) renderer.compile(scene, screen);
       }
       if (!built || !noiseReady()) return source.texture;
       march.volumeCorner.value.set(volumeCenter.x - VOLUME.size / 2 - offset.x, volumeCenter.z - VOLUME.size / 2 - offset.z);
@@ -562,7 +595,7 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
       const width = Math.max(1, Math.round(source.width * RESOLUTION));
       const height = Math.max(1, Math.round(source.height * RESOLUTION));
       if (raw.width !== width || raw.height !== height) {
-        for (const target of [raw, history, next]) target.setSize(width, height);
+        for (const target of [packed, raw, history, next]) target.setSize(width, height);
         valid = false;
       }
       output.setSize(source.width, source.height);
@@ -574,8 +607,14 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
       camera.lens.value.set(p[0]!, p[5]!, p[8]!, p[9]!);
 
       screen.position.setFromMatrixPosition(view.matrixWorld);
-      renderer.setRenderTarget(raw);
+      // この 2 パスは全画素を上書きする。消すと 1 フレームの GPU 時間が増えるので、消さずに描く
+      const { autoClear } = renderer;
+      renderer.autoClear = false;
+      renderer.setRenderTarget(packed);
       renderer.render(marchScene, screen);
+      renderer.setRenderTarget(raw);
+      renderer.render(splitScene, screen);
+      renderer.autoClear = autoClear;
 
       resolve.historyColor.value = history.textures[0]!;
       resolve.historyInfo.value = history.textures[1]!;
@@ -597,7 +636,6 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
       renderer.render(compositeScene, screen);
       if (overlay) {
         overlay.depth.value = source.depthTexture;
-        const { autoClear } = renderer;
         renderer.autoClear = false;
         renderer.render(overlay.scene, view);
         renderer.autoClear = autoClear;
