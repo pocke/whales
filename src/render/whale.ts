@@ -75,11 +75,11 @@ export function writeSwimmer(out: WhaleInstance, member: SwapMember, whale: Whal
   const pitch = bodyPitch(whale);
   const forward = forwardVector(whale.yaw, pitch);
   const { x, y, z } = whale.position;
-  const { offset } = member;
+  const { offset, lift } = member;
   out.individual = member.individual;
-  out.position = { x: x + forward.x * offset, y: y + forward.y * offset, z: z + forward.z * offset };
+  out.position = { x: x + forward.x * offset, y: y + forward.y * offset + lift, z: z + forward.z * offset };
   out.yaw = whale.yaw;
-  out.pitch = pitch;
+  out.pitch = pitch + member.pitch;
   out.swimPhase = member.swimPhase;
   out.swimStrength = memberStrength(member, whale.speed);
   out.opacity = member.opacity;

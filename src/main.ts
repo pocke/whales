@@ -19,7 +19,7 @@ import { STYLES, type StyleId } from './render/style';
 import { createStyleStage } from './render/styleStage';
 import { createTerrainSource } from './render/terrainSource';
 import { cameraScaleFor, createCamera, stepCamera } from './sim/camera';
-import { MAX_DT, MAX_SPEED } from './sim/flight';
+import { bodyPitch, forwardVector, MAX_DT, MAX_SPEED } from './sim/flight';
 import { createKick, kickSurge } from './sim/kick';
 import { createDrawPace, frameTimes } from './sim/pace';
 import { createHerd, createSurroundings, observe, stepHerd } from './sim/herd';
@@ -580,7 +580,10 @@ function start() {
       needsRender = true;
     } else if (name === 'select') {
       const halfTan = sideHalfTan(verticalFov(innerWidth / innerHeight), innerWidth, innerHeight, ui.framing());
-      stepSwap(preview.swap, dt, halfTan);
+      const { position, yaw } = world.whale;
+      const ahead = forwardVector(yaw, bodyPitch(world.whale));
+      stepSwap(preview.swap, dt, halfTan, (along) =>
+        seabed(position.x + ahead.x * along + world.origin.x, position.z + ahead.z * along + world.origin.z) - position.y - ahead.y * along);
       // 雨や波は world.time の経過秒で動く
       world.time += dt;
       preview.camera.lookYaw = preview.swap.lookYaw;

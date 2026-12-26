@@ -11,6 +11,12 @@ export interface SwapMember extends Kicker {
   /** 定位置から体の向きに沿って進んだ距離 (m)。負は後ろ */
   offset: number;
   speed: number;
+  /** 山を越えるために定位置の高さから持ち上げる量 (m) と、そのぶんの頭の上げ下げ */
+  lift: number;
+  pitch: number;
+  /** 後ろと前の坂の高さ。その側へ出るまで測らない */
+  behind: number | null;
+  ahead: number | null;
   /** ダッシュの泳ぎの混ざり具合。0〜1 */
   drive: number;
   opacity: number;
@@ -65,12 +71,61 @@ const SOLIDIFY = 8;
 const TURN = 6;
 const ZOOM = 4;
 
+/** 定位置からこの距離 (m) で山を越える高さまで上がりきる */
+const RUN = 80;
+/** すぐ横の山に合わせると際限なく高くなるので、坂の割合はこれより小さく見なさない */
+const LEAST_RUN = 0.15;
+const LOOK_STEP = 4;
+/** 地面から体の中心までの間を、体長の何倍あけるか */
+const CLEARANCE = 0.35;
+const STEEPEST_PITCH = 0.8;
+/** 去るクジラが測った後に、画面が広がって reach が延びる分の余裕 */
+const WIDENING = 1.2;
+
+/** 定位置から体の向きに along 進んだ所の地面の、定位置の体の中心から見た高さ */
+export type Ground = (along: number) => number;
+
+/** 定位置から side の向きに distance までの地面を越える坂の高さ */
+function heightToClear(ground: Ground, side: 1 | -1, distance: number, length: number): number {
+  let height = 0;
+  for (let along = LOOK_STEP; along <= distance; along += LOOK_STEP) {
+    const needed = ground(side * along) + length * CLEARANCE;
+    height = Math.max(height, needed / Math.max(smoothstep(along / RUN), LEAST_RUN));
+  }
+  return height;
+}
+
+function climb(m: SwapMember, ground: Ground, halfTan: number) {
+  if (m.offset === 0) {
+    m.lift = m.pitch = 0;
+    return;
+  }
+  // 地面の起伏をなぞると頭が何度も上下するので、前と後ろでそれぞれ 1 本の坂にする
+  const { length } = m.individual;
+  // 去った後に大きい種を選び直すと reach が延びるので、前は一番大きい種が来たときの距離まで測る
+  const farthest = (DEFAULT_DISTANCE * LARGEST * halfTan + MARGIN * length) * WIDENING;
+  const height =
+    m.offset < 0
+      ? (m.behind ??= heightToClear(ground, -1, m.reach, length))
+      : (m.ahead ??= heightToClear(ground, 1, farthest, length));
+  const t = clamp(Math.abs(m.offset) / RUN, 0, 1);
+  m.lift = height * smoothstep(t);
+  const slope = (Math.sign(m.offset) * height * 6 * t * (1 - t)) / RUN;
+  // 坂が無い側で -0 にならないように 0 を足す
+  m.pitch = clamp(Math.atan(slope), -STEEPEST_PITCH, STEEPEST_PITCH) + 0;
+}
+
 const scaleOf = (individual: Individual) => cameraScaleFor(SPECIES[individual.species].length);
+const LARGEST = Math.max(...Object.values(SPECIES).map(({ length }) => cameraScaleFor(length)));
 
 const member = (individual: Individual, swimPhase: number): SwapMember => ({
   individual,
   offset: 0,
   speed: 0,
+  lift: 0,
+  pitch: 0,
+  behind: null,
+  ahead: null,
   drive: 0,
   opacity: 1,
   reach: 0,
@@ -198,7 +253,7 @@ function spring(x: number, v: number, target: number, omega: number, dt: number)
   return [target + (c1 + c2 * dt) * decay, (v - omega * c2 * dt) * decay];
 }
 
-export function stepSwap(swap: Swap, dt: number, halfTan: number) {
+export function stepSwap(swap: Swap, dt: number, halfTan: number, ground: Ground = () => -Infinity) {
   swap.halfTan = halfTan;
   const { members } = swap;
   for (let i = 0; i < members.length; i++) {
@@ -215,6 +270,7 @@ export function stepSwap(swap: Swap, dt: number, halfTan: number) {
         m.speed = Math.min(m.speed, ahead.speed);
       }
     }
+    climb(m, ground, halfTan);
     beat(m, dt);
   }
   while (members.length > 1 && members[0]!.left !== null && members[0]!.offset >= members[0]!.reach) members.shift();
