@@ -211,12 +211,16 @@ float strokes(vec2 p, vec2 across, float dist, float footprint) {
   // 手前の筆を細くすると、泳ぐ速さで流れたときに明滅して見える
   float level = log2(clamp(dist, 256., 4096.));
   float size = exp2(floor(level)) / 4.;
+  float coarser = fract(level);
   float sum = 0., total = 0.;
   for (int i = 0; i < 4; i++) {
     float w = pow(abs(dot(along[i], across)), 16.);
     if (w < .02) continue;
     vec2 q = turns[i] * p;
-    sum += w * mix(stroke(q, size, footprint), stroke(q, size * 2., footprint), fract(level));
+    float hit = stroke(q, size, footprint);
+    // 距離を打ち切った手前と奥では大きい段の割合が 0 なので、読まずに済ませる
+    if (coarser > 0.) hit = mix(hit, stroke(q, size * 2., footprint), coarser);
+    sum += w * hit;
     total += w;
   }
   return sum / total;
@@ -554,7 +558,8 @@ void main() {
   float brush = strokes(p, normalize(vec2(-V.z, V.x) + 1e-5), dist, footprint);
   float fading = 1. - smoothstep(2500., 9000., dist);
   // 上から重ねた大きな筆。縁がくっきり残る
-  float broad = strokes(p, normalize(vec2(-V.z, V.x) + 1e-5), dist * 6., footprint);
+  // strokes は距離を 256〜4096 に打ち切るので、どちらの距離も同じ側に外れる所では brush と同じ値になる
+  float broad = dist * 6. <= 256. || dist >= 4096. ? brush : strokes(p, normalize(vec2(-V.z, V.x) + 1e-5), dist * 6., footprint);
   color *= 1. - smoothstep(.55, .59, broad) * .2 * fading;
   fading *= .45 + .55 * smoothstep(30., 250., dist);
   color *= 1. - smoothstep(.52, .7, brush) * .3 * fading;
