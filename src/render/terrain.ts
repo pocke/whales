@@ -8,7 +8,7 @@ import type { World } from '../sim/world';
 import { forestSource } from './forestSource';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
-import { REALISTIC_LAND } from './realisticLand';
+import { REALISTIC_LAND, REALISTIC_LAND_ANISOTROPY } from './realisticLand';
 import { createRealisticSea, type SeaQuality } from './realisticSea';
 import { createSea } from './sea';
 import { styleDefines, type StyleId } from './style';
@@ -426,6 +426,9 @@ const strides = (style: StyleId) =>
 
 function createLand(source: TerrainSource, origin: World['origin'], uniforms: TerrainUniforms, style: StyleId) {
   const meshStride = strides(style);
+  // 異方性フィルタの上限はテクスチャごとの設定で、海と同じものを使うと下げられないので、写実の陸は複製を読む
+  const detail = style === 'realistic' ? source.detail.clone() : source.detail;
+  if (style === 'realistic') detail.anisotropy = REALISTIC_LAND_ANISOTROPY;
   const levelStrides = meshStride.slice(0, MAX_LEVEL + 1);
   // 毎フレームチャンクの数だけ呼ばれるので、同じ配列を返す
   const range: [number, number] = [0, 0];
@@ -436,7 +439,7 @@ function createLand(source: TerrainSource, origin: World['origin'], uniforms: Te
       chunkGrid(TEXELS / stride, true),
       shader({
         defines: styleDefines(style),
-        uniforms: { ...uniforms, ...forestSource(source).canopy, meshStride: { value: meshStride } },
+        uniforms: { ...uniforms, detailMap: { value: detail }, ...forestSource(source).canopy, meshStride: { value: meshStride } },
         vertexShader,
         fragmentShader,
       }),

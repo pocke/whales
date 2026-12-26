@@ -1,3 +1,6 @@
+/** 陸が detailMap を読むときの異方性フィルタの上限 */
+export const REALISTIC_LAND_ANISOTROPY = 2;
+
 /**
  * 写実の陸の地肌。terrain.ts のフラグメントシェーダーに差し込む。
  * 模様の周期 (p を割る数) は PATTERN_PERIOD を割り切る数にする。割り切れないと、原点を移すたびに模様が跳ぶ
@@ -44,7 +47,7 @@ Ground realisticGround(vec2 p, vec3 at, float h, vec3 n, float nz, float woods, 
   vec4 broad = texture(detailMap, p / 512.);
   float closeUp = exp(-dist / 220.);
   // どこも closeUp を掛けて使うので、効かない遠さでは読まない
-  vec4 pebble = closeUp > .004 ? textureGrad(detailMap, p / 16., dx.xz / 16., dy.xz / 16.) : vec4(.5);
+  vec4 pebble = closeUp > .02 ? mix(vec4(.5), textureGrad(detailMap, p / 16., dx.xz / 16., dy.xz / 16.), smoothstep(.02, .05, closeUp)) : vec4(.5);
 
   vec3 color = mix(grass, forest, smoothstep(.43, .57, woods));
   float clump = canopy.r + (grain.r - .5) * .9 + (pebble.g - .5) * .5 * closeUp;
@@ -66,7 +69,7 @@ Ground realisticGround(vec2 p, vec3 at, float h, vec3 n, float nz, float woods, 
     // 急な面は横から模様を貼る。向きが偏っている所は、片側だけを読む
     vec2 side = pow(abs(n.xz), vec2(4.));
     side /= max(side.x + side.y, 1e-4);
-    side = clamp((side - .08) / .84, 0., 1.);
+    side = clamp((side - .2) / .6, 0., 1.);
     // ゆるい面では使わずに捨てるので読まない
     float steep = 1. - smoothstep(.7, .88, sl);
     side *= step(1e-4, steep);
@@ -77,7 +80,17 @@ Ground realisticGround(vec2 p, vec3 at, float h, vec3 n, float nz, float woods, 
     fine = mix(grain.rg, fine, steep);
 
     float rock = smoothstep(-.02, .08, rocky + (grain.r - .5) * .22 + (canopy.g - .5) * .14);
-    if (rock > 0.) {
+    // 雪は、ゆるい面と溝に残り、急な岩の出っ張りで途切れる
+    float held = snowy + (.5 - big.x) * 1.3 + (.5 - fine.x) * .5 + (grain.r - .5) * .2;
+    // 木の生える高さ (sim/forest.ts の TREE_LINE) より下と、この分岐に入らない所では 0
+    float reach = smoothstep(620., 720., h) * smoothstep(-.7, -.45, snowy);
+    float cover = smoothstep(-.05, .12, held) * reach;
+    float dust = smoothstep(-.55, 0., held) * reach * smoothstep(.45, .7, fine.y + (pebble.r - .5) * .4 * closeUp) * .75;
+    float snow = max(cover, dust);
+    vec3 white = vec3(.58, .63, .71) * (.86 + .28 * canopy.g) * (.94 + .12 * grain.g);
+
+    // 雪が覆い切る所の岩は、見えないので作らない
+    if (rock > 0. && cover < 1.) {
       // 地層。水平から少し傾ける (p.x の周期ずれが層の周期の整数倍になる傾き)
       vec2 layerScale = vec2(1. / 1024., 1. / 128.);
       float strata = textureGrad(detailMap, vec2(p.x + p.y, h + p.x / 8.) * layerScale,
@@ -94,14 +107,6 @@ Ground realisticGround(vec2 p, vec3 at, float h, vec3 n, float nz, float woods, 
       bump = mix(bump, mix(bump, wall, steep) + vec3(grain.b - .5, 0., grain.a - .5) * .4 * (1. - steep), rock);
     }
 
-    // 雪は、ゆるい面と溝に残り、急な岩の出っ張りで途切れる
-    float held = snowy + (.5 - big.x) * 1.3 + (.5 - fine.x) * .5 + (grain.r - .5) * .2;
-    // 木の生える高さ (sim/forest.ts の TREE_LINE) より下と、この分岐に入らない所では 0
-    float reach = smoothstep(620., 720., h) * smoothstep(-.7, -.45, snowy);
-    float cover = smoothstep(-.05, .12, held) * reach;
-    float dust = smoothstep(-.55, 0., held) * reach * smoothstep(.45, .7, fine.y + (pebble.r - .5) * .4 * closeUp) * .75;
-    float snow = max(cover, dust);
-    vec3 white = vec3(.58, .63, .71) * (.86 + .28 * canopy.g) * (.94 + .12 * grain.g);
     color = mix(color, white, snow);
     vec3 drift = vec3((broad.ba - .5) * .5 + (canopy.ba - .5) * .45 * near + (grain.ba - .5) * .2 * exp(-dist / 500.), 0.).xzy;
     bump = mix(bump, drift + wall * .15 * steep, cover);
