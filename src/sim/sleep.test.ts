@@ -15,6 +15,7 @@ import {
   wake,
 } from './sleep';
 import { createWorld, REBASE_DISTANCE, stepSkies, type World } from './world';
+import { bodyPitch, NO_CONTROLS, stepWhale } from './flight';
 
 const run = (seconds: number, step: (dt: number) => void) => {
   for (let i = 0; i < Math.round(seconds * 30); i++) step(1 / 30);
@@ -190,8 +191,32 @@ describe('restWorld', () => {
   it('lets go of a dash it fell asleep in', () => {
     const world = createWorld();
     world.whale.dash = 1;
+    Object.assign(world.whale.kick, { amount: 1, brace: 1, left: 2, power: 1, held: true });
+    restWorld(world, 'humpback', 14, () => 0, 1 / 60);
+    expect(world.whale.kick.amount).toBeGreaterThan(0.9);
+    expect(world.whale.kick.brace).toBeGreaterThan(0.9);
     run(5, (dt) => restWorld(world, 'humpback', 14, () => 0, dt));
     expect(world.whale.dash).toBeLessThan(0.01);
+    expect(world.whale.kick.amount).toBeLessThan(0.01);
+    expect(world.whale.kick.brace).toBeLessThan(0.01);
+  });
+
+  it('slows a kicking tail down gradually', () => {
+    const world = createWorld();
+    const { whale } = world;
+    const advance = (step: () => void) => {
+      const from = whale.swimPhase;
+      step();
+      return whale.swimPhase - from;
+    };
+    const dash = () => stepWhale(whale, { ...NO_CONTROLS, dash: 1 }, 1 / 60, () => -100);
+    for (let i = 0; i < 30; i++) dash();
+    let previous = advance(dash);
+    for (let i = 0; i < 120; i++) {
+      const next = advance(() => restWorld(world, 'humpback', 14, () => -100, 1 / 60));
+      expect(Math.abs(next - previous)).toBeLessThan(0.15);
+      previous = next;
+    }
   });
 
   it('beats the tail on as it was', () => {
@@ -238,5 +263,32 @@ describe('restingPose', () => {
     const range = Math.max(...heights) - Math.min(...heights);
     expect(range).toBeGreaterThan(0.01);
     expect(range).toBeLessThan(0.1);
+  });
+});
+
+describe('falling asleep in the middle of a leap', () => {
+  const cases = [
+    { length: 30, pitch: 0.3, dash: 0, frames: 1 },
+    { length: 14, pitch: 0.7, dash: 0, frames: 1 },
+    { length: 14, pitch: 0.7, dash: 0, frames: 150 },
+    { length: 4.5, pitch: 1, dash: 1, frames: 1 },
+    { length: 30, pitch: 1, dash: 1, frames: 200 },
+  ];
+
+  it.each(cases)('snaps neither the head nor the rise and fall ($length m, pitch $pitch, dash $dash, frame $frames)', (at) => {
+    const world = createWorld();
+    const { whale } = world;
+    const sea = () => -200;
+    whale.position.y = -40;
+    whale.pitch = whale.targetPitch = at.pitch;
+    whale.bodyLength = at.length;
+    while (!whale.leap) stepWhale(whale, { turn: 0, climb: 1, throttle: 0, dash: at.dash }, 1 / 60, sea);
+    for (let i = 0; i < at.frames; i++) stepWhale(whale, { ...NO_CONTROLS, dash: at.dash }, 1 / 60, sea);
+    expect(whale.leap).not.toBeNull();
+    const before = bodyPitch(whale);
+    const { verticalSpeed } = whale;
+    restWorld(world, 'humpback', at.length, sea, 1 / 60);
+    expect(Math.abs(bodyPitch(whale) - before)).toBeLessThan(0.06);
+    expect(Math.abs(whale.verticalSpeed - verticalSpeed)).toBeLessThan(2);
   });
 });

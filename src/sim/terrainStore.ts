@@ -12,6 +12,9 @@ export function createStore(capacity: number) {
   const free = Array.from({ length: capacity }, (_, i) => capacity - 1 - i);
   let wantedNow = new Set<string>();
   let now = 0;
+  /** 直前の update の wanted と、そのうち見終えた数 */
+  let queue: ChunkId[] = [];
+  let seen = 0;
 
   function takeSlot() {
     if (free.length) return free.pop()!;
@@ -29,7 +32,21 @@ export function createStore(capacity: number) {
     return slot;
   }
 
+  /** 生成を始めたチャンクが届くたびに全部を見直すと、数百の一覧を毎回たどるので、続きから選ぶ */
+  function next(maxPending: number) {
+    const start: ChunkId[] = [];
+    while (seen < queue.length && pending.size < maxPending) {
+      const id = queue[seen++]!;
+      const key = chunkKey(id);
+      if (loaded.has(key) || pending.has(key)) continue;
+      pending.add(key);
+      start.push(id);
+    }
+    return start;
+  }
+
   return {
+    next,
     get: (key: string): LoadedChunk | undefined => loaded.get(key),
     get pendingCount() {
       return pending.size;
@@ -38,18 +55,15 @@ export function createStore(capacity: number) {
     update(wanted: ChunkId[], maxPending: number) {
       now++;
       wantedNow = new Set();
-      const start: ChunkId[] = [];
       for (const id of wanted) {
         const key = chunkKey(id);
         wantedNow.add(key);
         const chunk = loaded.get(key);
         if (chunk) chunk.usedAt = now;
-        else if (!pending.has(key) && pending.size < maxPending) {
-          pending.add(key);
-          start.push(id);
-        }
       }
-      return start;
+      queue = wanted;
+      seen = 0;
+      return next(maxPending);
     },
     /** 生成結果を置く slot を返す。古くなった結果や、空きが作れないときは null */
     receive(id: ChunkId, range: HeightRange) {

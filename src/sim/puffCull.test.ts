@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createPuffCuller, type Plane } from './puffCull';
+import { createPuffCuller } from './puffCull';
+import type { Plane } from './viewCull';
 import type { PuffInstances } from './puffInstances';
 
 /** z が負の側を見る、左右に 45 度ずつの視界 */

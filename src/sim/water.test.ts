@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createWhale, NO_CONTROLS, stepWhale, type Controls, type FloorHeight, type WhaleState } from './flight';
+import { bodyPitch, createWhale, NO_CONTROLS, stepWhale, type Controls, type FloorHeight, type WhaleState } from './flight';
 import { cameraFloorAt, cameraHeight, immersion } from './water';
 
 const sea: FloorHeight = () => -200;
@@ -133,6 +133,42 @@ describe('breaching', () => {
     }
     expect(fastest).toBeLessThan(2.5);
     expect(Math.abs(whale.roll)).toBeLessThan(0.1);
+  });
+
+  it.each(
+    [0.3, 0.7, 1].flatMap((pitch) => [
+      [pitch, 0, 1],
+      [pitch, 1, 0],
+      [pitch, 1, 1],
+    ]),
+  )('does not snap the body when leaping and ending the leap at a pitch of %d, climb %d, throttle %d', (pitch, climb, throttle) => {
+    const whale = aimed(-60, pitch);
+    // 作ったばかりのクジラは上下の速さが 0 なので、1 ステップ泳がせてから比べる
+    stepWhale(whale, NO_CONTROLS, 1 / 60, sea);
+    let previous = bodyPitch(whale);
+    let largest = 0;
+    let leapt = false;
+    for (let t = 0; t < 25 && !(leapt && !whale.leap); t += 1 / 60) {
+      stepWhale(whale, { turn: 0, climb, throttle }, 1 / 60, sea);
+      leapt ||= whale.leap !== null;
+      const next = bodyPitch(whale);
+      largest = Math.max(largest, Math.abs(next - previous));
+      previous = next;
+    }
+    expect(leapt && !whale.leap).toBe(true);
+    expect(largest).toBeLessThan(0.06);
+  });
+
+  it('swims out of a leap along the arc, not along the lagging body', () => {
+    const whale = aimed(-30, 0.7, 24);
+    const climb = { turn: 0, climb: 1, throttle: 0 };
+    while (!whale.leap) stepWhale(whale, climb, 1 / 60, sea);
+    let arc = 0;
+    while (whale.leap) {
+      arc = Math.atan2(whale.leap.y, Math.hypot(whale.leap.x, whale.leap.z));
+      stepWhale(whale, climb, 1 / 60, sea);
+    }
+    expect(whale.targetPitch).toBeCloseTo(Math.max(0, arc), 2);
   });
 
   it('keeps the heading steered during the leap', () => {

@@ -68,6 +68,7 @@ void main() {
   vShape = 0.;
   vAge = t;
   bool flat_ = false;
+  float lift = 0.;
   if (kind > 1.5) {
     if (float(i) < 22. * power) {
       velocity = vec3(0., -12. * t - h3 * 2., 0.);
@@ -116,12 +117,13 @@ void main() {
     float life = t - n * .25;
     flat_ = true;
     bool below = cameraPosition.y < waterLevel;
-    // 波の山より上。下から見るときは、波の谷より下
-    center.y = below ? waterLevel - .65 : .66 + .04 * n;
+    // 深度だけは波の山より上 (下から見るときは波の谷より下) にする
+    lift = below ? -.65 : .66 + .04 * n;
+    center.y = 0.;
     radius = n < .5 ? size * (.3 + .25 * power) + .6 * sqrt(size * max(life, 0.)) : size * .25 + (.7 + .8 * power) * root * max(life, 0.);
     // 水面の泡の輪は、胴まで抜けるのに合わせて広がる。頭と同じ速さだと、まだ細い頭を覆い隠す
     radius *= 1.25 * burstGrowth(t * .4, iPass);
-    alpha = step(0., life) * (1. - smoothstep(1.2, ${SPLASH_LIFE}. - n * .5 - .4, life)) * (.4 + .6 * power) * (below ? .55 : 1.);
+    alpha = step(0., life) * (1. - smoothstep(1.2, ${SPLASH_LIFE}. - n * .5 - .4, life)) * (.4 + .6 * power) * mix(1., .55, smoothstep(-.5, .5, waterLevel - cameraPosition.y));
     vShape = n < .5 ? 2. : 3.;
     vAge = max(life, 0.);
   } else if (i < ${DROPS + MIST + PATCHES + BUBBLES}) {
@@ -168,7 +170,14 @@ void main() {
   }
   vAlpha = alpha;
   vWorld = world;
-  gl_Position = alpha > 0. ? projectionMatrix * viewMatrix * vec4(world, 1.) : vec4(2., 2., 2., 1.);
+  vec3 shown = world;
+  // 泡そのものを持ち上げると、カメラが水面を越えた瞬間に上下の位置が跳ぶので、視線に沿って手前へ寄せる
+  if (flat_ && lift * cameraPosition.y > 0.) {
+    // カメラの高さまで寄せると、頂点が 1 点に潰れる
+    float height = sign(lift) * min(abs(lift), abs(cameraPosition.y) * .8);
+    shown = cameraPosition + (world - cameraPosition) * (1. - height / cameraPosition.y);
+  }
+  gl_Position = alpha > 0. ? projectionMatrix * viewMatrix * vec4(shown, 1.) : vec4(2., 2., 2., 1.);
   #include <logdepthbuf_vertex>
 }`;
 

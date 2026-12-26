@@ -223,12 +223,14 @@ describe('場所を移る', () => {
     expect(step()).toEqual([]);
     world.whale.speed = 28;
     world.whale.pitch = 0.5;
+    world.whale.tempo = 1.45;
 
     relocate(world, camera, water, createAbilities(1), starts[from === 'sky' ? 'sea' : 'sky']);
 
     expect(step()).toEqual([]);
     expect(world.whale.pitch).toBe(0);
     expect(world.whale.speed).toBe(CRUISE_SPEED);
+    expect(world.whale.tempo).toBe(1.45);
     stepCamera(camera, world.whale, { freeLook: false, title: false }, 0.001, () => -Infinity);
     expect(Math.hypot(camera.position.x - world.whale.position.x, camera.position.z - world.whale.position.z)).toBeLessThan(60);
   });
