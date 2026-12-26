@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { addCloud, ADDED_CLOUD_TOP, CLOUD_SWELL, createCloudField } from './clouds';
-import { baseMap, BULK, bulkVolume, FULL_PUFF, CLOUD_FADE, createRebuildCheck, decodeBase, decodeSkip, NOISE_PERIOD, REBUILD_DISTANCE, SKIP, skipMap, distanceVolume, decodeDistance, shadowMap, SHADOW, snapShadowCenter, VOLUME } from './cloudMaps';
+import { addCloud, ADDED_CLOUD_TOP, CLOUD_SWELL, createCloudField, setCloudAmount, setCloudStrength } from './clouds';
+import { baseMap, BULK, bulkVolume, CLOUD_FADE, createRebuildCheck, decodeBase, decodeSkip, NOISE_PERIOD, REBUILD_DISTANCE, SKIP, skipMap, distanceVolume, decodeDistance, FULL_PUFF, shadowMap, SHADOW, snapShadowCenter, VOLUME } from './cloudMaps';
 import { CEILING } from './flight';
 
 function single() {
@@ -14,6 +14,16 @@ const column = (x: number, center: number, size: number, count: number) =>
   Math.floor(((x - center) / size + 0.5) * count);
 
 describe('cloud maps', () => {
+  it('bakes the clouds a whale added thicker, so that noise does not wear thin rings away', () => {
+    const field = createCloudField();
+    field.amount = 0;
+    addCloud(field, { x: 0, z: 0, base: 900, puffs: [{ x: 0, y: 1000, z: 0, radius: 8 }] });
+    const data = distanceVolume(field, -VOLUME.size / VOLUME.columns / 2, -VOLUME.size / VOLUME.columns / 2);
+    const middle = VOLUME.columns / 2;
+    const layer = Math.floor(((1000 - VOLUME.bottom) / (VOLUME.top - VOLUME.bottom)) * VOLUME.layers);
+    expect(decodeDistance(data[(middle * VOLUME.layers + layer) * VOLUME.columns + middle]!)).toBeLessThan(-10);
+  });
+
   it('stores the distance to the cloud surface around a center', () => {
     const data = distanceVolume(single(), 0, 0);
     const at = (x: number, y: number, z: number) => {
@@ -119,20 +129,30 @@ describe('how big the cloud at each point is', () => {
     return data[(k * BULK.layers + j) * BULK.columns + i]! / 255;
   };
 
-  it('is smaller for a small cloud, so that noise does not inflate it', () => {
-    const field = single();
-    addCloud(field, { x: -3000, z: 2000, base: 1400, puffs: [{ x: 0, y: 1430, z: 0, radius: 33 }] });
-    const data = bulkVolume(field, 0, 0);
-    expect(bulk(data, 1000, 1000, -500)).toBe(1);
-    expect(bulk(data, -3000, 1430, 2000)).toBeCloseTo(33 / FULL_PUFF, 2);
+  // 雨の量の world 1 にある、球の半径が 39m までの雲。低い大きな雲 (底 632m) の近くに浮かぶ
+  function rainy() {
+    const field = createCloudField(1);
+    setCloudAmount(field, 1.6);
+    return field;
+  }
+  const small = { x: -3123, y: 1440, z: 1076, radius: 39 };
+
+  it('is in proportion to the largest puff of a small cloud', () => {
+    const data = bulkVolume(rainy(), 0, 0);
+    expect(bulk(data, small.x, small.y, small.z)).toBeCloseTo(small.radius / FULL_PUFF, 1);
   });
 
-  it('keeps a small cloud apart from a big one below it', () => {
-    const field = single();
-    addCloud(field, { x: 1000, z: -500, base: 1700, puffs: [{ x: 0, y: 1730, z: 0, radius: 33 }] });
+  it('shrinks while a cloud is fading away', () => {
+    const field = rainy();
+    setCloudStrength(field, '1:1:-4,1', 0.25);
     const data = bulkVolume(field, 0, 0);
-    expect(bulk(data, 1000, 1730, -500)).toBeCloseTo(33 / FULL_PUFF, 2);
-    expect(bulk(data, 1000, 1000, -500)).toBe(1);
+    expect(bulk(data, small.x, 1430, small.z)).toBeCloseTo(small.radius / 2 / FULL_PUFF, 1);
+  });
+
+  it('stays full for clouds that a whale added, so that its rings do not fade out', () => {
+    const field = single();
+    addCloud(field, { x: -3000, z: 2000, base: 1400, puffs: [{ x: 0, y: 1410, z: 0, radius: 8 }] });
+    expect(bulk(bulkVolume(field, 0, 0), -3000, 1410, 2000)).toBe(1);
   });
 });
 
