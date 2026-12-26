@@ -1,3 +1,4 @@
+import { headSwell } from '../whale/headSwell';
 import { anchorOf } from '../whale/individual';
 import { SPECIES, type SpeciesId } from '../whale/species';
 import type { Vec3 } from './flight';
@@ -17,6 +18,8 @@ export interface Spout {
   species: SpeciesId;
   position: Vec3;
   direction: Vec3;
+  /** 頭を大きく描く画風で、position に足すずれ */
+  swell: Vec3;
   /** 吹いた個体の向き */
   yaw: number;
   /** 種の基準の体長に対する、吹いた個体の体長の比 */
@@ -30,6 +33,7 @@ export const createSpoutPool = (): Spout[] =>
     species: 'humpback',
     position: { x: 0, y: 0, z: 0 },
     direction: { x: 0, y: 1, z: 0 },
+    swell: { x: 0, y: 0, z: 0 },
     yaw: 0,
     size: 1,
     start: -Infinity,
@@ -58,8 +62,11 @@ export function emitSpout(pool: Spout[], npc: Npc, time: number): void {
   for (const other of pool) if (other.start < spout.start) spout = other;
   const { individual } = npc;
   const species = SPECIES[individual.species];
-  const { blowhole } = species.variants.find((v) => v.id === individual.variant)!;
-  rotate(spout.position, ...anchorOf(individual, blowhole.position), npc);
+  const { blowhole, length } = species.variants.find((v) => v.id === individual.variant)!;
+  const [x, y, z] = anchorOf(individual, blowhole.position);
+  rotate(spout.position, x, y, z, npc);
+  const swollen = headSwell(x / (length * individual.scale)) - 1;
+  rotate(spout.swell, 0, y * swollen, z * swollen, npc);
   spout.position.x += npc.position.x;
   spout.position.y += npc.position.y;
   spout.position.z += npc.position.z;

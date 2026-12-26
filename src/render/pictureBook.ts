@@ -9,12 +9,14 @@ import type { Individual } from '../whale/individual';
 import type { WhaleMeshes } from '../whale/loadMesh';
 import { createAbilityFx } from './abilityFx';
 import { createClouds } from './clouds';
+import { createGouache } from './gouache';
 import { createRestingWhales } from './restingWhales';
 import { createSleep, type Sleep } from '../sim/sleep';
 import { createLighting } from './material';
 import { createRings, ringsWithoutPlayer } from './rings';
 import { createRiftClip } from './riftClip';
 import { createSky } from './sky';
+import { createRealisticSplash } from './realisticSplash';
 import { createSplash } from './splash';
 import { createSpouts } from './spouts';
 import type { StyleId } from './style';
@@ -22,6 +24,7 @@ import { createTerrainView } from './terrain';
 import type { TerrainSource } from './terrainSource';
 import { createUnderwater } from './underwater';
 import { createWildlife, type Wildlife } from '../sim/wildlife';
+import { createWatercolor } from './watercolor';
 import { createWildlifeView } from './wildlife';
 import { createInstance, createWhaleView, writeNpc, writePlayer, type WhaleInstance } from './whale';
 
@@ -38,6 +41,7 @@ export function createPictureBook(
   wildlife: Wildlife = createWildlife(0),
 ) {
   const scene = new THREE.Scene();
+  const gouache = style === 'pictureBook' ? createGouache() : null;
   const clip = createRiftClip();
   const lighting = { ...createLighting(style), ...clip };
   const whales = createWhaleView(lighting, style, meshes);
@@ -48,12 +52,13 @@ export function createPictureBook(
   const sky = createSky(lighting, style);
   const clouds = createClouds(lighting, style, sky.overlay);
   const underwater = createUnderwater(lighting, style, water.items);
-  const splash = createSplash(lighting, style, water.fx);
+  const splash = (style === 'realistic' ? createRealisticSplash : createSplash)(lighting, style, water.fx);
   const creatures = createWildlifeView(lighting, style, wildlife);
   /** 裂け目の面で切って描く物。裂け目の奥にある分は、窓の外からも見える */
   const clipped = new THREE.Group().add(whales.object, spouts.object, splash.object, rings.object, fx.object, creatures.object);
   scene.add(sky.object, terrain.object, underwater.object, clouds.object, clipped);
 
+  const watercolor = style === 'watercolor' ? createWatercolor() : null;
   const own = createInstance(player());
   const rest = createRestingWhales(sleep);
   const instances = new WeakMap<Npc, WhaleInstance>();
@@ -69,9 +74,13 @@ export function createPictureBook(
       terrain.prepare(renderer);
       clouds.prepare(renderer, camera);
     },
-    composite: clouds.composite,
+    composite: gouache ?? watercolor?.composite ?? clouds.composite,
+    release: gouache?.release,
     restart: clouds.restart,
-    warmUp: clouds.warmUp,
+    async warmUp(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
+      await watercolor?.warmUp(renderer);
+      await clouds.warmUp?.(renderer, camera);
+    },
     warmUpTargets: () =>
       whales
         .warmUpTargets()
@@ -108,12 +117,13 @@ export function createPictureBook(
       spouts.draw(herd.spouts, herd.time, state.origin);
       // 波の高さは地形の更新で画風ごとに切り替わるので、水面を見る splash と underwater より先に呼ぶ
       terrain.update(state);
-      splash.draw(state.origin, state.time);
+      splash.draw(state.origin, state.time, camera.position);
       creatures.draw(state.origin, state.time, camera.position);
       underwater.update(state, camera);
       rings.draw(hidesPlayer() ? ringsWithoutPlayer(chorus.rings) : chorus.rings, herd.time, state.origin, camera.position);
       sky.update(state, herd);
       clouds.update(state);
+      watercolor?.update(state);
     },
   };
 }

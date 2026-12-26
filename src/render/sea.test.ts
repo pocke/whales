@@ -18,7 +18,7 @@ function turnedReads() {
 describe('sea patterns', () => {
   it('do not move when the origin is shifted by the pattern period', () => {
     const reads = turnedReads();
-    expect(reads.length).toBeGreaterThanOrEqual(7);
+    expect(reads.length).toBeGreaterThanOrEqual(6);
     for (const { matrix, period } of reads) {
       const [a, b, c, d] = matrix as [number, number, number, number];
       const [u, v = u] = period as [number, number?];

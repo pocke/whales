@@ -4,6 +4,7 @@ import { SPLASH_LIFE, type Splash, type WaterFx } from '../sim/waterFx';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
 import { RIFT_CLIP_PARS } from './riftClip';
+import { instances, particleGeometry, ringGrid, show, warmUpSamples } from './splashGeometry';
 import { styleDefines, type StyleId } from './style';
 
 const DROPS = 150;
@@ -17,12 +18,7 @@ const KINDS = { enter: 0, exit: 1, drip: 2 };
 
 /** 白い水の色。三つの画の部品で揃える */
 const WATER_PARS = /* glsl */ `
-#if STYLE == 3
-// トーンマッピングで白が飛ぶと、水の透けが見えなくなる
-vec3 sprayWhite() { return sunColor * .46 + ambientColor * .7; }
-#else
 vec3 sprayWhite() { return sunColor * .8 + ambientColor * .85; }
-#endif
 vec3 sprayTint() { return mix(sprayWhite(), waterBright * waterLight() * 2., .55); }
 float ringNoise(float angle, float frequency, float seed) { return noise3(vec3(cos(angle) * frequency, sin(angle) * frequency, seed)); }
 /** 水面の泡を見るときの座標。ローポリは三角の升目ごとに同じ値にする */
@@ -175,20 +171,15 @@ void main() {
 #if STYLE == 0
     alpha = (1. - smoothstep(.82, .96, r)) * .96;
     color = mix(sprayTint(), white * 1.08, smoothstep(-.3, .25, vUv.x + vUv.y * .5));
+    color = mix(color, waterMid * waterLight() * 1.1, smoothstep(.56, .66, r));
 #elif STYLE == 1
     float diamond = abs(vUv.x) + abs(vUv.y) * 1.15;
     alpha = (1. - smoothstep(.9, 1., diamond)) * .95;
     color = mix(sprayTint(), white * 1.08, step(0., vUv.y));
-#elif STYLE == 2
+#else
     r += (noise3(vec3(vUv * 2.4, vSeed * 40.)) - .5) * .7;
     alpha = (1. - smoothstep(.45, 1., r)) * .7;
     color = mix(white, sprayTint() * .92, smoothstep(.35, .7, r));
-#else
-    float rim = smoothstep(.45, .95, r);
-    alpha = (1. - smoothstep(.75, 1., r)) * (.45 + .3 * rim);
-    float glint = 1. - smoothstep(.1, .45, length(q - vec2(.3, .3)));
-    float back = pow(max(dot(normalize(vWorld - cameraPosition), sunDir), 0.), 6.);
-    color = mix(sprayTint() * 1.15, white, rim * .6) + sunColor * (glint * .9 + back * 1.6);
 #endif
     alpha *= smoothstep(-.1, .5, vWorld.y);
   } else if (vShape < 1.5) {
@@ -222,8 +213,6 @@ void main() {
     float threshold = .72 - .46 * density;
 #if STYLE == 2
     alpha = smoothstep(threshold - .09, threshold + .09, grain) * (.55 + .45 * (1. - smoothstep(0., .2, grain - threshold)));
-#elif STYLE == 3
-    alpha = smoothstep(threshold - .04, threshold + .1, grain) * (.6 + .4 * finer);
 #else
     alpha = smoothstep(threshold - .02, threshold + .025, grain);
 #endif
@@ -313,7 +302,6 @@ void main() {
   float threshold = .12 + .4 * v * v + .5 * smoothstep(.25, 1.5, vAge) - vColumn * .08;
   float body_ = smoothstep(threshold - .04, threshold + .06, n);
   float lace = 1. - smoothstep(.0, .14, n - threshold);
-  vec3 view = normalize(vWorld - cameraPosition);
   vec3 white = sprayWhite();
   float foot = 1. - smoothstep(0., .14, v);
   vec3 color = mix(sprayTint(), white, clamp(lace + v * .5 + foot, 0., 1.));
@@ -322,22 +310,16 @@ void main() {
 #if STYLE == 0
   body_ = step(threshold, n);
   color = mix(sprayTint(), white * 1.05, step(.5, max(lace, max(foot, max(v, fold * 1.05 - .1)))));
+  color = mix(color, waterMid * waterLight() * 1.1, 1. - step(threshold + .045, n));
   alpha = body_ * .85;
 #elif STYLE == 1
   vec3 normal = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
   float facet = abs(dot(normal, normalize(sunDir + vec3(0., .4, 0.))));
   color = mix(sprayTint() * .9, white * 1.1, facet);
   alpha = step(threshold, n) * .78;
-#elif STYLE == 2
+#else
   alpha = smoothstep(threshold - .12, threshold + .14, n) * (.4 + .4 * lace);
   color = mix(white, sprayTint() * .9, smoothstep(.02, .12, n - threshold) * (1. - smoothstep(.12, .2, n - threshold)));
-#else
-  vec3 radial = vec3(cos(a + vSeed), 0., sin(a + vSeed));
-  float grazing = 1. - abs(dot(view, radial));
-  float back = pow(max(dot(view, sunDir), 0.), 5.);
-  color += sunColor * back * (.5 + 1.2 * (1. - lace)) + skyColor(reflect(view, radial)) * grazing * grazing * .35;
-  color = mix(color * vec3(.62, .82, .92), color * 1.25, smoothstep(.3, .7, fold));
-  alpha *= (.4 + .55 * grazing * grazing) * (.55 + .9 * fold);
 #endif
   alpha *= vAlpha * (1. - smoothstep(.9, 1.9, vAge)) * (1. - smoothstep(.85, 1., v)) * smoothstep(1.5, 6., length(vWorld - cameraPosition));
   if (alpha < .01 || underwaterPixel(vWorld) || riftKept(vWorld) < 0.) discard;
@@ -358,7 +340,7 @@ in vec4 iShape;
 /** x: クジラの番号 */
 in vec4 iSeed;
 out vec3 vWorld;
-out vec2 vGrid, vMeters, vOutward;
+out vec2 vGrid, vMeters;
 out float vAlpha, vChurn;
 
 void main() {
@@ -372,7 +354,6 @@ void main() {
   vec2 local = vec2(cos(a) * iShape.x * (1.02 + spread * (.7 + 2.2 * back * churn)), sin(a) * iShape.y * (1.08 + spread));
   vec2 forward = vec2(cos(iAt.w), sin(iAt.w));
   vec2 flat_ = forward * local.x + vec2(-forward.y, forward.x) * local.y;
-  vOutward = forward * cos(a) + vec2(-forward.y, forward.x) * sin(a);
   float bulge = (.15 + iShape.y * .4 * churn) * (1. + .9 * front * churn) * (.6 + .5 * ragged);
   float fall = 1. - v;
   vec3 world = vec3(iAt.x + flat_.x, iAt.y + .06 + bulge * fall * fall, iAt.z + flat_.y);
@@ -394,7 +375,7 @@ ${COMMON}
 ${RIFT_CLIP_PARS}
 ${WATER_PARS}
 in vec3 vWorld;
-in vec2 vGrid, vMeters, vOutward;
+in vec2 vGrid, vMeters;
 in float vAlpha, vChurn;
 out vec4 outColor;
 
@@ -412,68 +393,15 @@ void main() {
   float swell = (1. - v) * (1. - v) * smoothstep(0., .25, v);
 #if STYLE == 2
   float foam = smoothstep(threshold - .1, threshold + .1, grain);
-#elif STYLE == 3
-  float foam = smoothstep(threshold - .04, threshold + .12, grain);
 #else
   float foam = smoothstep(threshold - .02, threshold + .025, grain);
 #endif
   vec3 water = mix(sprayTint() * .8, skyColor(vec3(view.x, abs(view.y) + .15, view.z)), .45);
-#if STYLE == 3
-  water += sunColor * pow(max(dot(reflect(view, normalize(vec3(vOutward.x * .5, 1., vOutward.y * .5))), sunDir), 0.), 60.) * 2.;
-#endif
   vec3 color = mix(water, sprayWhite(), foam);
   float alpha = max(foam * smoothstep(0., .1, density) * .92, swell * .42) * (1. - smoothstep(.8, 1., v)) * vAlpha;
   if (alpha < .01 || underwaterPixel(vWorld) || riftKept(vWorld) < 0.) discard;
   outColor = vec4(applyFog(color, vWorld), alpha);
 }`;
-
-/** 一周 columns 個、根元から先へ rows 段の帯を、layers 枚重ねる */
-function ringGrid(columns: number, rows: number, layers: number) {
-  const grid: number[] = [];
-  const indices: number[] = [];
-  for (let layer = 0; layer < layers; layer++) {
-    const base = grid.length / 3;
-    for (let row = 0; row <= rows; row++) for (let i = 0; i <= columns; i++) grid.push(i / columns, row / rows, layer);
-    for (let row = 0; row < rows; row++) {
-      for (let i = 0; i < columns; i++) {
-        const at = base + row * (columns + 1) + i;
-        const up = at + columns + 1;
-        indices.push(at, at + 1, up + 1, at, up + 1, up);
-      }
-    }
-  }
-  const geometry = new THREE.InstancedBufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(grid.length), 3));
-  geometry.setAttribute('grid', new THREE.Float32BufferAttribute(grid, 3));
-  geometry.setIndex(indices);
-  return geometry;
-}
-
-function particleGeometry() {
-  const corners = new Float32Array(PARTICLES * 8);
-  const particles = new Float32Array(PARTICLES * 4);
-  const indices: number[] = [];
-  for (let i = 0; i < PARTICLES; i++) {
-    corners.set([-1, -1, 1, -1, 1, 1, -1, 1], i * 8);
-    particles.fill(i, i * 4, i * 4 + 4);
-    indices.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
-  }
-  const geometry = new THREE.InstancedBufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(PARTICLES * 12), 3));
-  geometry.setAttribute('corner', new THREE.BufferAttribute(corners, 2));
-  geometry.setAttribute('particle', new THREE.BufferAttribute(particles, 1));
-  geometry.setIndex(indices);
-  return geometry;
-}
-
-/** vec4 の属性を詰めるインスタンスの入れ物 */
-function instances(geometry: THREE.InstancedBufferGeometry, names: string[], capacity: number) {
-  const stride = names.length * 4;
-  const array = new Float32Array(capacity * stride);
-  const buffer = new THREE.InstancedInterleavedBuffer(array, stride).setUsage(THREE.DynamicDrawUsage);
-  names.forEach((name, i) => geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(buffer, 4, i * 4)));
-  return { array, buffer };
-}
 
 function effectMaterial(lighting: Lighting, style: StyleId, vertexShader: string, fragmentShader: string) {
   return shader({
@@ -487,9 +415,9 @@ function effectMaterial(lighting: Lighting, style: StyleId, vertexShader: string
   });
 }
 
-/** 水しぶき、王冠と水柱、水面の泡、体の周りの盛り上がり、泡、滴る水 */
+/** 水しぶき、王冠と水柱、水面の泡、体の周りの盛り上がり、泡、滴る水。写実は realisticSplash.ts が描く */
 export function createSplash(lighting: Lighting, style: StyleId, fx: WaterFx) {
-  const spray = particleGeometry();
+  const spray = particleGeometry(PARTICLES);
   const sprays = instances(spray, ['iPlace', 'iForm'], fx.splashes.length);
   const columns = style === 'lowPoly' ? 22 : 64;
   const sheet = ringGrid(columns, style === 'lowPoly' ? 4 : 8, 2);
@@ -497,7 +425,6 @@ export function createSplash(lighting: Lighting, style: StyleId, fx: WaterFx) {
   const collar = ringGrid(style === 'lowPoly' ? 18 : 48, style === 'lowPoly' ? 3 : 5, 1);
   const collars = instances(collar, ['iAt', 'iShape', 'iSeed'], COLLARS);
 
-  // 水面の泡を含む粒を先に描く。後に描くと、泡が王冠を塗りつぶす
   // 水面の泡を含む粒を先に描く。後に描くと、泡が王冠を塗りつぶす
   const meshes = [
     new THREE.Mesh(spray, effectMaterial(lighting, style, particleVertex, particleFragment)),
@@ -524,23 +451,9 @@ export function createSplash(lighting: Lighting, style: StyleId, fx: WaterFx) {
     array[at + 7] = splash.seed;
   };
 
-  const show = (mesh: THREE.Mesh, geometry: THREE.InstancedBufferGeometry, buffer: THREE.InstancedInterleavedBuffer, count: number) => {
-    geometry.instanceCount = count;
-    mesh.visible = count > 0;
-    if (count > 0) buffer.needsUpdate = true;
-  };
-
   return {
     object,
-    warmUpTargets() {
-      return meshes.map((mesh) => {
-        const sample = mesh.geometry.clone() as THREE.InstancedBufferGeometry;
-        sample.instanceCount = 1;
-        const target = new THREE.Mesh(sample, mesh.material);
-        target.frustumCulled = false;
-        return target;
-      });
-    },
+    warmUpTargets: () => warmUpSamples(meshes),
     draw(origin: { x: number; z: number }, time: number) {
       let count = 0;
       let crowns = 0;

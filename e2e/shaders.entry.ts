@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { createLighting } from '../src/render/material';
+import { createGouache } from '../src/render/gouache';
 import { createMotes } from '../src/render/motes';
+import { createRealisticSplash } from '../src/render/realisticSplash';
 import { createRenderer } from '../src/render/renderer';
 import { createSplash } from '../src/render/splash';
 import { createWildlifeView } from '../src/render/wildlife';
@@ -9,6 +11,7 @@ import { createRings } from '../src/render/rings';
 import { createSpouts } from '../src/render/spouts';
 import { STYLES } from '../src/render/style';
 import { createUnderwater } from '../src/render/underwater';
+import { createWatercolor } from '../src/render/watercolor';
 import { createWhaleView, type WhaleInstance } from '../src/render/whale';
 import { buildWhaleMesh } from '../src/whale/buildMesh';
 import { createAbilities } from '../src/sim/ability';
@@ -20,6 +23,12 @@ import { createWorld } from '../src/sim/world';
 import { individualOf } from '../src/whale/individual';
 import type { WhaleMeshes } from '../src/whale/loadMesh';
 import { SPECIES, SPECIES_IDS } from '../src/whale/species';
+
+// 水彩は紙を Worker に頼む。まとめ読みした部品からは Worker を起動できず、コンパイルの確認に中身は要らない
+window.Worker = class {
+  postMessage() {}
+  terminate() {}
+} as unknown as typeof Worker;
 
 const renderer = createRenderer(document.body.appendChild(document.createElement('canvas')));
 renderer.resize(64, 64, 1);
@@ -52,14 +61,19 @@ const diver = new THREE.PerspectiveCamera();
 diver.position.set(0, -5, 0);
 
 let drawn = 0;
+const source = new THREE.WebGLRenderTarget(64, 64, { depthTexture: new THREE.DepthTexture(64, 64, THREE.FloatType) });
+for (const light of [false, true]) {
+  createGouache(() => ({ light }))(renderer.webgl, renderer.camera, source);
+  drawn++;
+}
 for (const style of STYLES) {
   const lighting = createLighting(style);
   const view = createWhaleView(lighting, style, meshes);
   view.draw(whales, { x: 0, y: 0, z: 40 });
   const spouts = createSpouts(lighting, style);
   spouts.draw(blows, 1, { x: 0, z: 0 });
-  const splash = createSplash(lighting, style, fx);
-  splash.draw({ x: 0, z: 0 }, 0);
+  const splash = (style === 'realistic' ? createRealisticSplash : createSplash)(lighting, style, fx);
+  splash.draw({ x: 0, z: 0 }, 0, { x: 0, y: 0, z: 40 });
   const wildlife = createWildlife(1);
   moveWildlife(wildlife, { x: 0, y: 100, z: 0, length: 14 }, [], () => 0, 0.1);
   const creatures = createWildlifeView(lighting, style, wildlife);
@@ -72,6 +86,12 @@ for (const style of STYLES) {
   motes.draw(grains, 1, { x: 0, z: 0 });
   const scene = new THREE.Scene().add(view.object, spouts.object, splash.object, creatures.object, underwater.object, rings.object, motes.object);
   scene.traverseVisible((object) => void (drawn += object instanceof THREE.Mesh ? 1 : 0));
-  renderer.render({ scene }, { position: { x: 0, y: 0, z: 40 }, target: { x: 0, y: 0, z: 0 } } as never);
+  const state = { position: { x: 0, y: 0, z: 40 }, target: { x: 0, y: 0, z: 0 } } as never;
+  renderer.render({ scene }, state);
+  if (style === 'watercolor') {
+    let light = false;
+    const { composite } = createWatercolor(() => ({ light }));
+    for (light of [false, true, false]) renderer.render({ scene, composite }, state);
+  }
 }
 document.body.dataset.compiled = String(drawn);
