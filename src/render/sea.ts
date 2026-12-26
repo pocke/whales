@@ -388,7 +388,9 @@ void main() {
   color *= mix(vec3(1.), vec3(.7, .86, 1.05), cover * cloudShadowFrame.w);
 
 #if STYLE == 3
-  color = realisticSurface(color, n, V, slope, sea, p, footprint, vWorld.y, lit, unclouded);
+  // 高さだけが残る距離では陰影が無く、青緑の丸いむらになるので、傾きと一緒に消す
+  float relief = vWorld.y * (1. - smoothstep(50., 200., dist));
+  color = realisticSurface(color, n, V, slope, sea, p, footprint, relief, lit, unclouded);
   // オーロラは、平らな海の映り込みとして重ねる
   vec3 R = reflect(-V, n);
   float fresnel = .02 + .98 * pow(1. - max(dot(n, V), 0.), 5.);

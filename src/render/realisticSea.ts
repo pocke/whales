@@ -255,7 +255,9 @@ vec3 whitecaps(vec3 color, vec2 p, float crest, float footprint, vec3 light) {
   float web = textureLod(detailMap, (ragged + torn.rg * 6.) / vec2(32., 8.), log2(max(footprint * 90., 1.))).r;
   // 崩れた所は薄い膜とちぎれた網目になって、塗りつぶした塊にはならない
   float core = smoothstep(.3, 1., crest + (torn.g - .5) * 1.2) * smoothstep(.05, .35, crest);
-  float thread = 1. - smoothstep(0., .1, abs(web - .5));
+  float grain = textureLod(detailMap, (drift + torn.ba * 8.) / vec2(8., 8.), log2(max(footprint * 64., 1.))).a;
+  // 値が一定の所をたどると等高線に見えるので、塊を細かい粒で崩す
+  float thread = smoothstep(.4, .7, web * .6 + grain * .4);
   float foam = core * (.25 + .75 * thread) * (.4 + 1.2 * lace) * smoothstep(.35, .65, patchy);
   float streak = textureLod(detailMap, vec2(along.x / 1024., along.y / 64.), log2(max(footprint * 8., 1.))).r;
   foam += .25 * smoothstep(.62, .85, streak) * smoothstep(.35, .75, lace) * (.4 + .6 * thread);
