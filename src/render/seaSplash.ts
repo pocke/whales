@@ -32,8 +32,10 @@ export function writeSeaSplash(uniforms: ReturnType<typeof createSeaSplash>, fx:
 const f = (n: number) => n.toFixed(4);
 /** 泡の模様を読むときに、画素の変化を何倍に見なすか。大きいほど粗いミップを読む */
 const WARP_BLUR = { swirl: 6, small: 2.5, tiny: 2.8 };
-/** 画素より細い粒が波の動きでちらつくので、泡の模様全体を画素の大きさより粗く読む */
+/** 画素より細い粒は波の動きでちらつくので、泡の模様は画素の大きさより粗く読む。航跡の粒だけは WAKE_GRIT で読む */
 const FOAM_SOFT = 2.5;
+/** size は粒の模様の 1 周 (m)、soft は FOAM_SOFT を掛けた後の画素の変化をさらに何倍に見なすか */
+const WAKE_GRIT = { size: 2.6, soft: 0.4 };
 
 /** 高さの式は sim/seaReaction.ts の seaHeight と同じ。泡の模様も足す。海面のシェーダーから呼ぶ */
 export const SEA_SPLASH_PARS = /* glsl */ `
@@ -121,7 +123,9 @@ void splashSea(vec2 xz, float footprint, vec2 dx, vec2 dy, vec2 swell, out vec2 
     if (amount <= 0.) continue;
     // 粗いミップは平均の 0.5 に寄るので、そのまま網目の式に入れると全面が線になる。遠くは網目の平均の濃さにする
     float web = mix(.45, 1. - smoothstep(0., .24, abs(small_.r - .5)), fine);
-    float fresh = big.r * (waves ? .5 : .42) + swirl.r * (waves ? .22 : .18) + web * .16 + tiny.r * .24 + tiny.a * (waves ? .16 : .34);
+    // 飛沫と同じ読み方だと、航跡はなめらかな塊に見える。粒が大きい模様なら、細かく読んでも画素より細くなりにくい
+    float grit = waves ? tiny.a : textureGrad(sprayNoise, drift / ${f(WAKE_GRIT.size)}, gx * ${f(WAKE_GRIT.soft)} / ${f(WAKE_GRIT.size)}, gy * ${f(WAKE_GRIT.soft)} / ${f(WAKE_GRIT.size)}).a;
+    float fresh = big.r * (waves ? .5 : .42) + swirl.r * (waves ? .22 : .18) + web * .16 + tiny.r * .24 + grit * (waves ? .16 : .34);
     float lace = web * .36 + streak * .46 + big.r * .22 + tiny.r * .18 + tiny.a * .1;
     float pattern = mix(fresh, lace, torn);
     float threshold = (waves ? 1. : 1.08) - amount * .95;

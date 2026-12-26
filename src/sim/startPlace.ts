@@ -3,16 +3,14 @@ import { dropAbility, type Abilities } from './ability';
 import type { CameraState } from './camera';
 import { createCamera } from './camera';
 import { createWhale } from './flight';
+import { loadStartPlace, START_PLACE_KEY, START_PLACES, type StartPlace } from './startPlaceChoice';
 import type { Terrain } from './terrain';
 import { createSeaMoves } from './seaGestures';
 import { findSeaStart, findStart, placeAt, type Start } from './terrainStart';
 import type { WaterStage } from './waterStage';
 import type { World } from './world';
 
-export const START_PLACES = ['sky', 'sea'] as const;
-export type StartPlace = (typeof START_PLACES)[number];
-
-const KEY = 'whales.startPlace';
+export { START_PLACES, type StartPlace };
 
 export function createStartControl(storage: GetStorage, terrain: Terrain) {
   const found = new Map<StartPlace, Start>();
@@ -24,11 +22,7 @@ export function createStartControl(storage: GetStorage, terrain: Terrain) {
     }
     return start;
   };
-  let place: StartPlace = 'sky';
-  try {
-    const saved = storage().getItem(KEY);
-    place = START_PLACES.find((p) => p === saved) ?? 'sky';
-  } catch {}
+  let place = loadStartPlace(storage);
   /** 最後に移った (か、移るつもりの無い) 場所 */
   let arrived = place;
   let pending = false;
@@ -41,7 +35,7 @@ export function createStartControl(storage: GetStorage, terrain: Terrain) {
     choose(next: StartPlace) {
       place = next;
       try {
-        storage().setItem(KEY, place);
+        storage().setItem(START_PLACE_KEY, place);
       } catch {}
     },
     /** 泳いで着いた場所を、選んでいる場所として示す。次に開いたときの場所は変えない */

@@ -232,6 +232,54 @@ describe('calling', () => {
     expect(pod.drawnUntil).toBeGreaterThan(herd.time);
   });
 
+  it('answers with a voice once a whale of the pod has finished its song', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'humpback', 300);
+    chorus.turns.set(pod, Infinity);
+    const [first, ...rest] = pod.whales;
+    for (const whale of rest) chorus.singing.set(whale, herd.time + 60);
+    chorus.singing.set(first, herd.time + 30);
+    callOut(chorus, herd, around, 7);
+    herd.time += 10;
+    callOut(chorus, herd, around, 7);
+    chorus.sounds.length = 0;
+    expect(listen(chorus, herd, around, 19)).toEqual([]);
+    expect(listen(chorus, herd, around, 25).map((sound) => sound.follow)).toEqual([first.position]);
+  });
+
+  it('still answers after the songs when the pod has only just welcomed the player', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'humpback', 300);
+    chorus.turns.set(pod, Infinity);
+    for (const whale of pod.whales) chorus.singing.set(whale, herd.time + 30);
+    callOut(chorus, herd, around, 7);
+    // 返事の番より後に迎えの合図の番が来るように、迎えを先に予約しておく
+    chorus.pending.push({ at: herd.time + 15, npc: pod.whales[0]!, pod, toPlayer: true, kind: 'reply', greeting: true });
+    chorus.sounds.length = 0;
+    expect(listen(chorus, herd, around, 45)).toHaveLength(1);
+  });
+
+  it('answers later still when the pod has started singing again', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'humpback', 300);
+    chorus.turns.set(pod, Infinity);
+    for (const whale of pod.whales) chorus.singing.set(whale, herd.time + 30);
+    callOut(chorus, herd, around, 7);
+    chorus.sounds.length = 0;
+    listen(chorus, herd, around, 20);
+    for (const whale of pod.whales) chorus.singing.set(whale, herd.time + 30);
+    expect(listen(chorus, herd, around, 25)).toEqual([]);
+    expect(listen(chorus, herd, around, 20)).toHaveLength(1);
+  });
+
+  it('gives no late answer from a pod which has been left out of hearing', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'humpback', 300);
+    chorus.turns.set(pod, Infinity);
+    for (const whale of pod.whales) chorus.singing.set(whale, herd.time + 30);
+    callOut(chorus, herd, around, 7);
+    chorus.sounds.length = 0;
+    listen(chorus, herd, around, 10);
+    around.player.x -= VOICES.humpback.range;
+    expect(listen(chorus, herd, around, 40)).toEqual([]);
+  });
+
   it('counts the time away from the game towards the song of the player', () => {
     const { herd, around, chorus } = scene('humpback', 'humpback', 5000);
     singOut(chorus, herd, around, 7);

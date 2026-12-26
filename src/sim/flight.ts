@@ -28,6 +28,7 @@ const MAX_YAW_LEAD = 1.4;
 const YAW_TAU = 0.7;
 const PITCH_TAU = 0.7;
 const LEAP_PITCH_TAU = 0.15;
+const LANDING_TAU = 0.35;
 const FLOOR_SOFT_ZONE = 40;
 const CEILING_SOFT_ZONE = 100;
 /** この距離だけ先の地面を見て、届く前に越えられる速さで浮き始める */
@@ -93,6 +94,8 @@ export interface WhaleState {
   bodyLength: number;
   /** 水面から跳ねて、弧を描いている間の速度と、飛び出したときの上向きの速さ */
   leap: (Vec3 & { launch: number }) | null;
+  /** 着水した直後は 1。0 に下がるまで、上下の速さに合わせた頭の上げ下げを抑える */
+  landing: number;
 }
 
 /** 地面の高さ。海の上では海底を返す (0 以下) */
@@ -117,6 +120,7 @@ export const createWhale = (y = 120): WhaleState => ({
   tempo: 1,
   bodyLength: 14,
   leap: null,
+  landing: 0,
 });
 
 export const forwardVector = (yaw: number, pitch: number): Vec3 => ({
@@ -131,8 +135,8 @@ export const bodyPitch = (whale: WhaleState): number => {
   return whale.leap ? whale.pitch : clamp(tilted(whale, whale.pitch), -PITCH_LIMIT, PITCH_LIMIT);
 };
 
-const tilted = ({ verticalSpeed, speed }: WhaleState, pitch: number) =>
-  pitch + 0.5 * Math.atan2(verticalSpeed - speed * Math.sin(pitch), speed);
+const tilted = ({ verticalSpeed, speed, landing }: WhaleState, pitch: number) =>
+  pitch + (1 - landing) * 0.5 * Math.atan2(verticalSpeed - speed * Math.sin(pitch), speed);
 
 /** 弧を途中で打ち切る。体の傾きと上下の速さは、打ち切る前のまま続く */
 export function cutLeap(whale: WhaleState): void {
@@ -284,6 +288,7 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
   whale.verticalSpeed = vertical;
   whale.speed = speed;
   whale.roll = approach(whale.roll, clamp(whale.yawRate * 0.8, -0.6, 0.6), dt, 0.5);
+  whale.landing = approach(whale.landing, 0, dt, LANDING_TAU);
   stepTailBeat(whale, { ...beat, usual: 0.8 + 1.4 * Math.min(1, speedRatio(speed)) + 1.8 * whale.dash }, dt);
   limitTarget(whale);
   if (beforeY < 0 && whale.position.y >= 0 && vertical >= BREACH_VERTICAL && pitch > 0.2 && ground < 0) launch(whale, controls, floor);
@@ -337,6 +342,8 @@ function endLeap(whale: WhaleState, leap: NonNullable<WhaleState['leap']>, contr
   const grounded = leap.y < 0 && whale.position.y < ground + clearanceOver(ground, FLOOR_CLEARANCE, whale.bodyLength);
   if (!swimAway && !splashed && !grounded) return false;
   whale.leap = null;
+  // 弧の間は傾きが pitch だけなので、泳ぎの式にすぐ戻すと、浅い海では海底から浮く速さの分だけ頭が跳ねる
+  whale.landing = 1;
   const arc = arcPitch(leap);
   whale.targetPitch = swimAway ? Math.max(0, arc) : arc * 0.6;
   limitTarget(whale);

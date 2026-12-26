@@ -63,3 +63,23 @@ test.describe('with a chosen language', () => {
     await expectTexts(page, 'en');
   });
 });
+
+for (const [saved, chosen] of [
+  [null, 'sky'],
+  ['sea', 'sea'],
+] as const) {
+  test(`marks the ${chosen} as the place to start in before the program arrives`, async ({ page }) => {
+    if (saved) await page.addInitScript((place) => localStorage.setItem('whales.startPlace', place), saved);
+    await openWithoutProgram(page);
+    await expect(page.locator('#title [data-start-place][aria-pressed="true"]')).toHaveAttribute('data-start-place', chosen);
+    await expect(page.locator('#title [data-start-place][aria-pressed="false"]')).toHaveCount(1);
+  });
+}
+
+// 共有された景色の場所は地形を読まないと分からないので、本体が示すまで色を付けない
+test('marks no place to start in for a shared view until the program shows where it is', async ({ page }) => {
+  await page.route('**/assets/*.js', () => {});
+  await page.goto('./?s=1.1.-3371.-28.-13322.0.780.0.humpback.1', { waitUntil: 'commit' });
+  await expect(page.locator('#status')).not.toBeEmpty();
+  await expect(page.locator('#title [data-start-place][aria-pressed="true"]')).toHaveCount(0);
+});

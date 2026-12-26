@@ -148,11 +148,43 @@ function leadFor({ position, speed, dash, kick, bodyLength, tempo }: WhaleState)
   );
 }
 
+const baseHalfHeight = (length: number, camera: CameraState) =>
+  Math.max(length * 0.45 + 6, (cameraRise(camera) / 2 + 4) / 0.65);
+
+/** 幅 halfWidth の楕円の下の縁が、どこでも地面より上になる中心の高さ */
+function heightAboveGround(
+  { x, z, yaw }: { x: number; z: number; yaw: number },
+  halfWidth: number,
+  halfHeight: number,
+  floor: FloorHeight,
+): number {
+  let y = -Infinity;
+  // 端の 1 割は細いので、地面にかかっても沈んで見えない
+  for (let across = -0.9; across <= 0.9; across += 0.1) {
+    const side = across * halfWidth;
+    const ground = floor(x - Math.sin(yaw) * side, z + Math.cos(yaw) * side);
+    y = Math.max(y, ground + 1 + halfHeight * Math.sqrt(1 - across * across));
+  }
+  return y;
+}
+
+/** 斜面の横では、高さに合わせた幅だと端が地面に刺さるので、刺さらない幅まで狭める */
+function widthAboveGround(
+  center: { x: number; y: number; z: number; yaw: number },
+  halfHeight: number,
+  narrowest: number,
+  floor: FloorHeight,
+): number {
+  let halfWidth = halfHeight * 1.4;
+  while (halfWidth > narrowest && heightAboveGround(center, halfWidth, halfHeight, floor) > center.y) halfWidth -= 1;
+  return Math.max(halfWidth, narrowest);
+}
+
 function placeRift(input: RiftInput): RiftPose {
   const { position, yaw } = input.whale;
   const { length, camera, floor } = input;
   const rise = cameraRise(camera);
-  const baseHeight = Math.max(length * 0.45 + 6, (rise / 2 + 4) / 0.65);
+  const baseHeight = baseHalfHeight(length, camera);
   const distance = length / 2 + leadFor(input.whale);
   const forward = { x: Math.cos(yaw), z: Math.sin(yaw) };
   const x = position.x + forward.x * distance;
@@ -173,9 +205,10 @@ function placeRift(input: RiftInput): RiftPose {
   const at = predictCrossing(pose, input);
   const low = Math.min(at.whale, at.camera);
   const halfHeight = Math.max(baseHeight, (Math.abs(at.camera - at.whale) / 2 + 4) / 0.65);
-  const clearOfGround = Math.min(floor(x, z) + 1 + halfHeight, low + 0.65 * halfHeight);
+  const clearOfGround = Math.min(heightAboveGround(pose, halfHeight * 1.4, halfHeight, floor), low + 0.65 * halfHeight);
   const y = Math.max((at.whale + at.camera) / 2, clearOfGround);
-  return { ...pose, y, halfWidth: halfHeight * 1.4, halfHeight };
+  const halfWidth = widthAboveGround({ ...pose, y }, halfHeight, baseHeight, floor);
+  return { ...pose, y, halfWidth, halfHeight };
 }
 
 /** 体長が変わるとカメラの高さも変わるので、中心はそのままで、通る高さが収まるまで広げる */
@@ -183,7 +216,8 @@ function widen(pose: RiftPose, input: RiftInput): RiftPose {
   const at = predictCrossing(pose, input);
   const reach = Math.max(Math.abs(at.camera - pose.y), Math.abs(at.whale - pose.y));
   const halfHeight = Math.max(pose.halfHeight, (reach + 4) / 0.65);
-  return { ...pose, length: input.length, halfWidth: halfHeight * 1.4, halfHeight };
+  const halfWidth = widthAboveGround(pose, halfHeight, baseHalfHeight(input.length, input.camera), input.floor);
+  return { ...pose, length: input.length, halfWidth, halfHeight };
 }
 
 export function stepRift(rift: Rift, input: RiftInput, frameTime: number): RiftEvent[] {

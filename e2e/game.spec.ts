@@ -59,6 +59,32 @@ test.describe('in Japanese', () => {
     await expect.poll(speed).toBeLessThan(30);
   });
 
+  test('stops following the tail beats with the wind when the menu opens at the start of a dash', async ({ page }) => {
+    await page.addInitScript(() => {
+      // 尾を打つ間の音は、打ち下ろしに追いつく短い時定数で寄せる
+      const follow = AudioParam.prototype.setTargetAtTime;
+      const beats = window as unknown as { beats: number };
+      beats.beats = 0;
+      AudioParam.prototype.setTargetAtTime = function (target, start, timeConstant) {
+        if (timeConstant === 0.08) beats.beats++;
+        return follow.call(this, target, start, timeConstant);
+      };
+    });
+    await page.goto('./');
+    const beats = () => page.evaluate(() => (window as unknown as { beats: number }).beats);
+    await play(page);
+
+    await page.keyboard.down('Space');
+    await expect.poll(beats).toBeGreaterThan(0);
+    await page.keyboard.press('Escape');
+    await expect(screen(page)).toHaveAttribute('data-screen', 'menu');
+    await page.keyboard.up('Space');
+
+    const opened = await beats();
+    await page.waitForTimeout(500);
+    expect(await beats()).toBe(opened);
+  });
+
   test('starts, pauses in the menu, resumes and returns to the title', async ({ page }) => {
     await page.goto('./');
     await expect(startButton(page)).toHaveText('泳ぐ');
