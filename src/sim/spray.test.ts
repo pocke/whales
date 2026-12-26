@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { farthestFirst, PUFF, PUFF_AIR, PUFF_STRIDE, PUFF_WATER, splashShape, writeCollarPuffs, writeSplashPuffs } from './spray';
+import { farthestFirst, PUFF, PUFF_AIR, PUFF_COLLAR, PUFF_STRIDE, PUFF_WATER, splashShape, writeCollarPuffs, writeSplashPuffs } from './spray';
 import type { Crossing, Splash } from './waterFx';
 
 const splash = (over: Partial<Splash> = {}): Splash => ({
   kind: 'enter', x: 100, y: 0, z: 50, yaw: 0, size: 14, strength: 0.8, start: 0, seed: 3, ...over,
 });
 
-function puffs(s: Splash, age: number, detail = 1) {
+function puffs(s: Splash, age: number) {
   const out = new Float32Array(1000 * PUFF_STRIDE);
-  const count = writeSplashPuffs(out, 0, s, age, detail);
+  const count = writeSplashPuffs(out, 0, s, age);
   return Array.from({ length: count }, (_, i) => {
     const p = out.subarray(i * PUFF_STRIDE, (i + 1) * PUFF_STRIDE);
     return { x: p[PUFF.x], y: p[PUFF.y], z: p[PUFF.z], radius: p[PUFF.radius], alpha: p[PUFF.alpha], kind: p[PUFF.kind] };
@@ -62,7 +62,7 @@ describe('writeSplashPuffs', () => {
   it('thins out billow by billow as its share goes down, without moving the rest', () => {
     const shared = (share: number) => {
       const out = new Float32Array(2000 * PUFF_STRIDE);
-      const count = writeSplashPuffs(out, 0, splash(), 0.8, 1, share);
+      const count = writeSplashPuffs(out, 0, splash(), 0.8, share);
       let alpha = 0;
       for (let i = 0; i < count; i++) alpha += out[i * PUFF_STRIDE + PUFF.alpha]!;
       return { count, alpha };
@@ -82,17 +82,30 @@ describe('writeSplashPuffs', () => {
     for (const p of high) expect(Math.hypot(p.x - s.x, p.z - s.z)).toBeLessThan(radius * 0.35);
   });
 
+  it('thins the foam around a body billow by billow', () => {
+    const crossing: Crossing = { id: 1, x: 0, z: 0, yaw: 0, long: 4, wide: 1.4, churn: 1, opacity: 1 };
+    const alphaAt = (share: number) => {
+      const out = new Float32Array(200 * PUFF_STRIDE);
+      const count = writeCollarPuffs(out, 0, crossing, 3, share);
+      let alpha = 0;
+      for (let i = 0; i < count; i++) {
+        alpha += out[i * PUFF_STRIDE + PUFF.alpha]!;
+        expect(out[i * PUFF_STRIDE + PUFF.kind]).toBe(PUFF_COLLAR);
+      }
+      return alpha;
+    };
+    const whole = alphaAt(1);
+    expect(alphaAt(0.4)).toBeLessThan(whole * 0.6);
+    for (let share = 0.2; share < 1; share += 0.02) expect(alphaAt(share + 0.02) - alphaAt(share)).toBeLessThan(whole * 0.08);
+  });
+
   it('does not make billows from drips', () => {
     expect(puffs(splash({ kind: 'drip' }), 0.5)).toEqual([]);
   });
 
-  it('makes fewer billows with a lower detail', () => {
-    expect(puffs(splash(), 0.8, 0.5).length).toBeLessThan(puffs(splash(), 0.8).length * 0.7);
-  });
-
   it('never goes past the end of the buffer', () => {
     const out = new Float32Array(10 * PUFF_STRIDE);
-    expect(writeSplashPuffs(out, 0, splash(), 1, 1)).toBe(10);
+    expect(writeSplashPuffs(out, 0, splash(), 1)).toBe(10);
   });
 });
 
@@ -118,10 +131,6 @@ describe('the puffs in a reused buffer', () => {
       const o = i * PUFF_STRIDE;
       expect([out[o + PUFF.vx], out[o + PUFF.vy], out[o + PUFF.vz]]).toEqual([0, 0, 0]);
     }
-  });
-
-  it('does not let a detail above 1 change the splash', () => {
-    expect(puffs(splash(), 0.8, 3)).toEqual(puffs(splash(), 0.8, 1));
   });
 });
 

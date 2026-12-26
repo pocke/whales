@@ -10,9 +10,9 @@ import {
   writeSplashPuffs,
 } from '../sim/spray';
 import { smoothstep } from '../sim/math';
-import { approach, createSplashShares, shareStep, stepSplashShares } from '../sim/splashShare';
+import { createSplashShares, followDetail, stepSplashShares } from '../sim/splashShare';
 import { waveHeight } from '../sim/terrainWaves';
-import type { Splash, WaterFx } from '../sim/waterFx';
+import { WET_BODIES, type Splash, type WaterFx } from '../sim/waterFx';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
 import { RIFT_CLIP_PARS } from './riftClip';
@@ -25,14 +25,11 @@ const DROPLETS = 4200;
 const DRIPS = 40;
 /** 濡れた体 1 頭から流れ落ちる水の粒と、同時に描く頭数 */
 const STREAM_DROPS = 2600;
-const MAX_WET = 2;
 const MAX_PUFFS = 2000;
 /** 着水と飛び出しの膜と滴の枠。描くのは目立つ 4 件だが、入れ替わる間は薄れる側も残る */
 const MAX_BURSTS = 8;
 /** 泡立つ水を描く体の数 */
 const MAX_COLLARS = 8;
-/** detail の下限 */
-const MIN_DETAIL = 0.2;
 const KINDS = { enter: 0, exit: 1, drip: 2 };
 
 /** 白い水の明るさ。塊、膜、滴で揃える */
@@ -151,7 +148,8 @@ void main() {
     // しぶきの奥側と低い内側は、手前の水に光を遮られて青灰に沈む
     float behind = clamp(dot(vOffset.xz, view.xz) / max(length(view.xz), 1e-3) * 2.2 + .1, 0., 1.);
     float core = (1. - smoothstep(.1, .8, length(vOffset.xz))) * (1. - smoothstep(-.3, .5, vOffset.y));
-    float shade = max(behind, core * .9);
+    // 体のまわりの泡は塊ではないので沈めない
+    float shade = vKind > -.5 ? max(behind, core * .9) : 0.;
     color = vSunLight * diffuse * diffuse * side * .7 * crease * (1. - .8 * shade)
       + ambientColor * mix(vec3(.5, .64, .82), vec3(.92, .95, 1.), height) * (.62 + .2 * crease) * mix(vec3(1.), vec3(.41, .59, .73), shade)
       + vSunLight * forwardScatter(view) * (1. - .75 * body_) * 1.3
@@ -175,8 +173,7 @@ const dropletVertex = /* glsl */ `
 #include <logdepthbuf_pars_vertex>
 ${COMMON}
 ${SPRAY_PARS}
-/** 1 回の着水の滴の数 */
-uniform float droplets, pixelAngle;
+uniform float pixelAngle;
 in vec2 corner;
 in float particle;
 in vec4 iPlace; // xyz: 起きた場所, w: 経った秒数
@@ -207,7 +204,8 @@ void main() {
     velocity = vec3(0., -9.8 * max(l, 0.) - .5, 0.);
     alpha = step(0., l) * (1. - smoothstep(.9, 1.6, l));
   } else {
-    float role = particle / droplets;
+    // 先頭から何個で打ち切っても役が同じ割合で残り、描く数を変えても粒の役が変わらないように、番号を黄金比で散らす
+    float role = fract(particle * .618034);
     if (role > .92) {
       // 水の中の泡
       float sink = smoothstep(0., .45, age);
@@ -466,11 +464,10 @@ void main() {
   outColor = vec4(applyFog(color, vWorld), min(alpha, 1.));
 }`;
 
-/** 写実の水しぶき。白い水の塊と霧と泡の雲、水の膜、滴。quality().detail (高 1、中 0.7、低 0.4) は粒の数の割合で、毎フレーム読む */
+/** 写実の水しぶき。白い水の塊と霧と泡の雲、水の膜、滴。quality().detail は粒の数の割合 (1 が全部) で、毎フレーム読む */
 export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: WaterFx, quality: () => { readonly detail: number } = () => ({ detail: 1 })) {
   const uniforms = {
     ...lighting,
-    droplets: { value: DROPLETS },
     innerSheet: { value: 1 },
     pixelAngle: { value: 0.001 },
   };
@@ -499,7 +496,7 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
   const drip = particleGeometry(DRIPS);
   const drips = instances(drip, names, fx.splashes.length);
   const stream = particleGeometry(STREAM_DROPS);
-  const streams = instances(stream, names, MAX_WET);
+  const streams = instances(stream, names, WET_BODIES);
   const dropletMaterial = material(dropletVertex, dropletFragment);
 
   const meshes = [
@@ -554,12 +551,10 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
   let detail: number | null = null;
   let drawnAt = 0;
   const follow = () => {
-    const wanted = Math.min(Math.max(quality().detail, MIN_DETAIL), 1);
-    detail = detail === null ? wanted : approach(detail, wanted, shareStep(fx.time - drawnAt));
+    detail = followDetail(detail, quality().detail, fx.time - drawnAt);
     drawnAt = fx.time;
     const drops = Math.round(DROPLETS * detail);
-    uniforms.droplets.value = drops;
-    // 四角 1 枚は添字 6 個。粒は番号で散らしてあるので、先頭だけ描いても偏らない
+    // 四角 1 枚は添字 6 個
     spray.setDrawRange(0, drops * 6);
     stream.setDrawRange(0, Math.round(STREAM_DROPS * detail) * 6);
     uniforms.innerSheet.value = smoothstep((detail - 0.45) / 0.2);
@@ -583,7 +578,7 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
       let count = 0;
       const collars = Math.min(fx.collars.length, MAX_COLLARS);
       for (let i = 0; i < collars; i++) count = writeCollarPuffs(written, count, fx.collars[i]!, time, share);
-      for (const { splash, billow } of bursts) count = writeSplashPuffs(written, count, splash, fx.time - splash.start, 1, billow * share);
+      for (const { splash, billow } of bursts) count = writeSplashPuffs(written, count, splash, fx.time - splash.start, billow * share);
       for (let i = 0; i < count; i++) {
         const o = i * PUFF_STRIDE;
         written[o + PUFF.x] = written[o + PUFF.x]! - origin.x;
@@ -604,17 +599,15 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
       show(meshes[1], puffGeometry, puffs.buffer, count);
 
       let shown = 0;
-      // 目立つ着水を後に描く
-      for (let i = bursts.length - 1; i >= 0 && shown < MAX_BURSTS; i--) {
-        const { splash, body } = bursts[i]!;
-        if (body <= 0) continue;
+      // 枠が足りなければ目立たないものを落とし、目立つ着水を後に描く
+      for (const { splash, body } of bursts.filter((burst) => burst.body > 0).slice(0, MAX_BURSTS).reverse()) {
         put(sheets.array, shown, splash, origin, time, body);
         put(sprays.array, shown++, splash, origin, time, body);
       }
       show(meshes[0], sheet, sheets.buffer, shown);
       show(meshes[2], spray, sprays.buffer, shown);
       show(meshes[3]!, drip, drips.buffer, dripCount);
-      const wet = Math.min(fx.wet.length, MAX_WET);
+      const wet = Math.min(fx.wet.length, WET_BODIES);
       for (let i = 0; i < wet; i++) {
         const body = fx.wet[i]!;
         const x = body.x - origin.x;

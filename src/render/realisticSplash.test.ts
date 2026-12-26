@@ -31,7 +31,7 @@ describe('createRealisticSplash', () => {
     expect(meshes(splash).filter((mesh) => mesh.visible)).toEqual([]);
   });
 
-  it('thins out all but the newest splashes, which would cover one another', () => {
+  it('thins out all but the most prominent splashes, which would cover one another', () => {
     const billows = (times: number) => {
       const fx = createWaterFx();
       enter(fx, times);
@@ -42,6 +42,26 @@ describe('createRealisticSplash', () => {
       return meshes(splash)[1]!.geometry.instanceCount;
     };
     expect(billows(6)).toBeLessThan(billows(1) * 4);
+  });
+
+  it('keeps the role of a droplet whatever the number of droplets drawn', () => {
+    const droplets = meshes(make())[2]!.material as THREE.ShaderMaterial;
+    expect(droplets.uniforms).not.toHaveProperty('droplets');
+  });
+
+  it('keeps the sheet of the nearest splash when many come in quick succession', () => {
+    const fx = createWaterFx();
+    const splash = make(fx);
+    for (let id = 0; id < 12; id++) {
+      const body = (y: number): Body => ({ id, x: 1100, y, z: -2400 + id * 34, vy: -12, length: 14, yaw: 0, pitch: -0.8, speed: 8 });
+      stepWaterFx(fx, [body(1)], 0.02);
+      stepWaterFx(fx, [body(-1)], 0.02);
+      splash.draw(origin, 0, eye);
+    }
+    const [sheet] = meshes(splash);
+    const place = sheet!.geometry.getAttribute('iPlace');
+    const zs = Array.from({ length: sheet!.geometry.instanceCount }, (_, i) => place.getZ(i));
+    expect(Math.max(...zs)).toBe(-2400 + 11 * 34 - origin.z);
   });
 
   it('stands the sheets on the wave where the body went in', () => {

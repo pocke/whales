@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createSplashShares, stepSplashShares } from './splashShare';
+import { createSplashShares, followDetail, stepSplashShares } from './splashShare';
 import type { Splash } from './waterFx';
 
 const splash = (over: Partial<Splash> = {}): Splash => ({ kind: 'enter', x: 0, y: 0, z: 0, yaw: 0, size: 14, strength: 0.8, start: 0, seed: 1, ...over });
@@ -48,7 +48,28 @@ describe('stepSplashShares', () => {
     expect(of(stepSplashShares(state, [slot, ...others], 0.2, eye), slot).body).toBe(1);
   });
 
+  it('holds the shares while the clock is stopped', () => {
+    const old = splash({ z: -200 });
+    const state = createSplashShares();
+    run(state, [old], 0, 1);
+    const all = [old, ...[0, 1].map((i) => splash({ x: i * 5, start: 1 }))];
+    expect(of(stepSplashShares(state, all, 1, eye), old).billow).toBe(1);
+  });
+
   it('leaves out drips and free slots', () => {
     expect(stepSplashShares(createSplashShares(), [splash({ kind: 'drip' }), splash({ start: -1 })], 1, eye)).toEqual([]);
+  });
+});
+
+describe('followDetail', () => {
+  it('takes the wanted detail at once the first time, and only little by little afterwards', () => {
+    expect(followDetail(null, 0.4, 0)).toBe(0.4);
+    expect(followDetail(1, 0.4, 0.1)).toBeCloseTo(0.8);
+    expect(followDetail(0.8, 0.4, 10)).toBe(0.4);
+  });
+
+  it('stays between the least detail and the whole', () => {
+    expect(followDetail(null, 0, 0)).toBe(0.2);
+    expect(followDetail(null, 3, 0)).toBe(1);
   });
 });

@@ -7,6 +7,8 @@ export const PUFF = { x: 0, y: 1, z: 2, radius: 3, alpha: 4, erosion: 5, spin: 6
 export const PUFF_STRIDE = 16;
 /** 白い水の塊 */
 export const PUFF_AIR = 0;
+/** 体のまわりで泡立つ水。しぶきの塊の陰は付けない */
+export const PUFF_COLLAR = -1;
 export const PUFF_MIST = 1;
 /** 水面の下の泡の雲 */
 export const PUFF_WATER = 2;
@@ -17,7 +19,7 @@ const WIND = { x: 1.3, z: 0.8 };
 
 const random = (seed: number, index: number, channel: number) => hash01(index, (seed + 1) * 131 + channel);
 
-/** しぶきの大きさ。height は水の届く高さ、radius は根元の半径、rise は届くまでの秒数 */
+/** しぶきの大きさ。height は壁の水が届く高さ (中央の柱はさらに高く上がる)、radius は根元の半径、rise は届くまでの秒数 */
 export function splashShape({ size, strength, kind }: Pick<Splash, 'size' | 'strength' | 'kind'>) {
   const leaving = kind === 'exit';
   const height = size * (0.2 + 0.75 * strength) * (leaving ? 0.8 : 1);
@@ -35,8 +37,11 @@ function arc(up: number, t: number) {
   return (up * up) / (2 * GRAVITY) - FALL * (t - apex) ** 2;
 }
 
+/** share を下げると、乱数 r の順に 1 個ずつ薄れて消える。1 以上ならどれも薄くならない */
+const thinned = (share: number, r: number) => smoothstep((share * 1.15 - r) / 0.15);
+
 /** out の at 番目から書いて、書いた後の数を返す。位置はワールド座標 */
-export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, age: number, detail: number, share = 1): number {
+export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, age: number, share = 1): number {
   if (splash.kind === 'drip') return at;
   const { size, strength, seed, yaw } = splash;
   const { height, radius, rise } = splashShape(splash);
@@ -47,8 +52,7 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
 
   /** along と across は体の向きとその横。中心からのずれ (o*) は陰影に使う */
   function put(i: number, along: number, across: number, y: number, r: number, alpha: number, erosion: number, kind: number, vAlong = 0, vAcross = 0, vy = 0) {
-    // share を下げると、番号ごとに決まった順で 1 個ずつ薄れて消える
-    alpha *= smoothstep((share * 1.15 - random(seed, i, 13)) / 0.15);
+    alpha *= thinned(share, random(seed, i, 13));
     if (count >= capacity || alpha <= 0.004) return;
     const x = forward.x * along - forward.z * across;
     const z = forward.z * along + forward.x * across;
@@ -69,11 +73,11 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
     out[o + PUFF.vy] = vy;
     out[o + PUFF.vz] = forward.z * vAlong + forward.x * vAcross;
   }
-  /** 同じ役の塊を n 個。番号は役ごとに分けて、detail を変えても残る塊の動きが変わらないようにする */
+  /** 同じ役の塊を n 個。番号は役ごとに分けて、役の間で乱数が重ならないようにする */
   function each(base: number, n: number, body: (i: number, h: (channel: number) => number, turn: number) => void) {
-    const kept = Math.round(n * Math.min(detail, 1));
-    for (let k = 0; k < kept; k++) {
+    for (let k = 0; k < n; k++) {
       const i = base + k;
+      if (thinned(share, random(seed, i, 13)) === 0) continue;
       // 黄金角で並べると、何個で打ち切っても周りに偏らない
       const turn = k * 2.39996 + seed + (random(seed, i, 0) - 0.5) * 0.9;
       body(i, (channel) => random(seed, i, channel), turn);
@@ -171,12 +175,11 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
 }
 
 /** 体が水面を切っている所で泡立つ水。time は動かし続けるための秒 */
-export function writeCollarPuffs(out: Float32Array, at: number, c: Crossing, time: number, detail: number): number {
+export function writeCollarPuffs(out: Float32Array, at: number, c: Crossing, time: number, share: number): number {
   const capacity = Math.floor(out.length / PUFF_STRIDE);
   const forward = { x: Math.cos(c.yaw), z: Math.sin(c.yaw) };
-  const n = Math.round(96 * Math.min(detail, 1));
   let count = at;
-  for (let i = 0; i < n && count < capacity; i++) {
+  for (let i = 0; i < 96 && count < capacity; i++) {
     const h = (channel: number) => random(c.id + 7, i, channel);
     const phase = (time * (0.8 + 0.7 * h(1)) + h(2)) % 1;
     const a = i * 2.39996;
@@ -184,7 +187,7 @@ export function writeCollarPuffs(out: Float32Array, at: number, c: Crossing, tim
     const across = Math.sin(a) * (c.wide * (0.85 + 0.3 * h(8)) + phase * c.wide * 0.6);
     const r = c.wide * (0.08 + 0.16 * h(3)) * (0.7 + phase * 0.6);
     const lift = Math.sin(Math.PI * phase) * c.wide * c.churn * (0.1 + 0.6 * h(4) ** 2);
-    const alpha = 0.7 * c.opacity * (0.3 + 0.7 * c.churn) * Math.sin(Math.PI * phase);
+    const alpha = 0.7 * c.opacity * (0.3 + 0.7 * c.churn) * Math.sin(Math.PI * phase) * thinned(share, h(13));
     if (alpha <= 0.004) continue;
     const o = count++ * PUFF_STRIDE;
     out[o + PUFF.x] = c.x + forward.x * along - forward.z * across;
@@ -198,7 +201,7 @@ export function writeCollarPuffs(out: Float32Array, at: number, c: Crossing, tim
     out[o + PUFF.ox] = (out[o + PUFF.x] - c.x) / (c.long * 2 + 1);
     out[o + PUFF.oy] = -0.2;
     out[o + PUFF.oz] = (out[o + PUFF.z] - c.z) / (c.long * 2 + 1);
-    out[o + PUFF.kind] = PUFF_AIR;
+    out[o + PUFF.kind] = PUFF_COLLAR;
     out[o + PUFF.vx] = out[o + PUFF.vy] = out[o + PUFF.vz] = 0;
   }
   return count;
