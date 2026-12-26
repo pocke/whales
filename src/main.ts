@@ -24,7 +24,7 @@ import { createSettings } from './settings/settings';
 import { applyPlayerInput, IDLE_INPUT, tuneInput } from './sim/input';
 import { wrapAngle } from './sim/math';
 import { summonAurora, summonShootingStar } from './sim/nightSky';
-import { decodeScene, PARAM } from './share/scene';
+import { decodeScene, keptUrl, PARAM } from './share/scene';
 import { sceneOf, sceneStart } from './share/sceneWorld';
 import { loadWorld } from './share/worldSeed';
 import { createTerrain, SEA_LEVEL } from './sim/terrain';
@@ -64,11 +64,15 @@ const drawInterval = loadDrawInterval(storage);
 const world = createWorld(Number(query.get('sky') ?? (options.debug ? 0 : Date.now())));
 const style = shared?.style ?? loadStyle(storage, query.get('style'));
 let shownStyle = style;
+function leaveSharedView() {
+  if (shared) history.replaceState(null, '', keptUrl(location.href, terrainSeed));
+}
 let stage: ReturnType<typeof createStyleStage> | undefined;
 function requestStyle(next: StyleId) {
   // 眠る長さを数字キーで選べるように、眠る画面でも切り替えない
   if (!stage || screen.name === 'bed' || screen.name === 'sleeping') return;
   stage.requestStyle(next);
+  if (next !== shownStyle) leaveSharedView();
   shownStyle = next;
   riftHint(stage.rift.phase);
   saveStyle(storage, next);
@@ -227,6 +231,7 @@ const chooseWhale = (picked: Choice) => {
   if (!next) return;
   ownSeed = null;
   if (next.species !== choice.species || next.seed !== choice.seed) {
+    leaveSharedView();
     relayVoices.silence(surroundings.player);
     hush(chorus);
   }
