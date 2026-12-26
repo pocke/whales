@@ -80,6 +80,7 @@ export function createPictureBook(
       sky.prepare(renderer, camera);
       terrain.prepare(renderer);
       clouds.prepare(renderer, camera);
+      underwater.prepare(camera);
     },
     composite: gouache ?? watercolor?.composite ?? clouds.composite,
     release() {
