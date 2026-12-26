@@ -140,7 +140,7 @@ describe('選んだ場所', () => {
   it('選択画面で場所を変えて閉じると、新しい場所へ移る', () => {
     const control = createStartControl(storageWith(), terrain);
     control.choose('sea');
-    control.closed();
+    control.settle();
     expect(control.take(false)).toEqual(findSeaStart(terrain));
     expect(control.take(false)).toBeNull();
   });
@@ -149,24 +149,24 @@ describe('選んだ場所', () => {
     const control = createStartControl(storageWith(), terrain);
     control.choose('sea');
     control.choose('sky');
-    control.closed();
+    control.settle();
     expect(control.take(false)).toBeNull();
   });
 
   it('移った後で元の場所に戻すと、もう一度移る', () => {
     const control = createStartControl(storageWith(), terrain);
     control.choose('sea');
-    control.closed();
+    control.settle();
     control.take(false);
     control.choose('sky');
-    control.closed();
+    control.settle();
     expect(control.take(false)).toEqual(findStart(terrain));
   });
 
   it('画風の切り替えの途中は、終わるまで移らない', () => {
     const control = createStartControl(storageWith(), terrain);
     control.choose('sea');
-    control.closed();
+    control.settle();
     expect(control.take(true)).toBeNull();
     expect(control.take(false)).not.toBeNull();
   });
@@ -174,17 +174,17 @@ describe('選んだ場所', () => {
   it('移るのを待っている間に選択画面を開いて閉じただけでは、取り消さない', () => {
     const control = createStartControl(storageWith(), terrain);
     control.choose('sea');
-    control.closed();
-    control.closed();
+    control.settle();
+    control.settle();
     expect(control.take(false)).not.toBeNull();
   });
 
   it('移る前に元の場所を選び直したら、移らない', () => {
     const control = createStartControl(storageWith(), terrain);
     control.choose('sea');
-    control.closed();
+    control.settle();
     control.choose('sky');
-    control.closed();
+    control.settle();
     expect(control.take(false)).toBeNull();
   });
 });

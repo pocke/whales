@@ -212,7 +212,7 @@ const dispatch = (event: ScreenEvent) => {
     preview = { camera: createCamera(world.whale, camera.scale), seconds: 0 };
     preview.camera.lookYaw = -2.3;
   }
-  if (previous === 'select' && screen.name !== 'select') starting.closed();
+  if (previous === 'select' && screen.name !== 'select') starting.settle();
   if (screen.name === 'photo' && previous !== 'photo') photo.enter(camera, world.clock, world.whale, player.length);
   if (previous === 'photo' && screen.name !== 'photo') photo.exit();
   needsRender = true;
@@ -310,6 +310,7 @@ const ui = createUi({
   chooseStartPlace(place) {
     starting.choose(place);
     ui.showStartPlace(place);
+    if (screen.name === 'title') starting.settle();
   },
   chooseStyle(next) {
     requestStyle(next);

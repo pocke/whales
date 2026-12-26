@@ -650,6 +650,10 @@ body.auto-quiet[data-screen='playing'] :is(#hud, #play-buttons, #play-buttons *,
   min-width: 0;
 }
 
+#title .setting {
+  margin-bottom: 0.6rem;
+}
+
 .setting.choice legend {
   padding: 0;
 }

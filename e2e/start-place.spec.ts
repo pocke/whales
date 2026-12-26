@@ -4,7 +4,7 @@ type Whales = { world: { whale: { position: { y: number } } } };
 
 const body = (page: Page) => page.locator('body');
 const altitude = (page: Page) => page.evaluate(() => (window as unknown as { whales: Whales }).whales.world.whale.position.y);
-const sea = (page: Page) => page.locator('[data-start-place="sea"]');
+const sea = (page: Page) => page.locator('#select [data-start-place="sea"]');
 
 test.use({ viewport: { width: 320, height: 568 } });
 
@@ -35,15 +35,28 @@ test('海の中を選ぶと、その場で海の中へ移り、次に開いた�
   expect(errors).toEqual([]);
 });
 
+test('タイトルで場所を切り替えると、すぐに移る', async ({ page }) => {
+  await page.goto('./?debug');
+  await expect(body(page)).toHaveAttribute('data-terrain', /chunks/);
+  const place = (name: string) => page.locator(`#title [data-start-place="${name}"]`);
+  await expect(place('sky')).toHaveAttribute('aria-pressed', 'true');
+  await place('sea').click();
+  await expect(place('sea')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => altitude(page)).toBeLessThan(-6);
+  await place('sky').click();
+  await expect.poll(() => altitude(page)).toBeGreaterThan(100);
+});
+
 for (const { width, height } of [
   { width: 360, height: 640 },
   { width: 667, height: 375 },
 ]) {
-  test(`${width}x${height} では、スクロールせずに場所と「もどる」が押せる`, async ({ page }) => {
+  test(`${width}x${height} では、スクロールせずにタイトルのボタン、場所、「もどる」が押せる`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.addInitScript(() => localStorage.setItem('whales.language', 'en'));
     await page.goto('./?debug');
     await expect(body(page)).toHaveAttribute('data-terrain', /chunks/);
+    for (const button of await page.locator('#title button').all()) await expect(button).toBeInViewport({ ratio: 1 });
     await page.locator('#title-select').click();
     await expect(page.locator('#whale-individual')).not.toHaveText('');
     await expect(sea(page)).toBeInViewport({ ratio: 1 });

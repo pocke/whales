@@ -44,7 +44,8 @@ export function createStartControl(storage: GetStorage, terrain: Terrain) {
         storage().setItem(KEY, place);
       } catch {}
     },
-    closed() {
+    /** 選んだ場所へ移ると決める。移るのは次の take */
+    settle() {
       pending = place !== arrived;
     },
     /** 移る先。裂け目が開いている間は、クジラがくぐり終えるまで待つ */
