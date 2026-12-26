@@ -44,6 +44,15 @@ export const swellFor = ({ overcast, rain, fog }: { overcast: number; rain: numb
 /** 時刻 time のときの各波の位相。GPU の float の精度で足りるように、CPU で 2π に折り返す */
 export const wavePhase = (speed: number, time: number) => (speed * time) % (Math.PI * 2);
 
+/**
+ * origin からの相対座標で波を読むときに足す位相。
+ * phase = dot(相対座標, k) / PATTERN_PERIOD の回転 + これ、で海面と同じ波になる
+ */
+export function lensPhase(wave: { kx: number; kz: number; speed: number }, time: number, origin: { x: number; z: number }) {
+  const turns = (wave.kx * (origin.x % PATTERN_PERIOD) + wave.kz * (origin.z % PATTERN_PERIOD)) / PATTERN_PERIOD;
+  return ((turns % 1) * Math.PI * 2 + wavePhase(wave.speed, time)) % (Math.PI * 2);
+}
+
 /** 海面 (0m) からの波の高さ。x, z はワールド座標。GPU の式は render/sea.ts */
 export function waveHeight(x: number, z: number, time: number) {
   const sum = (waves: typeof WAVES | typeof SWELLS) => {

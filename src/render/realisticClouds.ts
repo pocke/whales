@@ -13,7 +13,7 @@ import { NOISE_SIZE } from '../sim/noiseData';
 import type { World } from '../sim/world';
 import { BAKE_WAIT, cloudBaker } from './cloudBaker';
 import type { CloudsView } from './clouds';
-import { COMMON } from './glsl';
+import { COMMON, STARTS_UNDER_WATER } from './glsl';
 import { FULL_SCREEN_VERTEX, fullScreenTriangle, shader, type Lighting } from './material';
 import { noiseReady, noiseTexture } from './noiseTexture';
 
@@ -218,13 +218,22 @@ void main() {
 const compositeShader = /* glsl */ `
 ${SCENE_DISTANCE}
 uniform sampler2D sceneColor, cloudColor, cloudInfo;
+uniform mat4 cameraMatrix;
 uniform vec4 lens;
+uniform float waterLevel;
 in vec2 vUv;
 out vec4 outColor;
 
+${STARTS_UNDER_WATER}
 void main() {
   vec4 scene = texelFetch(sceneColor, ivec2(gl_FragCoord.xy), 0);
   vec2 ndc = vUv * 2. - 1.;
+  // 水中から始まる視線には重ねない
+  vec3 ray = normalize(mat3(cameraMatrix) * vec3((ndc.x + lens.z) / lens.x, (ndc.y + lens.w) / lens.y, -1.));
+  if (startsUnderWater(ray, -cameraMatrix[2].xyz)) {
+    outColor = scene;
+    return;
+  }
   float stretch = length(vec3((ndc.x + lens.z) / lens.x, (ndc.y + lens.w) / lens.y, -1.));
   float here = min(sceneZ(ivec2(gl_FragCoord.xy)) * stretch / 1000., 60.);
   ivec2 size = textureSize(cloudColor, 0);
@@ -346,7 +355,7 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
     );
   const marchScene = pass({ ...lighting, ...camera, ...march }, marchShader);
   const resolveScene = pass({ ...camera, ...resolve }, resolveShader);
-  const compositeScene = pass({ ...camera, ...composite }, compositeShader);
+  const compositeScene = pass({ ...camera, ...composite, waterLevel: lighting.waterLevel }, compositeShader);
   const screen = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
   const previousOffset = { x: 0, z: 0 };
