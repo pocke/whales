@@ -172,6 +172,11 @@ describe('the water of a body passing through the surface', () => {
     expect(aloft(2.4)).toBeLessThan(aloft(1.2) * 0.15);
   });
 
+  it('brings the water thrown up on the way out down as fast as it rose', () => {
+    const high = (age: number) => puffs(long({ kind: 'exit' }), age).filter((p) => p.kind === PUFF_AIR && p.y > 1.5).length;
+    expect(high(2.2)).toBeLessThan(high(1.2) * 0.3);
+  });
+
   it('raises the middle column only after the body has sunk', () => {
     const column = (age: number) => {
       const s = long({ dx: 0 });

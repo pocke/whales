@@ -17,6 +17,8 @@ export interface Body {
   speed: number;
   /** 体の濃さ。現れる途中と消える途中は 1 より小さい */
   opacity?: number;
+  /** 鼻先の上に張り出す頭の高さ。体長との比 */
+  brow?: number;
 }
 
 /** 体が水面を横切っている場所。水の盛り上がりを描く */
@@ -317,6 +319,7 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
     const calm = Math.abs(body.vy) < CALM_SPEED;
     // 端がゆっくり触れた後で勢いがついたら、中心が越える時に弾ける
     const kind = leading ?? (centre !== track.passed || (track.quiet && !calm) ? centre : null);
+    if (centre === 'enter') track.dripUntil = 0;
     if (dt > 0) track.velocity = { vx: (body.x - track.x) / dt, vy: (body.y - track.y) / dt, vz: (body.z - track.z) / dt };
     track.x = body.x;
     track.z = body.z;
@@ -332,10 +335,12 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
     if (pending && centre === pending.kind) track.pending = null;
     else if (pending && body.vy * (pending.kind === 'exit' ? 1 : -1) < 0.5) {
       if (pending.splash.seed === pending.seed) pending.splash.stop = fx.time - pending.splash.start;
+      // 水面で止まった体は、次に中心が勢いよく越える時にまた弾ける
+      track.quiet = true;
       track.pending = null;
     }
     // 音を省いた静かな端触れの後も、勢いがつけば中心で弾ける
-    if (leading) track.quiet = calm;
+    if (leading) track.quiet = true;
     // 弾ける間隔は、静かな音からではなく前に弾けた時から測る
     if (kind && (calm ? fx.time - track.lastSplash >= CALM_REPEAT : fx.time - track.lastBurst >= REPEAT)) {
       track.quiet = calm;
@@ -350,7 +355,8 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
         if (leading) track.pending = { splash, seed: splash.seed, kind };
       } else mark(fx, 0, SPLASH_MARKS, { x: passage.x, z: passage.z, yaw: body.yaw, radius: body.length * 0.1, strength: 0.05, start: fx.time, wave: true });
       events.push({ id: body.id, kind, strength, x: passage.x, z: passage.z });
-      track.dripUntil = kind === 'exit' && !calm && strength > 0.2 ? fx.time + DRIP_SECONDS : 0;
+      // 入る体は、中心が越えるまで胴の大半が水の上にあって、水が流れ続ける
+      if (kind === 'exit' || !leading) track.dripUntil = kind === 'exit' && !calm && strength > 0.2 ? fx.time + DRIP_SECONDS : 0;
       track.nextDrip = fx.time + DRIP_INTERVAL;
       if (track.dripUntil > 0) track.leftAt = fx.time;
     }

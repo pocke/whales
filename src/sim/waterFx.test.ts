@@ -616,3 +616,57 @@ describe('the foam round a steep body', () => {
     expect(surfaceCrossing({ ...body(-nose + 0.3, 8), pitch: 0.8 })!.opacity).toBeLessThan(0.3);
   });
 });
+
+describe('bursting again after the body stayed at the surface', () => {
+  /** 高さを 1/60 秒刻みで渡す。水平で、水面の下では 14 m の体の上端が出るだけの深さに止まる */
+  function path(fx: WaterFx, heights: number[], pitch: number) {
+    return heights.slice(1).flatMap((y, i) => stepWaterFx(fx, [{ ...body(y, (y - heights[i]!) * 60), pitch }], 1 / 60));
+  }
+  const ramp = (from: number, to: number, vy: number) =>
+    Array.from({ length: Math.round((Math.abs(to - from) / vy) * 60) + 1 }, (_, i) => from + (Math.sign(to - from) * i * vy) / 60);
+  const hold = (y: number) => Array.from({ length: 300 }, () => y);
+
+  for (const [name, heights, pitch, kind] of [
+    ['leaps out after resting with the back out', [...ramp(-9, -1, 5), ...hold(-1), ...ramp(-1, 6, 12)], 0, 'exit'],
+    ['leaps out after holding the head out', [...ramp(-9, -4, 5), ...hold(-4), ...ramp(-4, 6, 12)], 0.8, 'exit'],
+    ['dives after resting just on the water', [...ramp(9, 1, 5), ...hold(1), ...ramp(1, -6, 10)], 0, 'enter'],
+  ] as const) {
+    it(`bursts when it ${name}`, () => {
+      const fx = createWaterFx();
+      path(fx, [...heights], pitch);
+      expect(bursts(fx).filter((s) => s.kind === kind).length).toBeGreaterThanOrEqual(1);
+      expect(bursts(fx).some((s) => s.kind === kind && fx.time - s.start < 1)).toBe(true);
+    });
+  }
+
+  it('bursts at the middle when the first touch came too soon after another burst', () => {
+    const fx = createWaterFx();
+    path(fx, [...ramp(-4, 1.6, 8), ...ramp(1.6, -2, 3.1).slice(1)], 0);
+    expect(bursts(fx).map((s) => s.kind)).toEqual(['exit', 'enter']);
+  });
+});
+
+describe('a head which stands above the line to the nose', () => {
+  it('breaks the surface as soon as its top does, not when the tip of the nose does', () => {
+    const fx = createWaterFx();
+    const nose = 8 * Math.sin(0.4);
+    const whale = (y: number) => ({ ...body(y, 8, 16), pitch: 0.4, brow: 0.055 });
+    stepWaterFx(fx, [whale(-nose - 1.2)], 1 / 60);
+    expect(stepWaterFx(fx, [whale(-nose - 0.5)], 1 / 60).map((e) => e.kind)).toEqual(['exit']);
+  });
+
+  it('is how the sperm whale of the player is built', () => {
+    const stage = createWaterStage();
+    const world = createWorld();
+    const herd = createHerd(1);
+    herd.pods.length = 0;
+    const nose = 8 * Math.sin(0.4);
+    Object.assign(world.whale, { pitch: 0.4, targetPitch: 0.4, verticalSpeed: 8, speed: 8 / Math.sin(0.4) });
+    const at = (y: number) => {
+      world.whale.position.y = y;
+      return stepWaterStage(stage, world, herd, 16, 1 / 60, NO_CONTROLS, createGestures(), 'sperm').map((s) => s.name);
+    };
+    at(-nose - 1.2);
+    expect(at(-nose - 0.5)).toEqual(['breach']);
+  });
+});

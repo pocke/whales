@@ -29,6 +29,9 @@ export const createWaterStage = (seabed: FloorHeight = () => -100) => ({
 });
 export type WaterStage = ReturnType<typeof createWaterStage>;
 
+/** マッコウは四角い頭の上の角が、鼻先より上にある */
+const BROW: Partial<Record<SpeciesId, number>> = { sperm: 0.055 };
+
 const npcVertical = (npc: Npc) =>
   npc.behavior.kind === 'leap' && npc.behavior.phase === 'air' ? npc.behavior.vy : npc.speed * Math.sin(npc.pitch);
 
@@ -61,6 +64,7 @@ export function stepWaterStage(
   dt: number,
   controls: Readonly<Controls> | null,
   gestures: Gestures,
+  playerSpecies?: SpeciesId,
 ): WaterSound[] {
   const { whale, origin } = world;
   whale.bodyLength = playerLength;
@@ -80,6 +84,7 @@ export function stepWaterStage(
       yaw: whale.yaw,
       pitch: bodyPitch(whale),
       speed: whale.speed,
+      brow: playerSpecies && BROW[playerSpecies],
     }),
   ];
   dripFlukes(stage, bodies[0], herd.time);
@@ -89,7 +94,7 @@ export function stepWaterStage(
       species.set(npc.id, npc.individual.species);
       const { x, y, z } = npc.position;
       const { yaw, pitch, speed, opacity } = npc;
-      bodies.push(posed(gestures, npc, herd.time, { id: npc.id, x, y, z, vy: npcVertical(npc), length: npc.individual.length, yaw, pitch, speed, opacity }));
+      bodies.push(posed(gestures, npc, herd.time, { id: npc.id, x, y, z, vy: npcVertical(npc), length: npc.individual.length, yaw, pitch, speed, opacity, brow: BROW[npc.individual.species] }));
     }
   }
   return stepWaterFx(stage.fx, bodies, dt).map(({ id, kind, x, z }) => ({

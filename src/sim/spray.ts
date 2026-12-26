@@ -96,9 +96,9 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
     }
   }
   const power = 0.45 + 0.55 * strength;
-  /** 速さ up で打ち上げた塊の、いまの高さ、水に落ちて消える割合、上下の速さ */
   // 出るときの水は体に引きずられた塊なので、砕けて漂わずにそのまま落ちる
   const fall = leaving ? 0.55 * GRAVITY : FALL;
+  /** 速さ up で打ち上げた塊の、いまの高さ、水に落ちて消える割合、上下の速さ */
   const thrown = (up: number, l: number, r: number) => {
     const y = arc(up, l, fall);
     // 頂点を過ぎた後の落ちる速さは arc の傾き

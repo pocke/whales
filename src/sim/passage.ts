@@ -30,9 +30,9 @@ export function girthAt(a: number) {
 }
 
 /** 体の中心から、いちばん高い所 (いちばん低い所) までの高さ */
-export function bodyExtent({ length, pitch }: Pick<Body, 'length' | 'pitch'>) {
+export function bodyExtent({ length, pitch, brow = 0 }: Pick<Body, 'length' | 'pitch' | 'brow'>) {
   const radius = length * GIRTH;
-  return Math.max((length / 2) * Math.abs(Math.sin(pitch)), radius * Math.cos(pitch));
+  return Math.max((length / 2) * Math.abs(Math.sin(pitch)) + brow * length * Math.cos(pitch), radius * Math.cos(pitch));
 }
 
 /** 弾け始めの広がりと、頭が抜け切るまでの時間が通り抜けに占める割合 */
