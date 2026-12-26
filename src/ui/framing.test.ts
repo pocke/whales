@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { photoFraming, previewFraming } from './framing';
+import { photoFraming, previewFraming, sideHalfTan } from './framing';
 
 describe('previewFraming', () => {
   it('centres the whale in the space left of a side panel', () => {
@@ -30,5 +30,16 @@ describe('photoFraming', () => {
     const centred = { offsetX: 0, offsetY: 0, zoom: 2 };
     expect(photoFraming(390, 844, null, 2)).toEqual(centred);
     expect(photoFraming(1280, 720, { top: 12 }, 2)).toEqual(centred);
+  });
+});
+
+describe('sideHalfTan', () => {
+  // 縦 90 度の画角は、画面の半分の高さで tan が 1
+  it('reaches to the edge of a centred view', () => {
+    expect(sideHalfTan(90, 800, 400, null)).toBeCloseTo(2);
+  });
+
+  it('stops at the panel beside a whale drawn off centre and smaller', () => {
+    expect(sideHalfTan(90, 1000, 500, { offsetX: 200, offsetY: 0, zoom: 0.5 })).toBeCloseTo((300 / 250) * 2);
   });
 });

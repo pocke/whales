@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { bodyPitch, swimStrength, type Vec3, type WhaleState } from '../sim/flight';
+import { bodyPitch, forwardVector, swimStrength, type Vec3, type WhaleState } from '../sim/flight';
 import type { Npc } from '../sim/herd';
 import { TAIL_LAG } from '../sim/kick';
 import { clamp } from '../sim/math';
+import { memberStrength, type SwapMember } from '../sim/swap';
 import { HEAD_SWELL } from '../whale/headSwell';
 import { HEAD_PIVOT, type Individual } from '../whale/individual';
 import type { Lod, WhaleMeshData } from '../whale/buildMesh';
@@ -65,6 +66,24 @@ export function writePlayer(out: WhaleInstance, whale: WhaleState): WhaleInstanc
   out.swimStrength = swimStrength(whale);
   (out.extra ??= [0, 0, 0, 0])[3] = whale.kick.brace;
   out.turnBend = turnBendOf(whale.yawRate);
+  out.lod = 'near';
+  return out;
+}
+
+/** 選択画面で入れ替わる 1 頭。whale は定位置に止めて見せているクジラ */
+export function writeSwimmer(out: WhaleInstance, member: SwapMember, whale: WhaleState): WhaleInstance {
+  const pitch = bodyPitch(whale);
+  const forward = forwardVector(whale.yaw, pitch);
+  const { x, y, z } = whale.position;
+  const { offset } = member;
+  out.individual = member.individual;
+  out.position = { x: x + forward.x * offset, y: y + forward.y * offset, z: z + forward.z * offset };
+  out.yaw = whale.yaw;
+  out.pitch = pitch;
+  out.swimPhase = member.swimPhase;
+  out.swimStrength = memberStrength(member, whale.speed);
+  out.opacity = member.opacity;
+  (out.extra ??= [0, 0, 0, 0])[3] = member.kick.brace;
   out.lod = 'near';
   return out;
 }

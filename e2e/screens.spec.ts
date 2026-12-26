@@ -93,6 +93,23 @@ test('prefers the species and the seed in the URL', async ({ page }) => {
   await expect(page.locator('#whale-individual')).toContainText('No.5');
 });
 
+test('swaps the whales on the selection, and leaves none behind when closed in the middle', async ({ page }) => {
+  await open(page, './?debug');
+  const swimmers = () => page.evaluate(() => (window as unknown as { whales: { swimmers(): number } }).whales.swimmers());
+  await page.locator('#title-select').click();
+  expect(await swimmers()).toBe(1);
+  await pick(page, 'イッカク');
+  await expect.poll(swimmers, { intervals: [100] }).toBe(2);
+  await expect.poll(swimmers, { intervals: [100] }).toBe(1);
+  await pick(page, 'シャチ');
+  await expect.poll(swimmers, { intervals: [100] }).toBe(2);
+  await page.locator('#select-back').click();
+  await shown(page, 'title');
+  await page.locator('#title-select').click();
+  expect(await swimmers()).toBe(1);
+  await whale(page, /^orca /);
+});
+
 test('changes only the whale when chosen from the menu', async ({ page }) => {
   await open(page, './?debug');
   await page.locator('#start').click();
