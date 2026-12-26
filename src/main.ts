@@ -146,7 +146,14 @@ let warmed: Promise<unknown> = Promise.resolve();
 let needsRender = true;
 /** 選択画面でクジラの周りを回るカメラと、出入りするクジラ。プレイ中のカメラは動かさずに残す */
 let preview = { camera, swap: createSwap(player, { lookYaw: 0, swimPhase: 0 }) };
+/** 泳いでいてメニューを開いた時刻。Esc の判定に使う */
 let menuOpened = 0;
+/** 続けて押した 2 回目とみなす間隔 (ミリ秒) */
+const DOUBLE_PRESS = 300;
+let screenShown = 0;
+let lastPress = { time: 0 };
+/** 外を押して前の画面に戻った押下 */
+let leftByOutside: typeof lastPress | null = null;
 let terrainReady = false;
 /** 固定せずに泳ぐことを選んでいる間は、クリックでポインタを固定しない */
 let playingUnlocked = false;
@@ -218,6 +225,7 @@ const dispatch = (event: ScreenEvent) => {
     pausedAt = null;
   }
   if (screen.name === 'menu' && previous === 'playing') menuOpened = performance.now();
+  if (screen.name !== previous) screenShown = performance.now();
   if (screen.name === 'select') {
     preview = { camera: createCamera(world.whale, camera.scale), swap: createSwap(player, { lookYaw: -2.3, swimPhase: world.whale.swimPhase }) };
     preview.camera.lookYaw = preview.swap.lookYaw;
@@ -292,7 +300,7 @@ canvas.addEventListener('pointerdown', (event) => {
 
 const ui = createUi({
   requestPlay,
-  closeMenu,
+  pressOutside,
   playUnlocked() {
     audio.unlock();
     playingUnlocked = true;
@@ -358,9 +366,33 @@ const input = createDesktopInput(canvas, {
 /** 固定を断られても、メニューに戻さずに泳ぐ */
 let closingMenu = false;
 
+// click の timeStamp は離した時刻なので、押した時刻を別に控える
+addEventListener('pointerdown', (event) => (lastPress = { time: event.timeStamp }), true);
+
+// 外を続けて 2 回押すと、2 回目は戻った先のボタンに当たる。キーで押したボタンは detail が 0
+addEventListener(
+  'click',
+  (event) => {
+    if (event.detail === 0 || !leftByOutside || lastPress === leftByOutside) return;
+    const between = lastPress.time - leftByOutside.time;
+    leftByOutside = null;
+    if (between >= DOUBLE_PRESS) return;
+    event.stopPropagation();
+    event.preventDefault();
+  },
+  true,
+);
+
+function pressOutside() {
+  if (!['select', 'settings', 'bed', 'menu'].includes(screen.name)) return;
+  // ボタンを続けて 2 回押すと、2 回目は開いた画面の外に当たる
+  if (lastPress.time - screenShown < DOUBLE_PRESS) return;
+  leftByOutside = lastPress;
+  if (screen.name === 'menu') closeMenu();
+  else dispatch('back');
+}
+
 function closeMenu() {
-  // ダブルタップの 2 回目は、開いたメニューの外に当たる
-  if (performance.now() - menuOpened < 300) return;
   if (playingUnlocked) return dispatch('back');
   requestPlay();
   closingMenu = true;
@@ -499,7 +531,7 @@ function start() {
     if (resting) {
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);
-      gatherSleepers(bedtime.sleep, herd, world, player, seabed, dt);
+      gatherSleepers(bedtime.sleep, herd, surroundings, player, seabed, dt);
       wakeHerd(world, herd, floor);
       stepChorus(chorus, herd, surroundings, dt);
       relayVoices(chorus.sounds, dt);

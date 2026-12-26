@@ -395,7 +395,8 @@ body[data-input='touch'] #hud {
     padding: 1.2rem 1.4rem;
   }
 
-  #menu {
+  #menu,
+  #settings {
     padding-block: calc(3rem + env(safe-area-inset-top)) calc(3rem + env(safe-area-inset-bottom));
   }
 }

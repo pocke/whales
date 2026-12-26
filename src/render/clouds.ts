@@ -7,6 +7,7 @@ import { createPuffCuller } from '../sim/puffCull';
 import type { PuffInstances } from '../sim/puffInstances';
 import type { World } from '../sim/world';
 import { BAKE_WAIT, cloudBaker } from './cloudBaker';
+import { createCullViewReader } from './cullView';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
 import { noiseTexture } from './noiseTexture';
@@ -227,26 +228,14 @@ function createMeshClouds(lighting: Lighting, style: StyleId): CloudsView {
     layer.puffs = { matrices: matrices!, clouds: clouds!, heights: heights! };
   }
 
-  const frustum = new THREE.Frustum();
-  const projection = new THREE.Matrix4();
-  const eye = new THREE.Vector3();
-  const ahead = new THREE.Vector3();
-  const up = new THREE.Vector3();
+  const readView = createCullViewReader();
 
   function cull(camera: THREE.PerspectiveCamera) {
-    projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(object.matrixWorld);
-    frustum.setFromProjectionMatrix(projection, camera.coordinateSystem, camera.reversedDepth);
-    // 左右と上下の面だけを使う。手前と奥は雲の配る範囲が決めている
-    const planes = frustum.planes.slice(0, 4).map((p) => ({ x: p.normal.x, y: p.normal.y, z: p.normal.z, w: p.constant }));
-    eye.setFromMatrixPosition(camera.matrixWorld).sub(object.position);
-    camera.getWorldDirection(ahead);
-    up.setFromMatrixColumn(camera.matrixWorld, 1);
-    const [e0, , , , , e5, , , e8, e9] = camera.projectionMatrix.elements;
-    const lens = [e0!, e5!, e8!, e9!];
+    const view = readView(camera, object);
     for (const { mesh, cloud, height, culler, puffs } of [near, far]) {
       if (!puffs) continue;
       const out = { matrices: mesh.instanceMatrix.array as Float32Array<ArrayBuffer>, clouds: cloud.array as Float32Array<ArrayBuffer>, heights: height.array as Float32Array<ArrayBuffer> };
-      const count = culler.cull(puffs, out, { planes, eye, ahead, up, lens });
+      const count = culler.cull(puffs, out, view);
       if (count === null) continue;
       mesh.count = count;
       // 長さ 0 の範囲は、WebGL2 では配列の終わりまでを意味する
