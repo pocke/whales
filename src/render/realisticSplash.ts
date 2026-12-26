@@ -26,9 +26,12 @@ const STREAM_DROPS = 2600;
 const MAX_WET = 2;
 const MAX_PUFFS = 2000;
 /** 同時に描く着水と飛び出しの数。古いものから諦める */
-const MAX_BURSTS = 6;
+const MAX_BURSTS = 4;
 /** 泡立つ水を描く体の数 */
 const MAX_COLLARS = 8;
+/** 新しい順にこの件数までは塊を全部描く */
+const FULL_BURSTS = 2;
+const OLD_BURST_DETAIL = 0.25;
 const KINDS = { enter: 0, exit: 1, drip: 2 };
 
 /** 白い水の明るさ。塊、膜、滴で揃える */
@@ -554,7 +557,11 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
       let count = 0;
       const collars = Math.min(fx.collars.length, MAX_COLLARS);
       for (let i = 0; i < collars; i++) count = writeCollarPuffs(written, count, fx.collars[i]!, time, detail);
-      for (const splash of bursts) count = writeSplashPuffs(written, count, splash, fx.time - splash.start, detail);
+      // 何件も重なると互いに隠れるのに、塗る面積は件数ぶん増えるので、古いものは塊を減らす
+      for (const [i, splash] of bursts.entries()) {
+        const share = i < FULL_BURSTS ? detail : detail * OLD_BURST_DETAIL;
+        count = writeSplashPuffs(written, count, splash, fx.time - splash.start, share);
+      }
       for (let i = 0; i < count; i++) {
         const o = i * PUFF_STRIDE;
         written[o + PUFF.x] = written[o + PUFF.x]! - origin.x;

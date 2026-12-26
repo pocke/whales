@@ -31,6 +31,19 @@ describe('createRealisticSplash', () => {
     expect(meshes(splash).filter((mesh) => mesh.visible)).toEqual([]);
   });
 
+  it('thins out all but the newest splashes, which would cover one another', () => {
+    const billows = (times: number) => {
+      const fx = createWaterFx();
+      enter(fx, times);
+      fx.collars.length = 0;
+      fx.time += 1;
+      const splash = make(fx);
+      splash.draw(origin, 0, eye);
+      return meshes(splash)[1]!.geometry.instanceCount;
+    };
+    expect(billows(6)).toBeLessThan(billows(1) * 4);
+  });
+
   it('stands the sheets on the wave where the body went in', () => {
     const fx = createWaterFx();
     enter(fx, 1);
