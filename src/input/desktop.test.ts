@@ -10,22 +10,16 @@ const held = (...codes: string[]) => {
 
 describe('KeyState', () => {
   it('maps physical key codes to the values the whale understands', () => {
-    expect(held('KeyW', 'KeyD', 'KeyQ').controls()).toEqual({ turn: 1, climb: 1, throttle: 1, dash: 0 });
-    expect(held('KeyS', 'KeyA', 'ShiftRight').controls()).toEqual({ turn: -1, climb: -1, throttle: -1, dash: 0 });
+    expect(held('KeyW', 'KeyD', 'Space').controls()).toEqual({ turn: 1, climb: 1, throttle: 1, dash: 0 });
+    expect(held('KeyS', 'KeyA', 'KeyC').controls()).toEqual({ turn: -1, climb: -1, throttle: -1, dash: 0 });
   });
 
   it('cancels opposite keys', () => {
-    expect(held('KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyQ', 'ShiftLeft').controls()).toEqual(NO_CONTROLS);
-  });
-
-  it('keeps a control held while either Shift is down', () => {
-    const keys = held('ShiftLeft', 'ShiftRight');
-    keys.release('ShiftLeft');
-    expect(keys.controls().climb).toBe(-1);
+    expect(held('KeyW', 'KeyS', 'KeyA', 'KeyD', 'Space', 'KeyC').controls()).toEqual(NO_CONTROLS);
   });
 
   it('forgets every held key on clear', () => {
-    const keys = held('KeyW', 'KeyA', 'KeyQ');
+    const keys = held('KeyW', 'KeyA', 'Space');
     keys.clear();
     expect(keys.controls()).toEqual(NO_CONTROLS);
   });
@@ -93,15 +87,38 @@ describe('createDesktopInput', () => {
     expect(send('keyup', { code: 'Space' }).defaultPrevented).toBe(false);
   });
 
-  it('dashes while Space is held', () => {
+  it('dashes while the left Shift is held', () => {
     const { input, send } = desktop();
-    send('keydown', { code: 'Space' });
+    send('keydown', { code: 'ShiftLeft' });
     expect(input.read().dash).toBe(1);
-    send('keyup', { code: 'Space' });
+    send('keyup', { code: 'ShiftLeft' });
     expect(input.read().dash).toBe(0);
   });
 
-  it('neither dashes nor presses the button when Space is pressed on a focused button', () => {
+  it('leaves the right Shift alone', () => {
+    expect(held('ShiftRight').controls()).toEqual(NO_CONTROLS);
+  });
+
+  it('stops dashing when both Shifts are up, even if only the right one reports it', () => {
+    const { input, send } = desktop();
+    send('keydown', { code: 'ShiftLeft', shiftKey: true });
+    send('keydown', { code: 'ShiftRight', shiftKey: true });
+    send('keyup', { code: 'ShiftRight', shiftKey: true });
+    expect(input.read().dash).toBe(1);
+    send('keydown', { code: 'ShiftRight', shiftKey: true });
+    send('keyup', { code: 'ShiftRight', shiftKey: false });
+    expect(input.read().dash).toBe(0);
+  });
+
+  it('zooms with the wheel while Shift turns it sideways', () => {
+    const { input, send } = desktop();
+    send('wheel', { deltaX: 100, deltaY: 0, deltaMode: 0, shiftKey: true });
+    expect(input.read().zoom).toBeCloseTo(0.1);
+    send('wheel', { deltaX: 100, deltaY: 0, deltaMode: 0, shiftKey: false });
+    expect(input.read().zoom).toBe(0);
+  });
+
+  it('neither climbs nor presses the button when Space is pressed on a focused button', () => {
     const { input, send } = desktop();
     const onButton = (type: string) => {
       const event = Object.assign(new Event(type, { cancelable: true }), { code: 'Space' });
@@ -109,7 +126,7 @@ describe('createDesktopInput', () => {
       return send(type, {}, event);
     };
     expect(onButton('keydown').defaultPrevented).toBe(true);
-    expect(input.read().dash).toBe(0);
+    expect(input.read().climb).toBe(0);
     expect(onButton('keyup').defaultPrevented).toBe(true);
   });
 

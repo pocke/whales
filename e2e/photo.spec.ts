@@ -56,6 +56,15 @@ test('stops the world, moves the camera, and continues as before', async ({ page
   await page.keyboard.down('KeyW');
   await page.waitForTimeout(300);
   await page.keyboard.up('KeyW');
+  const height = async () => Number(await page.locator('#photo-height').inputValue());
+  const framed = await height();
+  await page.keyboard.down('Space');
+  await expect.poll(height).toBeGreaterThan(framed);
+  await page.keyboard.up('Space');
+  const raised = await height();
+  await page.keyboard.down('KeyC');
+  await expect.poll(height).toBeLessThan(raised);
+  await page.keyboard.up('KeyC');
   await page.locator('#photo-hour').fill('18');
   await page.locator('#photo-roll').fill('0.4');
   await page.locator('#photo-hide-whale').check();

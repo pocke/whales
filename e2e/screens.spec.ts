@@ -618,7 +618,7 @@ test('shows only the basic controls while swimming, and all of them in the menu'
   await open(page);
   await page.locator('#start').click();
   await shown(page, 'playing');
-  await expect(page.locator('#hud .controls dt')).toHaveText(['W / S', 'A / D', 'マウス', 'Q / Shift', 'Space', 'E', '1 – 4', 'Esc']);
+  await expect(page.locator('#hud .controls dt')).toHaveText(['W / S', 'A / D', 'マウス', 'Space / C', 'Shift', 'E', '1 – 4', 'Esc']);
   await page.keyboard.press('Escape');
   await expect(page.locator('#menu .controls')).toContainText('カメラの距離');
 });

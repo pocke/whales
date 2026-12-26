@@ -21,14 +21,14 @@ import { fillSettings } from './settingsView';
 import type { createSettings } from '../settings/settings';
 import type { Choice } from '../whale/choice';
 
-type KeyName = 'W / S' | 'A / D' | 'Q / Shift' | 'Space' | 'F' | 'E' | 'P' | 'O' | 'N' | '1 – 4' | 'Esc';
+type KeyName = 'W / S' | 'A / D' | 'Space / C' | 'Shift' | 'F' | 'E' | 'P' | 'O' | 'N' | '1 – 4' | 'Esc';
 
 const CONTROLS: [MessageKey | KeyName, MessageKey][] = [
   ['W / S', 'speed'],
   ['A / D', 'turn'],
   ['mouseKey', 'look'],
-  ['Q / Shift', 'lift'],
-  ['Space', 'dash'],
+  ['Space / C', 'lift'],
+  ['Shift', 'dash'],
   ['F', 'call'],
   ['E', 'abilityHelp'],
   ['wheelKey', 'zoom'],
@@ -133,7 +133,7 @@ export function createUi(actions: UiActions) {
   fillButtons(element('pad-left'), SPEED_BUTTONS, actions.bindHold);
   fillButtons(element('pad-right'), LIFT_BUTTONS, actions.bindHold);
   const styleMenu = createStyleMenu(element('style-menu'), element('open-style'), actions.switchStyle);
-  // クリックしたボタンにフォーカスが残ると、Space がダッシュにならない
+  // クリックしたボタンにフォーカスが残ると、Space で上昇しない
   element('toolbar').addEventListener('click', (event) => {
     if (event.detail > 0) (document.activeElement as HTMLElement | null)?.blur();
   });

@@ -29,7 +29,7 @@ const releasePointer = (page: Page) => page.evaluate(() => document.exitPointerL
 test.describe('in Japanese', () => {
   test.use({ locale: 'ja-JP' });
 
-  test('dashes while Space is held, also after a button was clicked', async ({ page }) => {
+  test('dashes while Shift is held, and climbs with Space after a button was clicked', async ({ page }) => {
     const speed = () =>
       page.evaluate(() => (window as unknown as { whales: { world: { whale: { speed: number } } } }).whales.world.whale.speed);
     await page.addInitScript(() => (Element.prototype.requestPointerLock = () => Promise.reject(new Error('refused'))));
@@ -40,17 +40,26 @@ test.describe('in Japanese', () => {
     await page.locator('#auto').click();
     await page.locator('#auto').click();
 
+    const height = () =>
+      page.evaluate(() => (window as unknown as { whales: { world: { whale: { position: { y: number } } } } }).whales.world.whale.position.y);
+    const start = await height();
     await page.keyboard.down('Space');
-    await expect.poll(speed).toBeGreaterThan(70);
+    await expect.poll(height).toBeGreaterThan(start + 5);
     await expect(screen(page)).toHaveAttribute('data-screen', 'playing');
     await page.keyboard.up('Space');
+
+    await page.keyboard.down('ShiftLeft');
+    await expect.poll(speed).toBeGreaterThan(70);
+    await page.keyboard.up('ShiftLeft');
     await expect.poll(speed).toBeLessThan(30);
 
+    await page.keyboard.down('ShiftLeft');
     await page.keyboard.down('Space');
     await expect.poll(speed).toBeGreaterThan(70);
     await page.keyboard.press('Escape');
     await expect(screen(page)).toHaveAttribute('data-screen', 'menu');
     await page.keyboard.up('Space');
+    await page.keyboard.up('ShiftLeft');
     await expect(screen(page)).toHaveAttribute('data-screen', 'menu');
     // ロックを断っているので、再開も固定せずに始める
     await page.locator('#resume').click();
@@ -74,11 +83,11 @@ test.describe('in Japanese', () => {
     const beats = () => page.evaluate(() => (window as unknown as { beats: number }).beats);
     await play(page);
 
-    await page.keyboard.down('Space');
+    await page.keyboard.down('ShiftLeft');
     await expect.poll(beats).toBeGreaterThan(0);
     await page.keyboard.press('Escape');
     await expect(screen(page)).toHaveAttribute('data-screen', 'menu');
-    await page.keyboard.up('Space');
+    await page.keyboard.up('ShiftLeft');
 
     const opened = await beats();
     await page.waitForTimeout(500);
