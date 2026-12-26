@@ -15,6 +15,7 @@ import { createLighting } from './material';
 import { createRings, ringsWithoutPlayer } from './rings';
 import { createRiftClip } from './riftClip';
 import { createSky } from './sky';
+import { createRealisticSplash } from './realisticSplash';
 import { createSplash } from './splash';
 import { createSpouts } from './spouts';
 import type { StyleId } from './style';
@@ -49,7 +50,7 @@ export function createPictureBook(
   const sky = createSky(lighting, style);
   const clouds = createClouds(lighting, style, sky.overlay);
   const underwater = createUnderwater(lighting, style, water.items);
-  const splash = createSplash(lighting, style, water.fx);
+  const splash = (style === 'realistic' ? createRealisticSplash : createSplash)(lighting, style, water.fx);
   const creatures = createWildlifeView(lighting, style, wildlife);
   /** 裂け目の面で切って描く物。裂け目の奥にある分は、窓の外からも見える */
   const clipped = new THREE.Group().add(whales.object, spouts.object, splash.object, rings.object, fx.object, creatures.object);
@@ -109,7 +110,7 @@ export function createPictureBook(
       rest(list, own);
       whales.draw(list, camera.position, camera);
       spouts.draw(herd.spouts, herd.time, state.origin);
-      splash.draw(state.origin, state.time);
+      splash.draw(state.origin, state.time, camera.position);
       creatures.draw(state.origin, state.time, camera.position);
       underwater.update(state, camera);
       rings.draw(hidesPlayer() ? ringsWithoutPlayer(chorus.rings) : chorus.rings, herd.time, state.origin, camera.position);

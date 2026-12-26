@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { START_HOUR } from '../sim/time';
 import { daylight } from '../sim/timeLight';
+import { createSeaSplash } from './seaSplash';
 import type { StyleId } from './style';
 import { causticTexture, waterPalette } from './waterAssets';
 
@@ -40,6 +41,11 @@ export function createLighting(style: StyleId = 'pictureBook') {
     waterLevel: { value: 0 },
     waterTime: { value: 0 },
     causticMap: { value: causticTexture() },
+    ...createSeaSplash(style),
+    /** 水から出て濡れている体。xyz: 中心, w: 体長 */
+    wetBody: { value: [new THREE.Vector4(), new THREE.Vector4()] },
+    /** wetBody ごとの濡れ具合 (0〜1) */
+    wetAmount: { value: new THREE.Vector2() },
     ...waterPalette(style),
   };
   applyDaylight(lighting, daylight(START_HOUR, realistic));
