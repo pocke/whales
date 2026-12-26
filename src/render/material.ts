@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { START_HOUR } from '../sim/time';
 import { daylight } from '../sim/timeLight';
+import { createSeaSplash } from './seaSplash';
 import type { StyleId } from './style';
 import { causticTexture, waterPalette } from './waterAssets';
 
@@ -40,6 +41,7 @@ export function createLighting(style: StyleId = 'pictureBook') {
     waterLevel: { value: 0 },
     waterTime: { value: 0 },
     causticMap: { value: causticTexture() },
+    ...createSeaSplash(style),
     ...waterPalette(style),
   };
   applyDaylight(lighting, daylight(START_HOUR, realistic));

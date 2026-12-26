@@ -9,12 +9,12 @@ import {
   writeCollarPuffs,
   writeSplashPuffs,
 } from '../sim/spray';
-import { sprayNoise } from '../sim/sprayNoise';
 import { waveHeight } from '../sim/terrainWaves';
 import type { Splash, WaterFx } from '../sim/waterFx';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
 import { RIFT_CLIP_PARS } from './riftClip';
+import { writeSeaSplash } from './seaSplash';
 import { instances, particleGeometry, ringGrid, show, warmUpSamples } from './splashGeometry';
 import { styleDefines, type StyleId } from './style';
 
@@ -26,22 +26,7 @@ const MAX_PUFFS = 2000;
 const MAX_BURSTS = 6;
 /** 泡立つ水を描く体の数 */
 const MAX_COLLARS = 8;
-const NOISE_SIZE = 256;
 const KINDS = { enter: 0, exit: 1, drip: 2 };
-
-let noise: THREE.DataTexture | null = null;
-
-/** 画風をまたいで 1 枚を使い回す */
-function noiseTexture() {
-  if (noise) return noise;
-  const texture = new THREE.DataTexture(sprayNoise(NOISE_SIZE), NOISE_SIZE, NOISE_SIZE);
-  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-  texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
-  texture.needsUpdate = true;
-  return (noise = texture);
-}
 
 /** 白い水の明るさ。塊、膜、滴で揃える */
 const SPRAY_PARS = /* glsl */ `
@@ -389,7 +374,6 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
   const droplets = Math.round(DROPLETS * Math.min(detail, 1));
   const uniforms = {
     ...lighting,
-    sprayNoise: { value: noiseTexture() },
     droplets: { value: droplets },
     pixelAngle: { value: 0.001 },
   };
@@ -468,6 +452,7 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
     object,
     warmUpTargets: () => warmUpSamples(meshes),
     draw(origin: { x: number; z: number }, time: number, eye: { x: number; y: number; z: number }) {
+      writeSeaSplash(lighting, fx, origin);
       bursts.length = 0;
       let dripCount = 0;
       for (const splash of fx.splashes) {
