@@ -58,19 +58,43 @@ export function createStyleStage(options: StageOptions) {
   let preparing: StyleId | null = null;
   let ready: StyleId | null = null;
   let seed = 1;
+  const wanted = (style: StyleId) => rift.phase === 'preparing' && rift.next === style;
 
-  async function prepare(style: StyleId, world: World, herd: Herd) {
-    // 合図を画面に出してから、止まる処理を始める
+  /** 途中で要らなくなったら打ち切って false を返す */
+  async function warm(style: StyleId, world: World, herd: Herd) {
     const loading = load(style);
+    // 合図を画面に出してから、止まる処理を始める
     await new Promise(requestAnimationFrame);
     await loading;
+    if (!wanted(style)) return false;
     const view = viewOf(style);
     view.update(world, herd, renderer.camera);
     portal.shape(seed++);
     await view.warmUp?.(renderer.webgl, renderer.camera);
-    await portal.warmUp(renderer.webgl, renderer.camera, current, view);
+    if (!wanted(style)) return false;
+    await portal.warmUp(renderer.webgl, renderer.camera, current, view, () => wanted(style));
     // 用意の描画は窓の外が無いので、雲の履歴に残さない
     view.restart?.();
+    return wanted(style);
+  }
+
+  /** 温めるのは 1 度に 1 つ。描画の状態を取り合わないようにする */
+  function prepare(style: StyleId, world: World, herd: Herd) {
+    preparing = style;
+    ready = null;
+    warm(style, world, herd).then(
+      (completed) => {
+        preparing = null;
+        if (completed && rift.next === style) ready = style;
+        if (!rift.next) portal.release();
+      },
+      (error: unknown) => {
+        console.error(error);
+        preparing = null;
+        if (rift.next === style) cancelRift(rift);
+        if (!rift.next) portal.release();
+      },
+    );
   }
 
   const active = () => rift.phase === 'opening' || rift.phase === 'diving';
@@ -99,21 +123,7 @@ export function createStyleStage(options: StageOptions) {
     },
     step(world: World, herd: Herd, camera: CameraState, length: number, dt: number) {
       const next = rift.next;
-      if (rift.phase === 'preparing' && next && preparing !== next && ready !== next) {
-        preparing = next;
-        prepare(next, world, herd).then(
-          () => {
-            ready = next;
-            preparing = null;
-          },
-          (error: unknown) => {
-            console.error(error);
-            preparing = null;
-            cancelRift(rift);
-            portal.release();
-          },
-        );
-      }
+      if (rift.phase === 'preparing' && next && preparing === null && ready !== next) prepare(next, world, herd);
       const { origin, whale } = world;
       const absolute = ({ x, y, z }: Vec3) => ({ x: x + origin.x, y, z: z + origin.z });
       const events = stepRift(

@@ -18,6 +18,7 @@ import { createStyleStage } from './render/styleStage';
 import { createTerrainSource } from './render/terrainSource';
 import { cameraScaleFor, createCamera, stepCamera } from './sim/camera';
 import { MAX_DT } from './sim/flight';
+import { createDrawPace, timeSteps } from './sim/pace';
 import { createHerd, createSurroundings, observe, stepHerd } from './sim/herd';
 import { createSettings } from './settings/settings';
 import { applyPlayerInput, IDLE_INPUT, tuneInput } from './sim/input';
@@ -401,7 +402,9 @@ function start() {
   const started = performance.now();
   let last = performance.now();
   let drawn = -Infinity;
-  const frame = (now: number) => {
+  const pace = createDrawPace();
+  /** final でない呼び出しは、時間だけを進めて描かない */
+  const frame = (now: number, final: boolean) => {
     const elapsed = Math.max(0, now - last) / 1000;
     const dt = Math.min(elapsed, MAX_DT);
     last = now;
@@ -485,16 +488,28 @@ function start() {
       listener: { position: { x: x + origin.x, y, z: z + origin.z }, yaw: camera.yaw + camera.lookYaw },
     });
     photo.step(dt);
+    if (!final) return;
     if (needsRender) settling = rifts.settleFrames;
-    if (settling > 0 && now - drawn >= drawInterval) {
+    if (settling > 0 && now - drawn >= drawInterval && pace.shouldDraw(now / 1000, interval, rifts.rift.phase === 'preparing')) {
       drawn = now;
       draw();
       needsRender = false;
       settling--;
     }
-    requestAnimationFrame(frame);
   };
-  requestAnimationFrame(frame);
+  let interval = 0;
+  const tick = (now: number) => {
+    interval = Math.max(0, now - last) / 1000;
+    // 眠りは経過した時間をそのまま受け取る
+    if (screen.name !== 'sleeping') {
+      const { count, dt } = timeSteps(interval, rifts.busy);
+      last = now - count * dt * 1000;
+      for (let i = 1; i < count; i++) frame(last + dt * 1000, false);
+    }
+    frame(now, true);
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
 }
 
 const selector = createSelector<Individual>({

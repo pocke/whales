@@ -10,7 +10,15 @@ export function createRiftHint(after: Element) {
   element.hidden = true;
   element.append(document.createElement('i'), document.createElement('b'));
   after.after(element);
+  element.addEventListener('animationend', (event) => {
+    if (event.target !== element) return;
+    element.hidden = true;
+    element.classList.remove('leaving');
+  });
   return (shown: boolean) => {
-    if (element.hidden === shown) element.hidden = !shown;
+    if (shown) {
+      element.hidden = false;
+      element.classList.remove('leaving');
+    } else if (!element.hidden) element.classList.add('leaving');
   };
 }
