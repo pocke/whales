@@ -232,7 +232,7 @@ N キーか画面のボタンで、眠る時間を 24 時間まで選んで眠�
 
 ## 公開
 
-https://me.pocke.me/whales/ で遊べる。`master` に push すると、GitHub Actions (`.github/workflows/pages.yml`) が単体テストとビルドを通してから GitHub Pages に公開する。変更は PR にし、`.github/workflows/ci.yml` が単体テストとビルドを確かめてからマージする。画面テストは CI では走らせないので、マージの前に手元で走らせる。
+https://me.pocke.me/whales/ で遊べる。`master` に push すると、GitHub Actions (`.github/workflows/pages.yml`) が単体テストとビルドを通してから GitHub Pages に公開する。変更は PR にし、`.github/workflows/ci.yml` が単体テスト、ビルド、画面テストを確かめてからマージする。画面テストは 4 つの job に分けて、GPU を使わずに CPU で描く。落ちた job は、失敗したテストの画面とエラーの内容が入った `test-results/` を artifact として 3 日間残す。
 
 サブパス (`/whales/` など) に置いても動くようにビルドする。
 
