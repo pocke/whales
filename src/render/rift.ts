@@ -9,6 +9,14 @@ export interface RiftSide extends View {
   clipped: THREE.Object3D;
   /** まだシーンに現れていない材質を、先に描いておくための対象 */
   warmUpTargets?(): THREE.Object3D;
+  /** 場面の外で描く物 (画面全体の加工や焼き込み) */
+  passes?(): WarmPass[];
+}
+
+/** 先に 1 回描いておく物。target を省くと、裂け目の奥と同じ形式のバッファに描く */
+export interface WarmPass {
+  object: THREE.Object3D;
+  target?: THREE.WebGLRenderTarget;
 }
 
 /**
@@ -369,7 +377,51 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
 
   /** 一度描いた材質。コンパイル済みなので、まとめて描いても長く止まらない */
   const drawn = new WeakSet<THREE.Material>();
-  const materialsOf = (object: THREE.Object3D) => [(object as THREE.Mesh).material ?? []].flat();
+  const materialsOf = (object: THREE.Object3D) => {
+    const materials: THREE.Material[] = [];
+    object.traverse((child) => void materials.push(...[(child as THREE.Mesh).material ?? []].flat()));
+    return materials;
+  };
+
+  /** コンパイルしてから 1 回描く。target がある物は、同じ形式の 1 画素の複製に描いて、本物を大きくしない */
+  async function warmOne(
+    webgl: THREE.WebGLRenderer,
+    camera: THREE.PerspectiveCamera,
+    { object, target }: WarmPass,
+    buffer: THREE.WebGLRenderTarget,
+  ) {
+    const scratch = target?.clone();
+    scratch?.setSize(1, 1);
+    const output = scratch ?? buffer;
+    try {
+      // シェーダーの種類は出力先で決まるので、描く先を指定してからコンパイルする
+      webgl.setRenderTarget(output);
+      const compiled = webgl.compileAsync(object, camera);
+      webgl.setRenderTarget(null);
+      await compiled;
+      webgl.setRenderTarget(output);
+      webgl.render(object, camera);
+      webgl.setRenderTarget(null);
+      for (const material of materialsOf(object)) drawn.add(material);
+    } finally {
+      scratch?.dispose();
+    }
+  }
+
+  /** next を描くのに使う物。使い終わったら dispose を呼ぶ */
+  function passesOf(next: RiftSide) {
+    const passes: WarmPass[] = [punch, blind, opening, edge, edgeDepth].map((object) => ({ object }));
+    next.scene.traverse((object) => void ((object as THREE.Mesh).isMesh && passes.push({ object })));
+    const samples = next.warmUpTargets?.().children ?? [];
+    // 同じ材質は先に描いた方の形式で用意されるので、描き先の決まっている物を先にする
+    passes.push(...(next.passes?.() ?? []), ...samples.map((object) => ({ object })));
+    return {
+      passes,
+      dispose: () => {
+        for (const sample of samples) (sample as THREE.Mesh).geometry.dispose();
+      },
+    };
+  }
 
   return {
     shape,
@@ -387,30 +439,20 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
       wanted: () => boolean = () => true,
     ) {
       const buffer = createBuffer();
-      const objects: THREE.Object3D[] = [punch, blind, opening, edge, edgeDepth];
-      next.scene.traverse((object) => void ((object as THREE.Mesh).isMesh && objects.push(object)));
-      const samples = next.warmUpTargets?.().children ?? [];
-      objects.push(...samples);
+      const { passes, dispose } = passesOf(next);
       try {
-        next.prepare?.(webgl, camera);
         let slice = performance.now();
-        for (const object of objects) {
+        for (const item of passes) {
           if (!wanted()) return;
-          // シェーダーの種類は出力先で決まるので、描く先を指定してからコンパイルする
-          webgl.setRenderTarget(buffer);
-          const compiled = webgl.compileAsync(object, camera);
-          webgl.setRenderTarget(null);
-          await compiled;
-          webgl.setRenderTarget(buffer);
-          webgl.render(object, camera);
-          webgl.setRenderTarget(null);
-          const materials = materialsOf(object);
-          if (materials.every((m) => drawn.has(m)) && performance.now() - slice < WARM_SLICE) continue;
-          for (const material of materials) drawn.add(material);
+          const fresh = !materialsOf(item.object).every((m) => drawn.has(m));
+          await warmOne(webgl, camera, item, buffer);
+          if (!fresh && performance.now() - slice < WARM_SLICE) continue;
           await new Promise(requestAnimationFrame);
           slice = performance.now();
         }
         if (!wanted()) return;
+        // 焼き込みは、シェーダーを上で用意してから呼ぶ。先に呼ぶとコンパイルを同期で待つ
+        next.prepare?.(webgl, camera);
         // 写実の雲は合成する大きさのバッファを持つので、合成まで画面の大きさで 1 回通す
         const { drawNext, drawCurrent } = pass(current, next);
         webgl.getDrawingBufferSize(size);
@@ -424,7 +466,26 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
         webgl.setRenderTarget(null);
       } finally {
         buffer.dispose();
-        for (const sample of samples) (sample as THREE.Mesh).geometry.dispose();
+        dispose();
+      }
+    },
+    /**
+     * 切り替える前に、next のシェーダーだけを少しずつ用意する。画面の大きさの描画先は確保しない。
+     * spare が false を返したら打ち切る
+     */
+    async prewarm(webgl: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, next: RiftSide, spare: () => Promise<boolean>) {
+      if (!punch.geometry.getAttribute('point')) shape(0);
+      const buffer = createBuffer();
+      const { passes, dispose } = passesOf(next);
+      try {
+        for (const item of passes) {
+          if (materialsOf(item.object).every((m) => drawn.has(m))) continue;
+          if (!(await spare())) return;
+          await warmOne(webgl, camera, item, buffer);
+        }
+      } finally {
+        buffer.dispose();
+        dispose();
       }
     },
     place(pose: RiftPose, origin: { x: number; z: number }, openness: number, seconds: number) {

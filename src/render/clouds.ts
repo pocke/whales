@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { WarmPass } from './rift';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CLOUD_FADE, createRebuildCheck } from '../sim/cloudMaps';
 import { asFloats } from '../sim/cloudBake';
@@ -26,6 +27,7 @@ export interface CloudsView {
   settleFrames: number;
   /** しばらく描いていなかった後に、前のフレームから持ち越す状態を捨てる */
   restart?(): void;
+  passes?(): WarmPass[];
   /** 次の合成で画面が止まらないように、コンパイルと下準備を何フレームかに分けて済ませる */
   warmUp?(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera): Promise<void>;
   update(world: World): void;

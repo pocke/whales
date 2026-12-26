@@ -96,6 +96,13 @@ export function createPictureBook(
       clouds.release?.();
     },
     restart: clouds.restart,
+    passes: () => [
+      ...sky.passes(),
+      ...terrain.passes(),
+      ...(clouds.passes?.() ?? []),
+      ...(watercolor?.passes() ?? []),
+      ...(gouache?.passes() ?? []),
+    ],
     async warmUp(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
       await watercolor?.warmUp(renderer);
       await clouds.warmUp?.(renderer, camera);

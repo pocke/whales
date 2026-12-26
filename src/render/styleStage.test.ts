@@ -9,12 +9,14 @@ import type { StyleId } from './style';
 
 const MESHES = 20;
 
-function setup(configure: (view: StyleView, style: StyleId) => void = () => {}) {
+function setup(configure: (view: StyleView, style: StyleId) => void = () => {}, mayPrewarm: () => boolean = () => true) {
   /** 温めるためにコンパイルした物の画風を、順に並べる */
   const compiled: string[] = [];
+  /** 描画先にした物 */
+  const targets: unknown[] = [];
   const webgl = {
     autoClear: true,
-    setRenderTarget() {},
+    setRenderTarget: (target: unknown) => void targets.push(target),
     setClearAlpha() {},
     render() {},
     getDrawingBufferSize: (size: THREE.Vector2) => size.set(8, 8),
@@ -47,6 +49,7 @@ function setup(configure: (view: StyleView, style: StyleId) => void = () => {}) 
     floor: () => 0,
     onEvent() {},
     onChange() {},
+    mayPrewarm,
   });
   const world = createWorld();
   world.whale.position.y = 120;
@@ -62,7 +65,7 @@ function setup(configure: (view: StyleView, style: StyleId) => void = () => {}) 
     }
   };
   const count = (style: StyleId) => compiled.filter((name) => name === style).length;
-  return { stage, world, herd, step, frames, compiled, count };
+  return { stage, world, herd, step, frames, compiled, count, targets };
 }
 
 beforeEach(() => {
@@ -162,5 +165,76 @@ describe('warming', () => {
     expect(stage.warming).toBe(true);
     await frames(120);
     expect(stage.warming).toBe(false);
+  });
+});
+
+describe('preparing the other styles ahead', () => {
+  const OTHERS = ['lowPoly', 'watercolor', 'realistic'] as const;
+
+  it('compiles every style but the current one', async () => {
+    const { stage, world, herd, frames, count } = setup();
+    stage.prewarm(world, herd);
+    await frames(600);
+    for (const style of OTHERS) expect(count(style)).toBe(MESHES);
+    expect(count('pictureBook')).toBe(0);
+  });
+
+  it('waits while it is not allowed, as during swimming', async () => {
+    let allowed = false;
+    const { stage, world, herd, frames, compiled } = setup(undefined, () => allowed);
+    stage.prewarm(world, herd);
+    await frames(100);
+    expect(compiled).toEqual([]);
+    expect(stage.prewarming).toBe(true);
+    allowed = true;
+    await frames(600);
+    expect(compiled.length).toBeGreaterThan(0);
+    expect(stage.prewarming).toBe(false);
+  });
+
+  it('gives back the buffers of the styles it prepared', async () => {
+    const release = new Map<string, ReturnType<typeof vi.fn>>();
+    const { stage, world, herd, frames } = setup((view, style) => {
+      release.set(style, (view.release = vi.fn()));
+    });
+    stage.prewarm(world, herd);
+    await frames(600);
+    for (const style of OTHERS) expect(release.get(style)).toHaveBeenCalled();
+    expect(release.get('pictureBook')).not.toHaveBeenCalled();
+  });
+
+  it('opens soon after a style prepared ahead is chosen', async () => {
+    const { stage, world, herd, frames, step } = setup();
+    stage.prewarm(world, herd);
+    await frames(600);
+    stage.requestStyle('realistic');
+    await step(6);
+    expect(stage.rift.phase).toBe('opening');
+  });
+
+  it('prepares the chosen style first', async () => {
+    const { stage, world, herd, frames, step, count } = setup();
+    stage.prewarm(world, herd);
+    await frames(10);
+    const before = count('lowPoly');
+    expect(before).toBeGreaterThan(0);
+    stage.requestStyle('realistic');
+    await step(60);
+    expect(stage.rift.phase).toBe('opening');
+    // 打ち切られる直前に始めた 1 つは終わる
+    expect(count('lowPoly')).toBeLessThanOrEqual(before + 1);
+  });
+
+  it('draws a pass into a copy of its target, so that the target stays small', async () => {
+    const target = new THREE.WebGLRenderTarget(192, 96);
+    const pass = new THREE.Scene().add(new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial()));
+    pass.name = 'pass';
+    const { stage, world, herd, frames, compiled, targets } = setup((view, style) => {
+      if (style === 'lowPoly') view.passes = () => [{ object: pass, target }];
+    });
+    stage.prewarm(world, herd);
+    await frames(600);
+    expect(compiled).toContain('pass');
+    expect(targets).not.toContain(target);
   });
 });

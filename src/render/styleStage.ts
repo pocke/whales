@@ -17,7 +17,7 @@ import type { World } from '../sim/world';
 import { createRiftPortal, type RiftSide } from './rift';
 import { setRiftClip, type RiftClip } from './riftClip';
 import type { createRenderer, RiftPass, View } from './renderer';
-import type { StyleId } from './style';
+import { STYLES, type StyleId } from './style';
 
 export interface StyleView extends RiftSide, View {
   clip: RiftClip;
@@ -42,11 +42,13 @@ export interface StageOptions {
   onEvent(event: RiftEvent): void;
   /** 描き直しが必要になったときに呼ぶ */
   onChange(): void;
+  /** false の間は、ほかの画風を先に用意しない */
+  mayPrewarm?(): boolean;
 }
 
 /** 今の画風の場面を持ち、切り替えの裂け目を進める */
 export function createStyleStage(options: StageOptions) {
-  const { renderer, createView, load, floor, onEvent, onChange } = options;
+  const { renderer, createView, load, floor, onEvent, onChange, mayPrewarm = () => true } = options;
   const rift = createRift(options.initial);
   const portal = createRiftPortal(renderer.depthMode === 'reversed', () => renderer.samples);
   // 一度使った画風の場面は残す。作り直すと、切り替えのたびにシェーダーのコンパイルが要る
@@ -60,6 +62,8 @@ export function createStyleStage(options: StageOptions) {
   let preparing: StyleId | null = null;
   let ready: StyleId | null = null;
   let seed = 1;
+  /** 一度用意し終えた画風 */
+  const warmed = new Set<StyleId>([rift.style]);
   const wanted = (style: StyleId) => rift.phase === 'preparing' && rift.next === style;
 
   /** 途中で要らなくなったら打ち切って false を返す */
@@ -93,7 +97,10 @@ export function createStyleStage(options: StageOptions) {
     warm(style, world, herd).then(
       (completed) => {
         preparing = null;
-        if (completed && rift.next === style) ready = style;
+        if (completed && rift.next === style) {
+          ready = style;
+          warmed.add(style);
+        }
         if (rift.next !== style) drop(style);
         if (!rift.next) portal.release();
       },
@@ -105,6 +112,44 @@ export function createStyleStage(options: StageOptions) {
         if (!rift.next) portal.release();
       },
     );
+  }
+
+  /** ほかの画風の用意に使ってよいフレームまで待つ。切り替えの間は待たせて、選ばれた画風を先に用意する */
+  async function spare() {
+    do await new Promise(requestAnimationFrame);
+    while (preparing !== null || rift.phase !== 'idle' || !mayPrewarm());
+  }
+
+  async function prewarmStyle(style: StyleId, world: World, herd: Herd) {
+    await load(style);
+    await spare();
+    const unused = () => style !== rift.style;
+    if (!unused()) return;
+    const view = viewOf(style);
+    view.update(world, herd, renderer.camera);
+    // update は波の高さのような画風をまたぐ値も書き換えるので、今の画風の値に戻す
+    current.update(world, herd, renderer.camera);
+    await portal.prewarm(renderer.webgl, renderer.camera, view, async () => {
+      await spare();
+      return unused();
+    });
+    await spare();
+    if (!unused()) return;
+    await view.warmUp?.(renderer.webgl, renderer.camera);
+    view.restart?.();
+    warmed.add(style);
+    if (unused() && rift.next !== style) view.release?.();
+  }
+
+  let prewarming: 'waiting' | 'running' | 'done' = 'waiting';
+  async function prewarmAll(world: World, herd: Herd) {
+    prewarming = 'running';
+    for (const style of STYLES) {
+      if (warmed.has(style)) continue;
+      // 失敗しても、選ばれたときにもう一度用意する
+      await prewarmStyle(style, world, herd).catch((error: unknown) => console.error(error));
+    }
+    prewarming = 'done';
   }
 
   const active = () => rift.phase === 'opening' || rift.phase === 'diving';
@@ -122,6 +167,14 @@ export function createStyleStage(options: StageOptions) {
     /** 次の画風を実際に用意している最中 */
     get warming() {
       return preparing !== null;
+    },
+    /** ほかの画風のシェーダーを、1 フレームに 1 つずつ先に用意し始める。2 回目からは何もしない */
+    prewarm(world: World, herd: Herd) {
+      if (prewarming === 'waiting') void prewarmAll(world, herd);
+    },
+    /** 先回りの用意が残っている */
+    get prewarming() {
+      return prewarming === 'running';
     },
     requestStyle(style: StyleId) {
       requestStyle(rift, style);

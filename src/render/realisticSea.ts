@@ -69,6 +69,7 @@ function createWaveBake() {
   let last = 0;
   return {
     warmUpTarget: triangle,
+    pass: () => ({ object: triangle, target: targets[0]![0]! }),
     render(renderer: THREE.WebGLRenderer, tier: number, time: number, gain: number) {
       spectra[tier]!.forEach(({ kx, ky, slope, omega, phase }, i) =>
         uniforms.waves.value[i]!.set(kx, ky, slope, (omega * time + phase) % (Math.PI * 2)),
@@ -104,6 +105,7 @@ export function createRealisticSea(quality: SeaQuality) {
   return {
     uniforms,
     warmUpTarget: bake.warmUpTarget,
+    pass: bake.pass,
     update(time: number) {
       SWELLS.forEach(({ speed }, i) => (uniforms.swellPhases.value[i] = wavePhase(speed, time)));
       uniforms.swellGain.value = currentSwell();

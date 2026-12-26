@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseOptions } from './debugOptions';
+import { loadPrewarm, parseOptions } from './debugOptions';
 
 describe('URL options', () => {
   it('chooses the style by number without the debug flag', () => {
@@ -35,5 +35,16 @@ describe('URL options', () => {
   it('keeps extreme values in a range where the cloud cells can still be counted', () => {
     expect(parseOptions('?debug&speed=1e22').speed).toBe(1000);
     expect(parseOptions('?debug&at=1e20,900,-1e20').at).toEqual({ x: 1e7, y: 900, z: -1e7 });
+  });
+});
+
+describe('preparing the other styles ahead', () => {
+  const stored = (value: string | null) => () => ({ getItem: () => value }) as unknown as Storage;
+
+  it('is off while the drawing is thinned out for the screen tests, unless asked for', () => {
+    expect(loadPrewarm(stored(null), 0)).toBe(true);
+    expect(loadPrewarm(stored(null), 2000)).toBe(false);
+    expect(loadPrewarm(stored('1'), 2000)).toBe(true);
+    expect(loadPrewarm(stored('0'), 0)).toBe(false);
   });
 });

@@ -51,7 +51,7 @@ import { createSharing } from './ui/sharing';
 import { createRiftHint } from './ui/riftHint';
 import { loadStyle, saveStyle, styleOfKey } from './styleChoice';
 import { createDebugPanel } from './ui/debug';
-import { loadDrawInterval, loadShaderCheck, parseOptions } from './ui/debugOptions';
+import { loadDrawInterval, loadPrewarm, loadShaderCheck, parseOptions } from './ui/debugOptions';
 import { INITIAL_SCREEN, isMuffled, nextScreen, type ScreenEvent } from './ui/screen';
 import { createUi } from './ui/ui';
 import { createSelector, loadChoice, pickOwn, saveChoice, type Choice } from './whale/choice';
@@ -69,6 +69,7 @@ const terrain = createTerrain(terrainSeed);
 const riftHint = createRiftHint(canvas);
 const options = parseOptions(location.search);
 const drawInterval = loadDrawInterval(storage);
+const prewarms = loadPrewarm(storage, drawInterval);
 // デバッグ中は、天気と夜の並びを毎回同じにする
 const world = createWorld(Number(query.get('sky') ?? (options.debug ? 0 : Date.now())));
 const style = shared?.style ?? loadStyle(storage, query.get('style'));
@@ -470,6 +471,8 @@ function start() {
       if (query.has('debug')) document.body.dataset.rift = `${rifts.rift.phase} ${rifts.rift.style}`;
     },
     onChange: () => (needsRender = true),
+    // シェーダーを 1 つ作るたびに GPU のプロセスが数十〜数百 ms 止まるドライバーがあるので、泳いでいる間は作らない
+    mayPrewarm: () => screen.name === 'title' || screen.name === 'menu' || screen.name === 'settings',
   }));
   if (query.has('debug')) Object.assign((window as unknown as { whales: object }).whales, { rift: rifts.rift });
   rifts.view.preload();
@@ -604,6 +607,7 @@ function start() {
       });
       if (document.body.dataset.whale) ui.ready();
     }
+    if (prewarms && terrainReady && document.body.dataset.whale) rifts.prewarm(world, herd);
     const { whale, origin } = world;
     const { x, y, z } = camera.position;
     audio.update({
@@ -638,7 +642,9 @@ function start() {
     // 刻む前の間隔が描画の重さを表す。描画を間引く設定のときは当てにならない
     const swimming = screen.name === 'playing' || screen.name === 'title';
     // 大きさを変えると画面が消えるので、このフレームで描く前に変える
-    if (!drawInterval && swimming && quality.frame(interval, !terrainReady || rifts.rift.phase !== 'idle')) resize();
+    // タイトルの間は先回りの用意でもフレームが長くなるので、重さの見積もりに入れない
+    const preparing = rifts.rift.phase !== 'idle' || (screen.name === 'title' && rifts.prewarming);
+    if (!drawInterval && swimming && quality.frame(interval, !terrainReady || preparing)) resize();
     times.forEach((time, i) => frame(time, i === times.length - 1));
     requestAnimationFrame(tick);
   };
