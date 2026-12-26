@@ -146,7 +146,7 @@ vec3 seaLight(vec2 p, float surf, float dist) {
   glow = min(glow, 1.);
   if (glow < .004) return vec3(0.);
   // 粒の光は升目の中で明滅させる。遠くは粒が 1 画素より細かくなるので、ならす
-  float cell = STYLE == 3 ? .5 : STYLE == 1 ? 2. : 1.;
+  float cell = STYLE == 3 ? .5 : 1.;
   vec2 q = p / cell;
   ivec2 id = ivec2(floor(q)) & ivec2(int(${PATTERN_PERIOD}. / cell) - 1);
   float spark = step(STYLE == 3 ? .9 : .93, hash2(id)) * (.5 + .5 * sin(time * 3. + 40. * hash2(id.yx)));
@@ -157,12 +157,19 @@ vec3 seaLight(vec2 p, float surf, float dist) {
   spark *= 1. - smoothstep(STYLE == 2 ? .1 : .25, .45, length(inCell));
 #endif
   spark *= 1. - smoothstep(40., 260., dist);
-  float swirl = texture(detailMap, (p + time * vec2(1.5, .8)) / 64.).g;
-  float body = glow * (.45 + 1.1 * swirl);
+  vec2 at = p;
+#if STYLE == 1
+  // 三角の面ごとに 1 色にする
+  vec2 facetCell = floor(p / 4.);
+  vec2 facetWithin = p / 4. - facetCell;
+  at = (facetCell + (facetWithin.x + facetWithin.y < 1. ? 1. / 3. : 2. / 3.)) * 4.;
+#endif
+  // 跡の形そのままで塗ると一面の円盤になるので、模様の中ほどの値をたどる筋に集めて光らせる
+  float swirl = texture(detailMap, (at + time * vec2(1.5, .8)) / 64.).g;
+  float vein = 1. - min(abs(swirl - .5) * 3.5, 1.);
+  float body = glow * glow * (.16 + .5 * smoothstep(.3, .75, swirl) + .9 * vein * vein);
 #if STYLE == 0
-  body = mix(body, floor(min(body, 1.) * 3. + .5) / 3., .5);
-#elif STYLE == 1
-  body = floor(min(body, 1.) * 4. + .5) / 4.;
+  body = mix(body, floor(min(body, 1.) * 3. + .5) / 3., .3);
 #endif
   vec3 color = vec3(.02, .42, .72) * body + vec3(.35, .95, 1.) * spark * min(glow * 2., 1.);
   return color * seaDarkness * (STYLE == 3 ? .9 : .8);
