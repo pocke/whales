@@ -71,7 +71,6 @@ void main() {
   // 藻や付着物のまだら
   albedo *= .45 + 1.1 * (noise3(vPaint * 1.7) * .65 + noise3(vPaint * 6.) * .35);
 #elif KIND == 3
-  // 根元は暗い茶、先は明るい黄緑。葉脈は縦に走り、中央の筋が明るい
   albedo *= mix(vec3(.55, .42, .4), vec3(1.5, 1.35, .75), smoothstep(.05, 1., vLeaf.y));
   float vein = noise3(vec3(vLeaf.x * 7., vLeaf.y * 3., vPaint.x * 2.));
   albedo *= .65 + .7 * vein + .45 * (1. - smoothstep(0., .25, abs(vLeaf.x)));
@@ -439,7 +438,6 @@ function frondGeometry() {
       const width = 0.018 + 0.05 * Math.sin(Math.PI * Math.min(up * 0.92 + 0.04, 1)) * (1 + 0.28 * ruffle);
       const bend = up * up * (0.22 - 0.05 * i);
       p.setX(n, across * width + 0.045 * Math.sin(up * 4 + i * 2.6) * up);
-      // 中央の筋を張り出させて、縁は前後に波打たせる
       p.setZ(n, bend + (across === 0 ? 0.018 : 0.022 * ruffle));
     }
     blade.setAttribute('leaf', new THREE.BufferAttribute(leaf, 2));
