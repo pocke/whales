@@ -86,7 +86,9 @@ void splashSea(vec2 xz, vec2 p, float footprint, out vec2 slope, out float foam,
     float web = 1. - smoothstep(0., .14, abs(small_.r - .5));
     float pattern = big.r * .42 + swirl.r * .18 + web * .16 + tiny.r * .24 + tiny.a * .34;
     float threshold = 1.08 - amount * .95;
-    foam = max(foam, smoothstep(threshold - .12, threshold + .4, pattern) * smoothstep(0., .12, amount));
+    // 湧いたばかりの泡も、塊と水面の透ける所がまだらになる
+    float clumps = smoothstep(.3, .7, small_.r * .6 + tiny.r * .4);
+    foam = max(foam, smoothstep(threshold - .12, threshold + .4, pattern) * (.45 + .55 * clumps) * smoothstep(0., .12, amount));
     air = max(air, clamp(amount * (.2 + 1.1 * big.r), 0., 1.));
   }
 }
