@@ -273,10 +273,13 @@ void main() {
   float shoal = exp(min(h, 0.) / 6.) * (1. - smoothstep(600., 1400., dist));
   if (shoal > .02) {
     vec2 q = p + n.xz * 14. - sunDir.xz * h / max(sunDir.y, .35);
-    float spread = log2(max(footprint * 16., 1.));
+    // 太陽が低いほど網目は薄く、線は太くぼやける。場所ごとのぼやけ方の差で、線の太さにむらを付ける
+    float high = smoothstep(.15, .9, sunDir.y);
+    float uneven = sin(dot(q, vec2(197., 83.)) * ${(Math.PI * 2) / PATTERN_PERIOD}) * sin(dot(q, vec2(-71., 233.)) * ${(Math.PI * 2) / PATTERN_PERIOD});
+    float spread = log2(max(footprint * 16., 1.)) + max(.8 + 1.7 * (1. - high) + uneven * 1.3, 0.);
     float a = textureLod(causticMap, q / 16. + vec2(.019, .027) * time, spread).r;
     float b = textureLod(causticMap, mat2(2., 1., -1., 2.) * q / 64. - vec2(.023, .014) * time, spread).r;
-    float web = (min(a, b) * 1.6 + a * b * .9) * smoothstep(.1, .7, sunDir.y) * lit * (1. - sunVeil);
+    float web = (min(a, b) * 1.6 + a * b * .9) * high * 1.1 * lit * (1. - sunVeil);
 #if STYLE == 3
     vec3 sand = vec3(.12, .23, .18);
 #else
