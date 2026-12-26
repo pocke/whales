@@ -215,11 +215,25 @@ describe('選択画面のクジラの入れ替わり', () => {
     expect(empty).toBeLessThan(0.2);
   });
 
+  it.each([WIDE, TALL])('大きいクジラから小さいクジラへ替えると、去るクジラが画面の外へ出るまでカメラは近付かない (%s)', (halfTan) => {
+    const swap = start(whale('blue'), halfTan);
+    chooseSwimmer(swap, whale('narwhal'));
+    const leaving = swap.members[0]!;
+    let closest = Infinity;
+    run(swap, 2, () => {
+      if (swap.members.includes(leaving) && !offScreen(swap, leaving, halfTan)) closest = Math.min(closest, swap.scale);
+    }, halfTan);
+    run(swap, 2, undefined, halfTan);
+
+    expect(closest).toBeGreaterThan(cameraScaleFor(SPECIES.blue.length) - 0.01);
+    expect(swap.scale).toBeCloseTo(cameraScaleFor(SPECIES.narwhal.length), 1);
+  });
+
   it('カメラは真横へ回り込みながら、次の体の大きさの距離へ滑らかに移る', () => {
     const swap = start(whale('blue'));
     chooseSwimmer(swap, whale('narwhal'));
     let { scale, lookYaw } = swap;
-    run(swap, 2, () => {
+    run(swap, 3, () => {
       expect(Math.abs(swap.scale - scale)).toBeLessThan(0.05);
       expect(Math.abs(swap.lookYaw - lookYaw)).toBeLessThan(0.07);
       ({ scale, lookYaw } = swap);
@@ -227,6 +241,21 @@ describe('選択画面のクジラの入れ替わり', () => {
 
     expect(swap.scale).toBeCloseTo(cameraScaleFor(SPECIES.narwhal.length), 1);
     expect(Math.abs(swap.lookYaw + Math.PI / 2)).toBeLessThan(0.3);
+  });
+
+  it('前のクジラが去り切った後、次が出る前に選び直しても止まらない', () => {
+    for (let wait = 0.5; wait <= 2.5; wait += 0.02) {
+      const swap = createSwap(whale('humpback'), { lookYaw: -2.3, swimPhase: 0 });
+      stepSwap(swap, DT, WIDE);
+      chooseSwimmer(swap, whale('orca'));
+      run(swap, 1.25);
+      chooseSwimmer(swap, whale('orca', 2));
+      run(swap, wait);
+      chooseSwimmer(swap, whale('narwhal'));
+      run(swap, 4);
+
+      expect(swap.members.map((m) => m.individual.species)).toEqual(['narwhal']);
+    }
   });
 
   it.each([0.05, 0.1, 0.3, 0.45, 0.5, 0.6, 0.9])('%s 秒ごとに選び直しても跳ばず、最後に選んだものだけが残る', (every) => {

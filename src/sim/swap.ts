@@ -158,6 +158,11 @@ export const memberStrength = ({ drive, kick }: SwapMember, speed: number) => {
   return (idle + (swimAmplitude(DASH_SPEED) - idle) * drive) * kickSwing(kick);
 };
 
+/** カメラの距離の倍率の行き先。大きいクジラが去る途中で近付くと、一度大きく見える */
+const wantedScale = ({ members }: Swap) =>
+  // 次を加える直前は 1 頭も残っていないことがある
+  Math.max(...members.filter((m, i) => m.left !== null || i === members.length - 1).map((m) => scaleOf(m.individual)));
+
 const same = (a: Individual, b: Individual) =>
   a.species === b.species && a.variant === b.variant && a.length === b.length && a.pattern === b.pattern;
 
@@ -174,9 +179,8 @@ function unseen({ lookYaw, scale, halfTan }: Swap, { offset, individual }: SwapM
 
 /** delay 秒後のカメラの向きで後ろから来るクジラが画面の外に収まる距離 */
 function entryReach(swap: Swap, individual: Individual, delay: number) {
-  const target = scaleOf(individual);
-  // 次が出てくる頃のカメラの距離。遠いままの距離で離すと、近付いた後でなかなか現れない
-  const scale = Math.max(target, spring(swap.scale, swap.scaleRate, target, ZOOM, delay)[0]);
+  // 次が出てくる頃のカメラは、前のクジラが去る間は今の距離のまま
+  const scale = Math.max(scaleOf(individual), swap.scale, wantedScale(swap));
   const [away] = spring(wrapAngle(swap.lookYaw - swap.side), swap.lookRate, 0, TURN, delay);
   const yaw = swap.side + away;
   // 手前や奥から見ていると、後ろへ離しても画面の上ではあまり横へ動かない
@@ -226,7 +230,7 @@ function stepArriving(m: SwapMember, dt: number) {
 
 /** 画面の大きさやカメラの距離が変わるので、画面の外までの距離は毎回測り直す */
 function stepLeaving(swap: Swap, m: SwapMember, dt: number) {
-  const scale = Math.max(swap.scale, scaleOf(swap.members.at(-1)!.individual));
+  const scale = Math.max(swap.scale, wantedScale(swap));
   m.reach = DEFAULT_DISTANCE * scale * swap.halfTan + MARGIN * m.individual.length;
   m.left! += dt;
   const fast = Math.max(m.reach / EXIT, m.speed);
@@ -277,8 +281,7 @@ export function stepSwap(swap: Swap, dt: number, halfTan: number, ground: Ground
   }
   while (members.length > 1 && members[0]!.left !== null && members[0]!.offset >= members[0]!.reach) members.shift();
 
-  const last = members.at(-1)!;
-  [swap.scale, swap.scaleRate] = spring(swap.scale, swap.scaleRate, scaleOf(last.individual), ZOOM, dt);
+  [swap.scale, swap.scaleRate] = spring(swap.scale, swap.scaleRate, wantedScale(swap), ZOOM, dt);
   if (swapping(swap)) {
     const away = wrapAngle(swap.lookYaw - swap.side);
     const [next, rate] = spring(away, swap.lookRate, 0, TURN, dt);
