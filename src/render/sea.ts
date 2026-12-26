@@ -421,7 +421,7 @@ void main() {
 
 #if STYLE == 1
   // もやの濃さも面ごとに決めて、段の境目が面を横切らないようにする
-  vec3 shaded = applyFog(color, faceAt);
+  vec3 shaded = applyFog(color, vWorld, faceAt);
 #else
   vec3 shaded = applyFog(color, vWorld);
 #endif

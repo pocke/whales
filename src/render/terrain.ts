@@ -49,8 +49,8 @@ vec2 coarseNormalAt(ivec2 t, int layer, float size, vec2 baked) {
 #if STYLE == 1
 /**
  * 陸は格子の間隔が step の三角形を 1 枚の平らな面にする。海の底は、上に置く物がずれないように元の高さのまま。
- * 面が大きいと谷や斜面で本当の地面より高くなり、地面に沿って泳ぐクジラやカメラが潜る。
- * 持ち上げる量を抑え、陸を少し低くする
+ * 面が大きいと谷や斜面で本当の地面より高くなり、地面に沿って泳ぐクジラやカメラが潜るので、
+ * 持ち上げは 4m まで (超える所は面が折れる) にして、陸を少し低くする
  */
 float faceted(ivec2 t, int layer, int step) {
   float h = heightAt(t, layer);
@@ -286,7 +286,8 @@ void main() {
   color *= sunColor * l * lit * (STYLE == 3 ? 1. : .85) + ambientColor * (.55 + .45 * shadingNormal.y);
   color *= 1. + glimmer * 2.2 * clamp(shadingNormal.y, 0., 1.);
 #if STYLE == 1
-  vec3 hazy = applyFog(color, faceAt);
+  // LOD が替わるところでもやの濃さが跳ばないように、粗い面の中心へ寄せる
+  vec3 hazy = applyFog(color, vWorld, mix(faceAt, vec3(coarseP.x - patternOffset.x, faceAt.y, coarseP.y - patternOffset.y), morph));
 #else
   vec3 hazy = applyFog(color, vWorld);
 #endif
@@ -296,7 +297,12 @@ void main() {
 #endif
   // 音の波には、等高線で形が浮かぶ
   if (echoAim.w > 0.) {
+    #if STYLE == 1
+    // h は面の中で一定なので、線は画素の高さから引く
+    float contour = vWorld.y / 30.;
+#else
     float contour = h / 30.;
+#endif
     float line = 1. - smoothstep(0., 1.6, abs(fract(contour + .5) - .5) / max(fwidth(contour), 1e-4));
     hazy += ECHO_COLOR * echoBand(vWorld) * (.25 + 1.5 * line);
   }
