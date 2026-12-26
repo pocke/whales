@@ -145,8 +145,8 @@ let needsRender = true;
 /** 選択画面でクジラの周りを回るカメラ。プレイ中のカメラは動かさずに残す */
 let preview = { camera, seconds: 0 };
 let menuOpened = 0;
-/** ほかの画面から戻った分も含めて、メニューが最後に現れた時刻 */
-let menuShown = 0;
+/** 今の画面が現れた時刻 */
+let screenShown = 0;
 let terrainReady = false;
 /** 固定せずに泳ぐことを選んでいる間は、クリックでポインタを固定しない */
 let playingUnlocked = false;
@@ -218,7 +218,7 @@ const dispatch = (event: ScreenEvent) => {
     pausedAt = null;
   }
   if (screen.name === 'menu' && previous === 'playing') menuOpened = performance.now();
-  if (screen.name === 'menu' && previous !== 'menu') menuShown = performance.now();
+  if (screen.name !== previous) screenShown = performance.now();
   if (screen.name === 'select') {
     preview = { camera: createCamera(world.whale, camera.scale), seconds: 0 };
     preview.camera.lookYaw = -2.3;
@@ -293,7 +293,7 @@ canvas.addEventListener('pointerdown', (event) => {
 
 const ui = createUi({
   requestPlay,
-  closeMenu,
+  pressOutside,
   playUnlocked() {
     audio.unlock();
     playingUnlocked = true;
@@ -359,9 +359,14 @@ const input = createDesktopInput(canvas, {
 /** 固定を断られても、メニューに戻さずに泳ぐ */
 let closingMenu = false;
 
+function pressOutside() {
+  // ダブルタップの 2 回目は、現れたばかりの画面の外に当たる
+  if (performance.now() - screenShown < 300) return;
+  if (screen.name === 'select' || screen.name === 'settings' || screen.name === 'bed') return dispatch('back');
+  if (screen.name === 'menu') closeMenu();
+}
+
 function closeMenu() {
-  // ダブルタップの 2 回目は、現れたばかりのメニューの外に当たる
-  if (performance.now() - menuShown < 300) return;
   if (playingUnlocked) return dispatch('back');
   requestPlay();
   closingMenu = true;

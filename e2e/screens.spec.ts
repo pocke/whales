@@ -134,6 +134,63 @@ test('closes the menu by pressing outside of its panel', async ({ page }) => {
   await shown(page, 'playing');
 });
 
+for (const [name, opener, inside] of [
+  ['settings', '#menu-settings', '#settings-heading'],
+  ['select', '#menu-select', '#select-heading'],
+  ['bed', '#menu-sleep', '#bed-heading'],
+]) {
+  test(`goes back from ${name} to the menu by pressing outside of its panel`, async ({ page }) => {
+    await open(page);
+    await page.locator('#start').click();
+    await shown(page, 'playing');
+    await page.keyboard.press('Escape');
+    await shown(page, 'menu');
+    await page.locator(opener).click();
+    await shown(page, name);
+    await page.waitForTimeout(400);
+
+    const heading = (await page.locator(inside).boundingBox())!;
+    await page.mouse.click(heading.x + 5, heading.y + 5);
+    await page.mouse.move(heading.x + 5, heading.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(8, 8);
+    await page.mouse.up();
+    await page.mouse.move(8, 8);
+    await page.mouse.down();
+    await page.mouse.move(8, 120);
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    await shown(page, name);
+
+    await page.mouse.click(8, 8);
+    await shown(page, 'menu');
+    await page.waitForTimeout(400);
+    await page.mouse.click(8, 8);
+    await shown(page, 'playing');
+  });
+}
+
+test('keeps the screen opened from the menu when its button is pressed twice', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  await page.locator('#menu-select').dblclick();
+  await page.waitForTimeout(500);
+  await shown(page, 'select');
+});
+
+test('goes back from the selection to the title by pressing outside of its panel', async ({ page }) => {
+  await open(page);
+  await page.locator('#title-select').click();
+  await shown(page, 'select');
+  await page.waitForTimeout(400);
+  await page.mouse.click(8, 8);
+  await shown(page, 'title');
+});
+
 test('closes the menu from outside even when the browser refuses the pointer lock', async ({ page }) => {
   await open(page);
   await page.locator('#start').click();

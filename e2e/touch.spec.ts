@@ -211,6 +211,26 @@ test.describe('on a small screen', () => {
     await touch('End');
   });
 
+  test('closes the selection by a tap outside of it, not by a swipe', async ({ page, touch }) => {
+    const body = page.locator('body');
+    await start(page);
+    await page.locator('#open-menu').tap();
+    await page.locator('#menu-select').tap();
+    await expect(body).toHaveAttribute('data-screen', 'select');
+    await page.waitForTimeout(400);
+    await page.touchscreen.tap(40, 40);
+    await expect(body).toHaveAttribute('data-screen', 'menu');
+
+    await page.locator('#menu-select').tap();
+    await expect(body).toHaveAttribute('data-screen', 'select');
+    await page.waitForTimeout(400);
+    await touch('Start', [1, 40, 40]);
+    await touch('Move', [1, 40, 120]);
+    await touch('End');
+    await page.waitForTimeout(500);
+    await expect(body).toHaveAttribute('data-screen', 'select');
+  });
+
   test('starts by touch without asking for the pointer lock', async ({ page, touch: _ }) => {
     await page.addInitScript(() => {
       Object.defineProperty(navigator, 'userActivation', { value: { isActive: true } });
