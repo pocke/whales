@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest';
+import { farthestFirst, PUFF, PUFF_STRIDE, PUFF_WATER, splashShape, writeCollarPuffs, writeSplashPuffs } from './spray';
+import type { Crossing, Splash } from './waterFx';
+
+const splash = (over: Partial<Splash> = {}): Splash => ({
+  kind: 'enter', x: 100, y: 0, z: 50, yaw: 0, size: 14, strength: 0.8, start: 0, seed: 3, ...over,
+});
+
+function puffs(s: Splash, age: number, detail = 1) {
+  const out = new Float32Array(1000 * PUFF_STRIDE);
+  const count = writeSplashPuffs(out, 0, s, age, detail);
+  return Array.from({ length: count }, (_, i) => {
+    const p = out.subarray(i * PUFF_STRIDE, (i + 1) * PUFF_STRIDE);
+    return { x: p[PUFF.x], y: p[PUFF.y], z: p[PUFF.z], radius: p[PUFF.radius], alpha: p[PUFF.alpha], kind: p[PUFF.kind] };
+  });
+}
+const above = (s: Splash, age: number) => puffs(s, age).filter((p) => p.kind !== PUFF_WATER);
+const top = (s: Splash, age: number) => Math.max(0, ...above(s, age).filter((p) => p.alpha > 0.05).map((p) => p.y));
+const spread = (s: Splash, age: number) => Math.max(...above(s, age).map((p) => Math.hypot(p.x - s.x, p.z - s.z)));
+
+describe('splashShape', () => {
+  it('throws water higher for a longer body and for a faster one', () => {
+    expect(splashShape(splash({ size: 26 })).height).toBeGreaterThan(splashShape(splash({ size: 4.6 })).height * 3);
+    expect(splashShape(splash({ strength: 1 })).height).toBeGreaterThan(splashShape(splash({ strength: 0.2 })).height * 2);
+  });
+
+  it('throws a whale of 14 m going in at speed higher than half of its length', () => {
+    expect(splashShape(splash()).height).toBeGreaterThan(7);
+  });
+});
+
+describe('writeSplashPuffs', () => {
+  it('raises a wall first and the middle column later', () => {
+    const s = splash();
+    const { height, rise } = splashShape(s);
+    const early = top(s, rise * 0.4);
+    expect(early).toBeGreaterThan(height * 0.2);
+    expect(top(s, rise * 1.5)).toBeGreaterThan(early * 1.3);
+    expect(top(s, rise * 1.5)).toBeLessThan(height * 1.2);
+  });
+
+  it('spreads out sideways as time passes', () => {
+    expect(spread(splash(), 1.5)).toBeGreaterThan(spread(splash(), 0.2) * 1.5);
+  });
+
+  it('keeps thin mist for a few seconds after the water fell', () => {
+    const late = above(splash(), 4.5).filter((p) => p.alpha > 0.01);
+    expect(late.length).toBeGreaterThan(0);
+    expect(Math.max(...late.map((p) => p.alpha))).toBeLessThan(0.35);
+  });
+
+  it('leaves a cloud of bubbles under the water', () => {
+    expect(puffs(splash(), 0.8).some((p) => p.kind === PUFF_WATER && p.y < -1)).toBe(true);
+  });
+
+  it('does not make billows from drips', () => {
+    expect(puffs(splash({ kind: 'drip' }), 0.5)).toEqual([]);
+  });
+
+  it('makes fewer billows with a lower detail', () => {
+    expect(puffs(splash(), 0.8, 0.5).length).toBeLessThan(puffs(splash(), 0.8).length * 0.7);
+  });
+
+  it('never goes past the end of the buffer', () => {
+    const out = new Float32Array(10 * PUFF_STRIDE);
+    expect(writeSplashPuffs(out, 0, splash(), 1, 1)).toBe(10);
+  });
+});
+
+describe('writeCollarPuffs', () => {
+  const crossing: Crossing = { id: 1, x: 0, z: 0, yaw: 0, long: 4, wide: 1.4, churn: 0.8, opacity: 1 };
+  it('puts foaming water around the body where it cuts the surface', () => {
+    const out = new Float32Array(200 * PUFF_STRIDE);
+    const count = writeCollarPuffs(out, 0, crossing, 2, 1);
+    expect(count).toBeGreaterThan(10);
+    for (let i = 0; i < count; i++) {
+      expect(Math.abs(out[i * PUFF_STRIDE + PUFF.x])).toBeLessThan(10);
+      expect(out[i * PUFF_STRIDE + PUFF.y]).toBeLessThan(3);
+    }
+  });
+});
+
+describe('farthestFirst', () => {
+  it('orders puffs from the far side of the eye', () => {
+    const out = new Float32Array(3 * PUFF_STRIDE);
+    [5, 30, 12].forEach((x, i) => (out[i * PUFF_STRIDE + PUFF.x] = x));
+    const order = farthestFirst(out, 3, { x: 0, y: 0, z: 0 });
+    expect(Array.from(order)).toEqual([1, 2, 0]);
+  });
+});

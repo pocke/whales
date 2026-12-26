@@ -38,6 +38,8 @@ export interface Splash {
   /** 水面のしぶきは 0、滴は体の高さ */
   y: number;
   z: number;
+  /** しぶきを上げた体の向き */
+  yaw: number;
   /** しぶきを上げた体の長さ */
   size: number;
   /** 0〜1 */
@@ -111,6 +113,7 @@ export const createWaterFx = (): WaterFx => ({
     x: 0,
     y: 0,
     z: 0,
+    yaw: 0,
     size: 0,
     strength: 0,
     start: -1,
@@ -122,15 +125,15 @@ export const createWaterFx = (): WaterFx => ({
   next: 0,
 });
 
-function emit(fx: WaterFx, kind: SplashKind, body: Pick<Body, 'x' | 'z' | 'length'>, y: number, strength: number) {
+function emit(fx: WaterFx, kind: SplashKind, body: Pick<Body, 'x' | 'z' | 'length' | 'yaw'>, y: number, strength: number) {
   const slot = fx.splashes[fx.next % POOL];
-  Object.assign(slot, { kind, x: body.x, y, z: body.z, size: body.length, strength, start: fx.time, seed: fx.next % 997 });
+  Object.assign(slot, { kind, x: body.x, y, z: body.z, yaw: body.yaw, size: body.length, strength, start: fx.time, seed: fx.next % 997 });
   fx.next++;
 }
 
 /** 水面の上に出た尾びれから落ちる滴。span は尾びれの幅 */
 export function dripFrom(fx: WaterFx, x: number, y: number, z: number, span: number): void {
-  emit(fx, 'drip', { x, z, length: span }, y, 1);
+  emit(fx, 'drip', { x, z, length: span, yaw: 0 }, y, 1);
 }
 
 export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): SplashEvent[] {
