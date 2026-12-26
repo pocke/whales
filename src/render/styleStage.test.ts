@@ -9,7 +9,12 @@ import type { StyleId } from './style';
 
 const MESHES = 20;
 
-function setup(configure: (view: StyleView, style: StyleId) => void = () => {}, mayPrewarm: () => boolean = () => true) {
+function setup(
+  configure: (view: StyleView, style: StyleId) => void = () => {},
+  pacing: () => 'free' | 'paced' = () => 'free',
+  /** コンパイルでフレームが延びる長さ (ミリ秒) */
+  stall = 0,
+) {
   /** 温めるためにコンパイルした物の画風を、順に並べる */
   const compiled: string[] = [];
   /** 描画先にした物 */
@@ -20,7 +25,10 @@ function setup(configure: (view: StyleView, style: StyleId) => void = () => {}, 
     setClearAlpha() {},
     render() {},
     getDrawingBufferSize: (size: THREE.Vector2) => size.set(8, 8),
-    compileAsync: async (object: THREE.Object3D) => void compiled.push(object.name),
+    compileAsync: async (object: THREE.Object3D) => {
+      if (stall) vi.setSystemTime(Date.now() + stall);
+      compiled.push(object.name);
+    },
   };
   const createView = (style: StyleId): StyleView => {
     const scene = new THREE.Scene();
@@ -49,7 +57,7 @@ function setup(configure: (view: StyleView, style: StyleId) => void = () => {}, 
     floor: () => 0,
     onEvent() {},
     onChange() {},
-    mayPrewarm,
+    pacing,
   });
   const world = createWorld();
   world.whale.position.y = 120;
@@ -70,7 +78,7 @@ function setup(configure: (view: StyleView, style: StyleId) => void = () => {}, 
 
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.stubGlobal('requestAnimationFrame', (callback: () => void) => setTimeout(callback, 1));
+  vi.stubGlobal('requestAnimationFrame', (callback: (now: number) => void) => setTimeout(() => callback(Date.now()), 1));
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -179,17 +187,27 @@ describe('preparing the other styles ahead', () => {
     expect(count('pictureBook')).toBe(0);
   });
 
-  it('waits while it is not allowed, as during swimming', async () => {
-    let allowed = false;
-    const { stage, world, herd, frames, compiled } = setup(undefined, () => allowed);
+  it('goes on while swimming, two a second at most, when compiling does not stretch the frames', async () => {
+    const { stage, world, herd, frames, count, compiled } = setup(undefined, () => 'paced');
     stage.prewarm(world, herd);
-    await frames(100);
-    expect(compiled).toEqual([]);
-    expect(stage.prewarming).toBe(true);
-    allowed = true;
-    await frames(600);
-    expect(compiled.length).toBeGreaterThan(0);
+    await frames(2000);
+    expect(compiled.length).toBeLessThanOrEqual(5);
+    await vi.advanceTimersByTimeAsync(60_000);
+    for (const style of OTHERS) expect(count(style)).toBe(MESHES);
     expect(stage.prewarming).toBe(false);
+  });
+
+  it('stops while swimming when compiling stretches the frames, and goes on when the screen stands still', async () => {
+    let pacing: 'free' | 'paced' = 'paced';
+    const { stage, world, herd, frames, compiled, count } = setup(undefined, () => pacing, 120);
+    stage.prewarm(world, herd);
+    await frames(3000);
+    // 小さなシェーダー 1 つで分かる
+    expect(compiled).toHaveLength(1);
+    expect(stage.prewarming).toBe(true);
+    pacing = 'free';
+    await frames(3000);
+    for (const style of OTHERS) expect(count(style)).toBe(MESHES);
   });
 
   it('gives back the buffers of the styles it prepared', async () => {
@@ -223,6 +241,54 @@ describe('preparing the other styles ahead', () => {
     expect(stage.rift.phase).toBe('opening');
     // 打ち切られる直前に始めた 1 つは終わる
     expect(count('lowPoly')).toBeLessThanOrEqual(before + 1);
+  });
+
+  it('prepares the style which is about to be chosen first', async () => {
+    const { stage, world, herd, frames, compiled } = setup();
+    stage.prefer('realistic');
+    stage.prewarm(world, herd);
+    await frames(20);
+    expect(compiled[0]).toBe('realistic');
+  });
+
+  it('leaves a style halfway for the one about to be chosen, and comes back to it', async () => {
+    const { stage, world, herd, frames, compiled, count } = setup();
+    stage.prewarm(world, herd);
+    await frames(10);
+    const before = count('lowPoly');
+    expect(before).toBeGreaterThan(0);
+    stage.prefer('realistic');
+    await frames(600);
+    expect(compiled.indexOf('realistic')).toBeLessThanOrEqual(before + 1);
+    expect(compiled.lastIndexOf('lowPoly')).toBeGreaterThan(compiled.lastIndexOf('realistic'));
+  });
+
+  it('goes on with the others when the one about to be chosen cannot be prepared', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { stage, world, herd, frames, count } = setup((view, style) => {
+      if (style === 'realistic') view.update = () => { throw new Error('broken'); };
+    });
+    stage.prefer('realistic');
+    stage.prewarm(world, herd);
+    await frames(600);
+    expect(count('lowPoly')).toBe(MESHES);
+    expect(stage.prewarming).toBe(false);
+  });
+
+  it('has less left to do when a style was prepared halfway', async () => {
+    const opening = async (prewarmed: number) => {
+      const { stage, world, herd, frames, step, count } = setup();
+      stage.prewarm(world, herd);
+      while (count('lowPoly') < prewarmed) await frames(1);
+      stage.requestStyle('lowPoly');
+      let steps = 0;
+      while (stage.rift.phase === 'preparing' && steps < 200) {
+        await step();
+        steps++;
+      }
+      return steps;
+    };
+    expect(await opening(MESHES / 2)).toBeLessThan((await opening(0)) - MESHES / 3);
   });
 
   it('draws a pass into a copy of its target, so that the target stays small', async () => {

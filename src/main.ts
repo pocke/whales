@@ -349,6 +349,7 @@ const ui = createUi({
     if (screen.name === 'title') starting.settle();
   },
   switchStyle: requestStyle,
+  considerStyle: (next) => stage?.prefer(next),
   chooseStyle(next) {
     requestStyle(next);
     requestPlay();
@@ -483,8 +484,8 @@ function start() {
       if (query.has('debug')) document.body.dataset.rift = `${rifts.rift.phase} ${rifts.rift.style}`;
     },
     onChange: () => (needsRender = true),
-    // シェーダーを 1 つ作るたびに GPU のプロセスが数十〜数百 ms 止まるドライバーがあるので、泳いでいる間は作らない
-    mayPrewarm: () => screen.name === 'title' || screen.name === 'menu' || screen.name === 'settings',
+    // 泳いでいる間は、フレームの延びを調べながら作る。画風の一覧を開いている間は、泳いでいても調べない
+    pacing: () => (screen.name === 'playing' && !ui.styleMenuOpen() ? 'paced' : 'free'),
   }));
   if (query.has('debug')) Object.assign((window as unknown as { whales: object }).whales, { rift: rifts.rift });
   rifts.view.preload();
@@ -660,7 +661,7 @@ function start() {
     const swimming = screen.name === 'playing' || screen.name === 'title';
     // 大きさを変えると画面が消えるので、このフレームで描く前に変える
     // タイトルの間は先回りの用意でもフレームが長くなるので、重さの見積もりに入れない
-    const preparing = rifts.rift.phase !== 'idle' || (screen.name === 'title' && rifts.prewarming);
+    const preparing = rifts.rift.phase !== 'idle' || rifts.prewarmWorking || (screen.name === 'title' && rifts.prewarming);
     if (!drawInterval && swimming && quality.frame(interval, !terrainReady || preparing)) resize();
     times.forEach((time, i) => frame(time, i === times.length - 1));
     requestAnimationFrame(tick);

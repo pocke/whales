@@ -9,7 +9,12 @@ export function placeBelow(anchor: { right: number; bottom: number }, width: num
 }
 
 /** 泳ぎながら画風を選ぶ一覧。開いていても世界は止めない */
-export function createStyleMenu(list: HTMLElement, toggle: HTMLElement, choose: (style: StyleId) => void) {
+export function createStyleMenu(
+  list: HTMLElement,
+  toggle: HTMLElement,
+  choose: (style: StyleId) => void,
+  consider: (style: StyleId) => void,
+) {
   const items = STYLES.map((style) => {
     const item = document.createElement('button');
     item.type = 'button';
@@ -49,12 +54,13 @@ export function createStyleMenu(list: HTMLElement, toggle: HTMLElement, choose: 
     list.style.right = `${right}px`;
   };
 
-  items.forEach((item, i) =>
+  items.forEach((item, i) => {
     bindPress(item, (keyboard) => {
       choose(STYLES[i]!);
       close(keyboard);
-    }),
-  );
+    });
+    for (const type of ['pointerenter', 'pointerdown', 'focus']) item.addEventListener(type, () => consider(STYLES[i]!));
+  });
   addEventListener(
     'pointerdown',
     (event) => {
@@ -92,12 +98,15 @@ export function createStyleMenu(list: HTMLElement, toggle: HTMLElement, choose: 
       if (!list.hidden) close(keyboard);
       else {
         open();
+        // まだ触れていないうちは、一覧で次に並ぶ画風が選ばれるとみなす
+        consider(STYLES[(STYLES.indexOf(current) + 1) % STYLES.length]!);
         if (keyboard) items.find((item) => item.dataset.quickStyle === current)?.focus();
       }
       // マウスで押したボタンにフォーカスが残ると、泳ぎながら押した Enter で開き直す
       if (!keyboard) toggle.blur();
     },
     close,
+    isOpen: () => !list.hidden,
     show(style: StyleId) {
       current = style;
       mark();

@@ -444,6 +444,7 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
     camera: THREE.PerspectiveCamera,
     { object, target }: WarmPass,
     buffer: THREE.WebGLRenderTarget,
+    between?: () => Promise<unknown>,
   ) {
     const scratch = target?.clone();
     scratch?.setSize(1, 1);
@@ -454,6 +455,7 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
       const compiled = webgl.compileAsync(object, camera);
       webgl.setRenderTarget(null);
       await compiled;
+      await between?.();
       webgl.setRenderTarget(output);
       webgl.render(object, camera);
       webgl.setRenderTarget(null);
@@ -527,20 +529,52 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
         dispose();
       }
     },
+    /** どのキャッシュにも無い小さなシェーダーを 1 つ作る。コンパイルで画面が止まる環境かを調べるのに使う */
+    async probe(webgl: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
+      const object = new THREE.Mesh(
+        new THREE.PlaneGeometry(),
+        new THREE.ShaderMaterial({
+          defines: { NONCE: Math.random().toFixed(8) },
+          vertexShader: 'void main() { gl_Position = vec4(position, 1.); }',
+          fragmentShader: 'void main() { gl_FragColor = vec4(NONCE); }',
+        }),
+      );
+      const buffer = createBuffer();
+      try {
+        await warmOne(webgl, camera, { object }, buffer, () => new Promise(requestAnimationFrame));
+      } finally {
+        buffer.dispose();
+        object.geometry.dispose();
+        object.material.dispose();
+      }
+    },
     /**
      * 切り替える前に、next のシェーダーだけを少しずつ用意する。画面の大きさの描画先は確保しない。
-     * spare が false を返したら打ち切る
+     * 1 つずつ run に渡し、run が false を返したら打ち切って false を返す
      */
-    async prewarm(webgl: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, next: RiftSide, spare: () => Promise<boolean>) {
+    async prewarm(
+      webgl: THREE.WebGLRenderer,
+      camera: THREE.PerspectiveCamera,
+      next: RiftSide,
+      run: (work: () => Promise<void>) => Promise<boolean>,
+    ) {
       if (!punch.geometry.getAttribute('point')) shape(0);
       const buffer = createBuffer();
       const { passes, dispose } = passesOf(next);
+      // 泳いでいて止まる環境かどうかを早く見分けられるように、小さいシェーダーから作る
+      const size = (item: WarmPass) =>
+        materialsOf(item.object).reduce((total, m) => {
+          const { vertexShader = '', fragmentShader = '' } = m as THREE.ShaderMaterial;
+          return total + vertexShader.length + fragmentShader.length;
+        }, 0);
       try {
-        for (const item of passes) {
+        for (const item of [...passes].sort((a, b) => size(a) - size(b))) {
           if (materialsOf(item.object).every((m) => drawn.has(m))) continue;
-          if (!(await spare())) return;
-          await warmOne(webgl, camera, item, buffer);
+          // 頼むフレームと、できあがったものを使うフレームを分ける
+          const work = () => warmOne(webgl, camera, item, buffer, () => new Promise(requestAnimationFrame));
+          if (!(await run(work))) return false;
         }
+        return true;
       } finally {
         buffer.dispose();
         dispose();
