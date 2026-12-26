@@ -199,6 +199,19 @@ describe('automatic quality on a 60 Hz screen', () => {
   });
 });
 
+describe('automatic quality on a slower screen', () => {
+  it.each([48, 50])('keeps a fast machine high at %i Hz', (hz) => {
+    const control = auto();
+    // 実際の間隔は画面の周期の前後に揺れる
+    for (let t = 0, i = 0; t < 120; i++) {
+      const frame = 1 / hz + (i % 2 ? 0.0005 : -0.0003);
+      control.frame(frame, false);
+      t += frame;
+    }
+    expect(control.current).toEqual(QUALITY.high);
+  });
+});
+
 describe('automatic quality for each style', () => {
   it('lets the realistic style run at 30 frames a second', () => {
     const control = auto();

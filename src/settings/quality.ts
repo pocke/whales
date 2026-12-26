@@ -50,9 +50,9 @@ const MAX_FAILURES = 2;
 /** これより長いフレームは、続かなければ描画の重さではなく停止 (コンパイルやタブ復帰) とみなす */
 const STALL = 0.25;
 const STALLS_IN_A_ROW = 3;
-/** 下げる境目と、上げてよいとみなす境目 (秒)。写実は 30fps、ほかは 60fps を目標にする */
+/** 下げる境目と、上げてよいとみなす境目 (秒)。写実は 30fps、ほかは 60fps を目標にする。48Hz の画面 (20.8ms) では下げない */
 const limitsOf = (style: StyleId) =>
-  style === 'realistic' ? { slow: 0.035, fast: 0.025 } : { slow: 0.02, fast: 0.0175 };
+  style === 'realistic' ? { slow: 0.035, fast: 0.025 } : { slow: 0.021, fast: 0.0175 };
 const KEY = 'whales.quality.steps';
 
 function loadSteps(storage: GetStorage): Partial<Record<StyleId, number>> {
