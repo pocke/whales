@@ -110,7 +110,7 @@ const ability = createAbilityControls({
   isPlaying: () => screen.name === 'playing',
   voice: () => choice.seed,
 });
-if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, chorus, abilities: ability.abilities, requestStyle, styles: STYLES } });
+if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, chorus, wildlife, abilities: ability.abilities, requestStyle, styles: STYLES } });
 const meshes = createWhaleMeshes();
 /** 初めて描くクジラで止まらないように済ませておく準備 */
 let warmed: Promise<unknown> = Promise.resolve();

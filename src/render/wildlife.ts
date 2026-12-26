@@ -11,7 +11,7 @@ const lightingPars = /* glsl */ `
 ${COMMON}
 ${RIFT_CLIP_PARS}
 in vec3 vWorld, vColor;
-in float vGlint;
+in float vGlint, vSharp;
 out vec4 outColor;
 
 void main() {
@@ -39,7 +39,9 @@ void main() {
   color += (sunColor * 1.1 + ambientColor * .6) * vGlint;
   float kept = riftKept(vWorld);
   if (kept < 0.) discard;
-  outColor = vec4(applyFog(color + riftGlow(kept), vWorld), 1.);
+  color += riftGlow(kept);
+  // 霞に溶け切ると、遠くの群れの形が分からなくなる
+  outColor = vec4(mix(applyFog(color, vWorld), color, vSharp), 1.);
 }`;
 
 const fragmentShader = /* glsl */ `
@@ -51,7 +53,7 @@ const vertexHead = /* glsl */ `
 #include <logdepthbuf_pars_vertex>
 ${COMMON}
 out vec3 vWorld, vColor;
-out float vGlint;
+out float vGlint, vSharp;
 `;
 
 const birdVertex = /* glsl */ `
@@ -72,7 +74,7 @@ void main() {
   float c = cos(iPlace.w), s = sin(iPlace.w);
   vec3 turned = vec3(p.x * c - p.z * s, p.y, p.x * s + p.z * c);
   float far = max(1., distance(iPlace.xyz, cameraPosition) / 260.);
-  vec4 world = vec4(iPlace.xyz + turned * min(far, 2.), 1.);
+  vec4 world = vec4(iPlace.xyz + turned * min(far, 2.4), 1.);
   vWorld = world.xyz;
 #if STYLE == 0
   // 白い体に黒い翼の先。遠くでは空に沈まないように暗い色を広げる
@@ -88,7 +90,9 @@ void main() {
   vec3 body = position.y < -.05 ? vec3(.85, .85, .83) : vec3(.42, .45, .5), dark = vec3(.05, .055, .065);
   vColor = mix(body, dark, smoothstep(.6, .9, wing));
 #endif
-  vColor = mix(vColor, dark, smoothstep(250., 650., distance(iPlace.xyz, cameraPosition)) * .6);
+  float away = smoothstep(120., 420., distance(iPlace.xyz, cameraPosition));
+  vColor = mix(vColor, dark, away * .85);
+  vSharp = away * .4;
   vGlint = 0.;
   gl_Position = projectionMatrix * viewMatrix * world;
   #include <logdepthbuf_vertex>
@@ -163,6 +167,7 @@ void main() {
   vColor = mix(above ? vec3(.07, .16, .22) : vec3(.55, .6, .64), above ? vec3(.2, .17, .08) : vec3(.66, .58, .42), warm ? 1. : 0.);
 #endif
   // 光る帯が群れを横切る
+  vSharp = 0.;
   vGlint = pow(max(sin(dot(here, vec3(.33, .21, .27)) - time * 2.4 + h.x * .9), 0.), 24.);
   gl_Position = projectionMatrix * viewMatrix * world;
   #include <logdepthbuf_vertex>

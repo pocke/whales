@@ -98,7 +98,8 @@ export function createWildlife(seed: number): Wildlife {
 function formation(slot: number) {
   const rank = Math.ceil(slot / 2);
   const side = slot % 2 === 1 ? 1 : -1;
-  return { back: rank * 6, side: rank * 4.8 * side, up: rank * 0.3 };
+  // 後ろほど高くする。水平に並べると、同じ高さから見たときに一直線につぶれる
+  return { back: rank * 6, side: rank * 4.8 * side, up: rank * 1.5 };
 }
 
 function seat(flock: Flock, bird: Bird) {
