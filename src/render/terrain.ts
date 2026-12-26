@@ -8,6 +8,7 @@ import type { World } from '../sim/world';
 import { forestSource } from './forestSource';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
+import { REALISTIC_LAND } from './realisticLand';
 import { createRealisticSea, type SeaQuality } from './realisticSea';
 import { createSea } from './sea';
 import { styleDefines, type StyleId } from './style';
@@ -173,6 +174,10 @@ in vec2 vCoarseNormal;
 #endif
 out vec4 outColor;
 
+#if STYLE == 3
+${REALISTIC_LAND}
+#endif
+
 // 1 段粗いチャンクのテクスチャと同じ間隔で、高さと湿り気を補間する
 vec4 coarseTexel(vec2 t) {
   vec2 p = t * .5;
@@ -236,9 +241,13 @@ void main() {
   float sl = n.y;
 
 #if STYLE == 3
-  vec3 sand = vec3(.36, .30, .20), grass = vec3(.075, .105, .032), forest = vec3(.018, .038, .014), rock = vec3(.15, .13, .115), snow = vec3(.82, .86, .92);
-  const float edge = .07;
-#elif STYLE == 0
+  Ground ground = realisticGround(p, vWorld, h, n, nz, moisture + (nz - .5) * .3, dist);
+  vec3 color = ground.color;
+  vec3 shadingNormal = ground.normal;
+  // 水中の岩の色
+  const vec3 rock = vec3(.15, .13, .115);
+#else
+#if STYLE == 0
   vec3 sand = lin(vec3(1., .86, .58)), grass = lin(vec3(.66, .76, .27)), forest = lin(vec3(.20, .54, .36)), rock = lin(vec3(.80, .52, .42)), snow = vec3(.98, .94, .86);
   const float edge = .025;
 #elif STYLE == 1
@@ -267,20 +276,7 @@ void main() {
   color = mix(color, lin(vec3(.20, .30, .60)), smoothstep(.55, .76, texture(detailMap, mat2(1., 1., -1., 1.) * p / 2048.).r) * .6);
 #endif
 
-#if STYLE == 3
-  // 近くだけ、木立のまだら模様と起伏を繰り返しのテクスチャで足す
-  float near = exp(-dist / 2500.);
-  vec4 canopy = texture(detailMap, p / 256.);
-  vec4 grain = texture(detailMap, p / 64.);
-  color *= mix(1., .45 + 1.5 * canopy.g * (.4 + 1.2 * grain.g), near);
-  color = mix(color, vec3(.12, .10, .05), smoothstep(.55, .8, nz) * .45);
-  vec2 bump = (texture(detailMap, p / 512.).ba - .5) * .7 + (canopy.ba - .5) * .5 * near + (grain.ba - .5) * .35 * exp(-dist / 600.);
-  vec3 shadingNormal = normalize(n - vec3(bump.x, 0., bump.y));
-  // 岩肌の横じま
-  rock *= .8 + .4 * texture(detailMap, vec2(h / 180., p.x / 2048.)).g;
-#else
   vec3 shadingNormal = n;
-#endif
 
   color = mix(color, rock, smoothstep(0., edge * 2.2, (h - 520.) / 900. - (sl - .72) * 1.1 + (nz - .5) * .4));
   color = mix(color, snow, smoothstep(0., edge * 1.8, (h - 1020.) / 500. + (sl - .75) * 1.2 + (nz - .5) * .5));
@@ -288,9 +284,10 @@ void main() {
   // 砂浜の縁は面の中の高さも混ぜて、三角形の並びより緩い線にする
   color = mix(sand, color, smoothstep(3., 13., mix(h, max(vWorld.y, h - 10.), .7) + (nz - .5) * 8. + (fract(jitter * 7.) - .5) * 3.));
 #else
-  color = mix(sand, color, smoothstep(STYLE == 3 ? 3. : 6., STYLE == 3 ? 10. : 11., h + (nz - .5) * 8.));
+  color = mix(sand, color, smoothstep(6., 11., h + (nz - .5) * 8.));
 #endif
   color = mix(color, sand * .55, smoothstep(0., 40., -h));
+#endif
 
 #if STYLE == 0
   // 森は、上が明るく下に影の付いた丸い木を並べて描く
@@ -368,6 +365,16 @@ void main() {
 #endif
   color *= 1. + glimmer * 2.2 * clamp(shadingNormal.y, 0., 1.);
   color *= mix(vec3(1.), TREE_SHADE, treeShade(vWorld, lit));
+#if STYLE == 3
+  if (ground.wet > 0.) {
+    vec3 ray = normalize(vWorld - cameraPosition);
+    vec3 mirrored = reflect(ray, shadingNormal);
+    mirrored.y = abs(mirrored.y);
+    float fresnel = .03 + .97 * pow(1. - clamp(-dot(ray, shadingNormal), 0., 1.), 5.);
+    color = mix(color, skyColor(mirrored), ground.wet * min(fresnel, .5));
+    color += sunColor * pow(max(dot(mirrored, sunDir), 0.), 80.) * ground.wet * lit * .5;
+  }
+#endif
 #if STYLE == 1
   // LOD が替わるところでもやの濃さが跳ばないように、粗い面の中心へ寄せる
   vec3 hazy = applyFog(color, vWorld, mix(faceAt, vec3(coarseP.x - patternOffset.x, faceAt.y, coarseP.y - patternOffset.y), morph));

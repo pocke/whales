@@ -1,0 +1,93 @@
+/**
+ * 写実の陸の地肌。terrain.ts のフラグメントシェーダーに差し込む。
+ * 模様の周期 (p を割る数) は PATTERN_PERIOD を割り切る数にする。割り切れないと、原点を移すたびに模様が跳ぶ
+ */
+export const REALISTIC_LAND = /* glsl */ `
+struct Ground {
+  vec3 color;
+  vec3 normal;
+  /** 波打ち際の濡れた砂の照り (0〜1) */
+  float wet;
+};
+
+/**
+ * 崖の面に横から貼る模様。u は面に沿う水平の座標、along はその向き。
+ * big は溝とひび、fine は岩の粒。bump は面の傾きに足すずれ
+ */
+void wallSample(float u, vec3 along, float weight, float h, vec2 du, vec2 dv, float dist,
+    inout vec2 big, inout vec2 fine, inout vec3 bump) {
+  vec2 scale = vec2(1. / 256., 1. / 320.);
+  vec4 a = textureGrad(detailMap, vec2(u, h) * scale, du * scale, dv * scale);
+  // 粒を横に長くして、岩棚の形にする。少し傾けて、水平の縞にそろわないようにする
+  vec4 b = textureGrad(detailMap, vec2(u, h * 3. + u / 8.) / 128., vec2(du.x, du.y * 3. + du.x / 8.) / 128., vec2(dv.x, dv.y * 3. + dv.x / 8.) / 128.);
+  big += a.rg * weight;
+  fine += b.rg * weight;
+  vec2 slope = (a.ba - .5) * 2.2 + (b.ba - .5) * 1.4 * exp(-dist / 900.);
+  // 近くだけ読む細かい割れ目。遠ざかる間に薄れるので、読むのをやめる所に境目は出ない
+  float closeness = 1. - smoothstep(150., 450., dist);
+  if (closeness > 0.) {
+    vec4 c = textureGrad(detailMap, vec2(u, h * 2.) / 32., vec2(du.x, du.y * 2.) / 32., vec2(dv.x, dv.y * 2.) / 32.);
+    fine.x += (c.r - .5) * .6 * closeness * weight;
+    slope += (c.ba - .5) * 1.6 * closeness;
+  }
+  bump += (along * slope.x + vec3(0., slope.y, 0.)) * weight;
+}
+
+Ground realisticGround(vec2 p, vec3 at, float h, vec3 n, float nz, float woods, float dist) {
+  vec3 sand = vec3(.36, .30, .20), grass = vec3(.078, .108, .032), forest = vec3(.020, .038, .014);
+  float sl = n.y;
+  // 分岐の中では微分が定まらないので、先に求める
+  vec3 dx = dFdx(at), dy = dFdy(at);
+  float near = exp(-dist / 2500.);
+  vec4 canopy = texture(detailMap, p / 256.);
+  vec4 grain = texture(detailMap, p / 64.);
+  vec4 broad = texture(detailMap, p / 512.);
+  float closeUp = exp(-dist / 220.);
+  vec4 pebble = texture(detailMap, p / 16.);
+
+  vec3 color = mix(grass, forest, smoothstep(.43, .57, woods));
+  color *= mix(1., .45 + 1.5 * canopy.g * (.4 + 1.2 * grain.g), near);
+  color = mix(color, vec3(.12, .10, .05), smoothstep(.55, .8, nz) * .45);
+  vec3 bump = vec3((broad.ba - .5) * .7 + (canopy.ba - .5) * .5 * near + (grain.ba - .5) * .35 * exp(-dist / 600.), 0.).xzy;
+
+  // 岩と雪。森の木を生やさない範囲 (sim/forest.ts の soil) と同じ式を、細かい模様で崩す
+  float rocky = (h - 520.) / 900. - (sl - .72) * 1.1 + (nz - .5) * .4;
+  float snowy = (h - 1020.) / 500. + (sl - .75) * 1.2 + (nz - .5) * .5;
+  if (rocky > -.2 || snowy > -.7) {
+    vec2 big = vec2(0.), fine = vec2(0.);
+    vec3 wall = vec3(0.);
+    // 急な面は横から模様を貼る。向きが偏っている所は、片側だけを読む
+    vec2 side = pow(abs(n.xz), vec2(4.));
+    side /= max(side.x + side.y, 1e-4);
+    side = clamp((side - .08) / .84, 0., 1.);
+    if (side.x > 0.) wallSample(p.y, vec3(0., 0., 1.), side.x, h, vec2(dx.z, dx.y), vec2(dy.z, dy.y), dist, big, fine, wall);
+    if (side.y > 0.) wallSample(p.x, vec3(1., 0., 0.), side.y, h, vec2(dx.x, dx.y), vec2(dy.x, dy.y), dist, big, fine, wall);
+    // ゆるい面は横から貼ると模様が伸びるので、上から読んだ模様に替える
+    float steep = smoothstep(.88, .7, sl);
+    big = mix(canopy.rg, big, steep);
+    fine = mix(grain.rg, fine, steep);
+
+    // 地層。水平から少し傾ける (p.x の周期ずれが層の周期の整数倍になる傾き)
+    vec2 layerScale = vec2(1. / 1024., 1. / 128.);
+    float strata = textureGrad(detailMap, vec2(p.x + p.y, h + p.x / 8.) * layerScale,
+      vec2(dx.x + dx.z, dx.y + dx.x / 8.) * layerScale, vec2(dy.x + dy.z, dy.y + dy.x / 8.) * layerScale).g;
+    vec3 stone = mix(vec3(.072, .066, .062), vec3(.162, .14, .12), smoothstep(.34, .66, strata + (fine.y - .5) * .25));
+    stone = mix(stone, vec3(.15, .098, .062), smoothstep(.55, .8, broad.r) * .5);
+    // 割れた岩の面は、粒の模様を急に切り替えて角を立てる
+    stone *= (.6 + .8 * big.x) * (.76 + .48 * smoothstep(.3, .7, fine.x)) * (.9 + .2 * pebble.r * closeUp + .1 * (1. - closeUp));
+    // ひび。線がつながると描いた線に見えるので、粒の模様で途切れさせる
+    stone *= 1. - .35 * smoothstep(.05, 0., abs(big.y - .5 + (fine.x - .5) * .12)) * smoothstep(.35, .65, fine.y) * near;
+    // ゆるい所は、崩れた石が積もる
+    stone = mix(stone, vec3(.17, .15, .128) * (.55 + .9 * pebble.g * closeUp + .45 * (1. - closeUp)) * (.7 + .6 * grain.g), smoothstep(.74, .86, sl));
+
+    float rock = smoothstep(-.02, .08, rocky + (grain.r - .5) * .22 + (canopy.g - .5) * .14);
+    color = mix(color, stone, rock);
+    bump = mix(bump, mix(bump, wall, steep) + vec3(grain.b - .5, 0., grain.a - .5) * .4 * (1. - steep), rock);
+
+    color = mix(color, vec3(.82, .86, .92), smoothstep(0., .126, snowy));
+  }
+
+  color = mix(sand, color, smoothstep(3., 10., h + (nz - .5) * 8.));
+  color = mix(color, sand * .55, smoothstep(0., 40., -h));
+  return Ground(color, normalize(n - bump), 0.);
+}`;
