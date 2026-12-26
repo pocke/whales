@@ -171,9 +171,9 @@ export function stepSeaMoves(
   const down = controls.climb < 0 || whale.targetPitch < -0.7;
   if (!down) moves.armed = true;
   if (moves.levelAt !== null) {
-    // 自分で向きや上下を操作したら、水平へは戻さない
-    if (controls.climb < 0 || whale.targetPitch !== moves.diveAim) moves.levelAt = null;
-    else if (time >= moves.levelAt) {
+    // 自分で向きを変えたら、水平へは戻さない
+    if (whale.targetPitch !== moves.diveAim) moves.levelAt = null;
+    else if (time >= moves.levelAt && controls.climb >= 0) {
       moves.levelAt = null;
       whale.targetPitch = Math.max(whale.targetPitch, 0);
     }
@@ -228,7 +228,7 @@ function hold(
   if (gestures.get(PLAYER_BODY)?.gesture !== held.gesture) return release(moves, time);
   const raising = held.kind === 'fluke';
   // 向きは毎フレーム水平へ戻すので、ゆっくり下げる操作は足し合わせて見る
-  held.lowered += Math.min(whale.targetPitch, 0);
+  held.lowered = Math.min(0, held.lowered + whale.targetPitch);
   const cancelled =
     !controls ||
     controls.throttle > 0 ||
@@ -255,7 +255,7 @@ function hold(
   const anchor = anchorOffset(world, held.y);
   whale.position.x = held.x - anchor.x;
   whale.position.z = held.z - anchor.z;
-  whale.position.y = approach(whale.position.y, held.y, dt, 0.3);
+  whale.position.y = approach(whale.position.y, held.y, dt, 1);
   whale.pitch = 0;
   whale.lift = whale.avoid = whale.verticalSpeed = 0;
   whale.speed = approach(whale.speed, MIN_SPEED, dt, 0.5);

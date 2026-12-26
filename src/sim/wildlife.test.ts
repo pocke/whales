@@ -125,6 +125,23 @@ describe('bird flocks', () => {
     expect(buried).toBe(0);
   });
 
+  it('keep every bird above steep ground', () => {
+    const wildlife = createWildlife(1);
+    const low = whale(0, -50, 0);
+    // 先頭の進路は平らで、列の脇だけが切り立っている
+    const ground = (x: number, z: number) => (Math.abs(z) > 10 && x > 100 ? 120 : 0);
+    moveWildlife(wildlife, low, [], ground, DT);
+    const flock = wildlife.flocks[0];
+    Object.assign(flock, { x: 0, z: 0, y: 45, yaw: 0 });
+    for (const b of flock.birds) Object.assign(b, { x: -20, y: 45, z: 0 });
+    let lowest = Infinity;
+    for (let t = 0; t < 30; t += DT) {
+      moveWildlife(wildlife, low, [], ground, DT);
+      for (const b of flock.birds) lowest = Math.min(lowest, b.y - ground(b.x, b.z));
+    }
+    expect(lowest).toBeGreaterThan(0);
+  });
+
   it('come back near the player once left far behind', () => {
     const wildlife = createWildlife(1);
     run(wildlife, 1);

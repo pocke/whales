@@ -263,6 +263,36 @@ describe('the sea moves in awkward places', () => {
     expect(world.whale.targetPitch).toBeLessThan(-0.9);
   });
 
+  it('levels off after a long push down is let go', () => {
+    const { world, run } = sea();
+    run(1.5);
+    run(5, { climb: -1 });
+    run(3);
+    expect(world.whale.targetPitch).toBe(0);
+  });
+
+  it('keeps spyhopping through a shaking view', () => {
+    const { run, pose } = sea();
+    run(1.5);
+    run(DT, {}, lookUp);
+    let n = 0;
+    run(4, {}, (w) => applyLook(w.whale, 0, n++ % 2 ? 0.01 : -0.01));
+    expect(pose().pitch).toBeGreaterThan(0.8);
+  });
+
+  it('rises gently when the spyhop starts deep', () => {
+    const { world, run } = sea(-5.8);
+    run(1.5);
+    run(DT, {}, lookUp);
+    let fastest = 0;
+    let y = world.whale.position.y;
+    run(2, {}, (w) => {
+      fastest = Math.max(fastest, (w.whale.position.y - y) / DT);
+      y = w.whale.position.y;
+    });
+    expect(fastest).toBeLessThan(7);
+  });
+
   it('twists to the side which is pushed, against a turn still going on', () => {
     const { world, gestures, moves } = sea(0.5);
     world.whale.leap = { x: 14, y: 16, z: 0, launch: 16 };

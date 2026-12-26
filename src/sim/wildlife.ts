@@ -143,10 +143,17 @@ function placeFlock(wildlife: Wildlife, flock: Flock, player: Swimmer, ground: F
 
 /** 山にぶつからないように、この先の地面も見る距離 */
 const LOOK_AHEAD = [0, 80, 180, 300];
+const HALF_WIDTH = 35;
 
 function cruiseHeight(flock: { x: number; z: number; yaw: number }, player: Swimmer, ground: FloorHeight) {
   let highest = 0;
-  for (const d of LOOK_AHEAD) highest = Math.max(highest, ground(flock.x + Math.cos(flock.yaw) * d, flock.z + Math.sin(flock.yaw) * d));
+  const cos = Math.cos(flock.yaw);
+  const sin = Math.sin(flock.yaw);
+  for (const d of LOOK_AHEAD) {
+    for (const side of [-HALF_WIDTH, 0, HALF_WIDTH]) {
+      highest = Math.max(highest, ground(flock.x + cos * d - sin * side, flock.z + sin * d + cos * side));
+    }
+  }
   return Math.max(highest + 45, player.y + 20);
 }
 
@@ -230,7 +237,7 @@ function stepFlock(wildlife: Wildlife, flock: Flock, player: Swimmer, others: re
     const step = eased * Math.min(1, (SHIFT_SPEED * dt) / Math.max(Math.hypot(dx, dz) * eased, 1e-9));
     bird.x += dx * step;
     bird.z += dz * step;
-    bird.y = approach(bird.y, target.y + bird.oy, dt, 1.2);
+    bird.y = Math.max(approach(bird.y, target.y + bird.oy, dt, 1.2), ground(bird.x, bird.z) + 4);
   }
 }
 
