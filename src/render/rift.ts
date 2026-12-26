@@ -251,6 +251,9 @@ export const punching = (root: THREE.Object3D, draw: () => void) =>
     draw,
   );
 
+/** 描いたことのある物を、1 フレームでまとめて温める時間 (ミリ秒) */
+const WARM_SLICE = 8;
+
 /** 裂け目の窓と縁。裂け目が開いている間の描画を受け持つ */
 export function createRiftPortal(reversedDepth: boolean) {
   const halfSize = { value: new THREE.Vector2() };
@@ -368,14 +371,25 @@ export function createRiftPortal(reversedDepth: boolean) {
     };
   }
 
+  /** 一度描いた材質。コンパイル済みなので、まとめて描いても長く止まらない */
+  const drawn = new WeakSet<THREE.Material>();
+  const materialsOf = (object: THREE.Object3D) => [(object as THREE.Mesh).material ?? []].flat();
+
   return {
     shape,
     pass,
     /**
      * 裂け目を開く瞬間に止まらないように、画面の外へ先に描く。
-     * シェーダーのコンパイルと描画の状態の用意は、物を 1 つ描くたびにフレームを譲って分散する
+     * シェーダーのコンパイルと描画の状態の用意は、初めて描く材質ごとにフレームを譲って分散する
      */
-    async warmUp(webgl: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, current: RiftSide, next: RiftSide) {
+    async warmUp(
+      webgl: THREE.WebGLRenderer,
+      camera: THREE.PerspectiveCamera,
+      current: RiftSide,
+      next: RiftSide,
+      /** false を返すようになったら打ち切る */
+      wanted: () => boolean = () => true,
+    ) {
       const buffer = createBuffer();
       const objects: THREE.Object3D[] = [punch, blind, opening, edge, edgeDepth];
       next.scene.traverse((object) => void ((object as THREE.Mesh).isMesh && objects.push(object)));
@@ -383,7 +397,9 @@ export function createRiftPortal(reversedDepth: boolean) {
       objects.push(...samples);
       try {
         next.prepare?.(webgl, camera);
+        let slice = performance.now();
         for (const object of objects) {
+          if (!wanted()) return;
           // シェーダーの種類は出力先で決まるので、描く先を指定してからコンパイルする
           webgl.setRenderTarget(buffer);
           const compiled = webgl.compileAsync(object, camera);
@@ -392,8 +408,13 @@ export function createRiftPortal(reversedDepth: boolean) {
           webgl.setRenderTarget(buffer);
           testingDepth(object, () => webgl.render(object, camera));
           webgl.setRenderTarget(null);
+          const materials = materialsOf(object);
+          if (materials.every((m) => drawn.has(m)) && performance.now() - slice < WARM_SLICE) continue;
+          for (const material of materials) drawn.add(material);
           await new Promise(requestAnimationFrame);
+          slice = performance.now();
         }
+        if (!wanted()) return;
         // 写実の雲は合成する大きさのバッファを持つので、合成まで画面の大きさで 1 回通す
         const { drawNext, drawCurrent } = pass(current, next);
         webgl.getDrawingBufferSize(size);
