@@ -145,6 +145,10 @@ void main() {
     p.z *= 1. + pouch * .75;
   }
 #endif
+#if STYLE == 0
+  // 口の開き方は元の形で判定するので、頭を大きくするのはその後にする
+  p.yz *= 1. + .24 * smoothstep(-.05 * L, .26 * L, p.x) * (1. - .5 * smoothstep(.38 * L, .5 * L, p.x));
+#endif
   vExtra = iExtra;
 
   float phase = iSwim.x;
@@ -252,8 +256,15 @@ void main() {
   float ring = onSide * (1. - smoothstep(eyeRadius * 1.55 - aa, eyeRadius * 1.55 + aa, d));
   color = mix(color, mix(color, vec3(.72), .65), ring);
 #endif
+#if STYLE == 0
+  float white = onSide * (1. - smoothstep(eyeRadius * 1.45 - aa, eyeRadius * 1.45 + aa, d)) * (1. - vExtra.z);
+  color = mix(color, vec3(.9, .86, .76), white);
+  float cheek = onSide * (1. - smoothstep(.55, 1., length((at + eyeRadius * vec2(-.4, 2.4)) / (eyeRadius * vec2(2., 1.1)))));
+  color = mix(color, vec3(.85, .24, .22), cheek * .75);
+#endif
   color = mix(color, vec3(.008), eye);
-  float glint = (1. - vExtra.z) * onSide * (1. - smoothstep(eyeRadius * .3 - aa, eyeRadius * .3 + aa, length(at + vec2(eyeRadius * .3, -eyeRadius * .35))));
+  float shine = eyeRadius * (STYLE == 0 ? .42 : .3);
+  float glint = (1. - vExtra.z) * onSide * (1. - smoothstep(shine - aa, shine + aa, length(at + vec2(eyeRadius * .3, -eyeRadius * .35))));
   if (vFin.w > .5) color = scarColor * (.82 + .18 * noise3(q * vec3(40., 200., 200.)));
 
   float lit = 1. - cloudShadow(vWorld);
@@ -261,10 +272,10 @@ void main() {
   float l = dot(N, sunDir);
   float up = N.y * .5 + .5;
 #if STYLE == 0
-  float toon = smoothstep(.02, .12, l) * .7 + smoothstep(.5, .62, l) * .3;
-  color *= sun * toon * .85 + ambientColor * mix(.75, 1.05, up);
+  float toon = smoothstep(.08, .14, l + (noise3(q * 30.) - .5) * .07);
+  color *= mix(ambientColor * vec3(.95, .92, 1.3) + sunColor * .12, ambientColor * .9 + sunColor * .8, toon);
   float rim = pow(clamp(1. - dot(N, V), 0., 1.), 3.);
-  color += skyColor(vec3(0., .3, .95)) * smoothstep(.35, .5, rim) * .28;
+  color += skyColor(vec3(0., .3, .95)) * smoothstep(.35, .42, rim) * .22;
 #elif STYLE == 1
   color *= sun * max(l, 0.) * .85 + ambientColor * mix(.75, 1.05, up);
 #elif STYLE == 2
@@ -336,7 +347,7 @@ function materialFor(lighting: Lighting, style: StyleId, species: SpeciesId, var
     uniforms: {
       ...lighting,
       bodyLength: { value: L },
-      eyeRadius: { value: EYE_RADIUS[species] * (style === 'realistic' ? 0.65 : 1) },
+      eyeRadius: { value: EYE_RADIUS[species] * (style === 'realistic' ? 0.65 : style === 'pictureBook' ? 1.5 : 1) },
       parts: { value: new THREE.Vector4(dorsal.origin[1], dorsal.length, Math.abs(flipper.origin[2]), flipper.length) },
       tuskRoot: { value: new THREE.Vector3(...tusk.origin) },
       tuskAxis: { value: new THREE.Vector3(...tusk.axis) },

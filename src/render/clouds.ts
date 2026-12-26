@@ -123,7 +123,12 @@ void main() {
 #endif
   float g = clamp(vHeight * 1.35 + (shape.y - .2) * .2, 0., 1.);
   l *= mix(.45, 1., g);
+#if STYLE == 0
+  vec3 white = (ambientColor + sunColor * .95) * vec3(1.06, 1.02, .97);
+  vec3 color = mix(white * vec3(.86, .76, .86), white, smoothstep(.46, .5, l));
+#else
   vec3 color = vec3(.95) * (sunColor * l * .85 + ambientColor * mix(.78, 1.04, g));
+#endif
 #if STYLE == 2
   // 日陰に絵の具の色むらを足す
   color = mix(color, color * vec3(.86, .9, 1.06), smoothstep(.45, .7, noise.g) * (1. - l * .7));
@@ -135,13 +140,9 @@ void main() {
   color += sunColor * backlight * backlight * backlight * backlight * .22;
 
   float alpha = smoothstep(4., 55., range) * vPresence;
-#if STYLE != 1
+#if STYLE == 2
   float facing = abs(dot(normalize(vNormal), V));
-#if STYLE == 0
-  float edge = smoothstep(0., .6, facing + (noise.a - .6) * .35);
-#else
   float edge = smoothstep(0., .85, facing + (noise.a - .6) * 1.1);
-#endif
   // 球のふちを一律に透かすと、雲の内側のくぼみから向こうの色が筋になって見える。透かすのは雲全体の輪郭の近くだけにする
   alpha *= max(edge, smoothstep(.1, .55, dot(shape, V)) * smoothstep(0., .35, facing));
 #endif
@@ -155,9 +156,10 @@ function createLayer(lighting: Lighting, style: StyleId, detail: number, lumpine
   const height = new THREE.InstancedBufferAttribute(new Float32Array(capacity), 1);
   geometry.setAttribute('aCloud', cloud);
   geometry.setAttribute('aHeight', height);
-  const soft = style !== 'lowPoly';
+  // 絵本とローポリの雲は、輪郭のはっきりした不透明な形にする
+  const soft = style === 'watercolor';
   const material = shader({
-    uniforms: { ...lighting, noiseMap: { value: soft ? noiseTexture() : null } },
+    uniforms: { ...lighting, noiseMap: { value: style === 'lowPoly' ? null : noiseTexture() } },
     defines: styleDefines(style),
     vertexShader,
     fragmentShader,
@@ -183,7 +185,7 @@ function createLayer(lighting: Lighting, style: StyleId, detail: number, lumpine
 
 function createMeshClouds(lighting: Lighting, style: StyleId): CloudsView {
   const flat = style === 'lowPoly';
-  const lumpiness = flat ? 0.08 : 0.17;
+  const lumpiness = flat ? 0.08 : style === 'pictureBook' ? 0.04 : 0.17;
   const far = createLayer(lighting, style, flat ? 1 : 2, lumpiness, 4000);
   const near = createLayer(lighting, style, flat ? 1 : 6, lumpiness, 1200);
   // 透明なものは renderOrder の順に描かれるので、遠い層を先にする

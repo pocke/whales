@@ -27,6 +27,8 @@ export interface StyleView extends RiftSide, View {
   warmUp?(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera): Promise<void>;
   warmUpTargets(): THREE.Object3D;
   preload(): void;
+  /** 別の画風へ替わったときに、描画先を手放す */
+  release?(): void;
   update(world: World, herd: Herd, camera: THREE.Camera): void;
 }
 
@@ -129,6 +131,7 @@ export function createStyleStage(options: StageOptions) {
       );
       for (const event of events) {
         if (event === 'switch') {
+          current.release?.();
           current = viewOf(rift.style);
           for (const view of views.values()) setRiftClip(view.clip, 0);
           portal.release();
