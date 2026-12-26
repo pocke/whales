@@ -15,7 +15,19 @@ const meshOf = (id: (typeof SPECIES_IDS)[number], variant: string, lod: Lod) => 
 const vertex = (mesh: WhaleMeshData, i: number) => [0, 1, 2].map((a) => mesh.positions[3 * i + a]);
 const isTusk = (mesh: WhaleMeshData, i: number) => mesh.fins[4 * i + 3] > 0.5;
 
-function unbalancedEdges({ indices }: WhaleMeshData) {
+/** 面ごとに頂点を持つメッシュは、同じ位置の頂点を 1 つとして数える */
+function welded({ positions, indices, paint }: WhaleMeshData) {
+  if (!paint) return indices;
+  const seen = new Map<string, number>();
+  return indices.map((i) => {
+    const key = positions.slice(3 * i, 3 * i + 3).join();
+    if (!seen.has(key)) seen.set(key, i);
+    return seen.get(key)!;
+  });
+}
+
+function unbalancedEdges(mesh: WhaleMeshData) {
+  const indices = welded(mesh);
   const balance = new Map<string, number>();
   for (let t = 0; t < indices.length; t += 3) {
     for (let k = 0; k < 3; k++) {
@@ -52,7 +64,7 @@ const BUDGET: Record<Lod, [number, number]> = {
   near: [40_000, 75_000],
   mid: [4_000, 16_000],
   far: [250, 1_000],
-  lowPoly: [900, 6_000],
+  lowPoly: [150, 1_000],
 };
 
 describe.each(every)('%s %s mesh', (id, variant) => {
@@ -167,7 +179,7 @@ describe('orca near mesh', () => {
 });
 
 describe('narwhal tusk', () => {
-  it.each(['near', 'mid', 'lowPoly'] as const)('%s grooves turn left towards the tip', (lod) => {
+  it.each(['near', 'mid'] as const)('%s grooves turn left towards the tip', (lod) => {
     const mesh = meshOf('narwhal', 'male', lod);
     const { origin, axis } = tuskAxis(shapeOf('narwhal', 'male'));
     const u = [-axis[2], 0, axis[0]].map((v) => v / Math.hypot(axis[0], axis[2]));

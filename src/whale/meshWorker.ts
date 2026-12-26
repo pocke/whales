@@ -19,7 +19,7 @@ onmessage = ({ data: { id, species, variant, lod } }: MessageEvent<MeshRequest>)
     const mesh = buildWhaleMesh(species, variant, lod);
     const message: MeshResponse = { id, mesh, milliseconds: performance.now() - started };
     postMessage(message, {
-      transfer: [mesh.positions.buffer, mesh.normals.buffer, mesh.indices.buffer, mesh.fins.buffer] as ArrayBuffer[],
+      transfer: [mesh.positions.buffer, mesh.normals.buffer, mesh.indices.buffer, mesh.fins.buffer, ...(mesh.paint ? [mesh.paint.buffer] : [])] as ArrayBuffer[],
     });
   } catch (error) {
     postMessage({ id, error: String(error) } satisfies MeshResponse);
