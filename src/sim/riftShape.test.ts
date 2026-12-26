@@ -39,6 +39,16 @@ describe('riftOutline', () => {
 });
 
 describe('riftCracks', () => {
+  it('has no long straight stretch where cracks run along the bottom', () => {
+    for (let seed = 0; seed < 200; seed++) {
+      for (const crack of riftCracks(seed, riftOutline(seed))) {
+        for (let i = 1; i < crack.length; i++) {
+          expect(Math.hypot(crack[i][0] - crack[i - 1][0], crack[i][1] - crack[i - 1][1]), `seed ${seed}`).toBeLessThan(0.7);
+        }
+      }
+    }
+  });
+
   it('runs outward from points on the outline', () => {
     const outline = riftOutline(3);
     const cracks = riftCracks(3, outline);

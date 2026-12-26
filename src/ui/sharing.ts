@@ -5,6 +5,9 @@ import { pickWorld, saveWorld } from '../share/worldSeed';
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
+/** ダブルクリックの 2 回目を確認の答えにしないための間 (ミリ秒) */
+const CONFIRM_DELAY = 500;
+
 export function createSharing(storage: GetStorage, scene: () => Scene) {
   const status = element('share-status');
   const address = element<HTMLInputElement>('share-url');
@@ -15,7 +18,12 @@ export function createSharing(storage: GetStorage, scene: () => Scene) {
     status.textContent = key ? DICTIONARY[document.documentElement.lang as Language][key] : '';
   }
 
+  const leave = element('menu-new-world');
+  /** 別の世界への確認を出した時刻 */
+  let asked: number | null = null;
+
   async function share() {
+    asked = null;
     const url = sharedUrl(location.href, scene());
     report(null);
     address.hidden = true;
@@ -40,7 +48,14 @@ export function createSharing(storage: GetStorage, scene: () => Scene) {
   }
 
   element('menu-share').addEventListener('click', () => void share());
-  element('menu-new-world').addEventListener('click', () => {
+  leave.addEventListener('click', () => {
+    // 前の世界には戻れないので、押し間違いで移らないように 2 回押してもらう
+    // 確認の文言はボタンの下に出す。ボタンの文言を変えると幅が変わり、押した場所から逃げる
+    if (asked === null) {
+      asked = performance.now();
+      return report('newWorldConfirm');
+    }
+    if (performance.now() - asked < CONFIRM_DELAY) return;
     const world = pickWorld(scene().world);
     const url = new URL(worldUrl(location.href));
     // 保存できない端末では、URL で次の世界を指定する
@@ -49,6 +64,7 @@ export function createSharing(storage: GetStorage, scene: () => Scene) {
   });
   // 開き直したメニューに、前の知らせを残さない
   new MutationObserver(() => {
+    asked = null;
     report(null);
     address.hidden = true;
   }).observe(element('menu'), { attributeFilter: ['hidden'] });

@@ -11,7 +11,7 @@ import { watchInputMode } from './input/mode';
 import { createTouchInput, mergeInputs } from './input/touch';
 import { cloudBaker } from './render/cloudBaker';
 import { createPictureBook } from './render/pictureBook';
-import { callOut, createChorus, hush, passSong, stepChorus } from './sim/chorus';
+import { callOut, createChorus, hush, muteChorus, passSong, stepChorus } from './sim/chorus';
 import { createRenderer } from './render/renderer';
 import { STYLES, type StyleId } from './render/style';
 import { createStyleStage } from './render/styleStage';
@@ -25,7 +25,7 @@ import { createSettings } from './settings/settings';
 import { applyPlayerInput, IDLE_INPUT, tuneInput } from './sim/input';
 import { wrapAngle } from './sim/math';
 import { summonAurora, summonShootingStar } from './sim/nightSky';
-import { decodeScene, PARAM } from './share/scene';
+import { decodeScene, keptUrl, PARAM } from './share/scene';
 import { sceneOf, sceneStart } from './share/sceneWorld';
 import { loadWorld } from './share/worldSeed';
 import { createTerrain, SEA_LEVEL } from './sim/terrain';
@@ -47,7 +47,7 @@ import { createDebugPanel } from './ui/debug';
 import { loadDrawInterval, parseOptions } from './ui/debugOptions';
 import { INITIAL_SCREEN, isMuffled, nextScreen, type ScreenEvent } from './ui/screen';
 import { createUi } from './ui/ui';
-import { createSelector, loadChoice, saveChoice, type Choice } from './whale/choice';
+import { createSelector, loadChoice, pickOwn, saveChoice, type Choice } from './whale/choice';
 import { individualOf, type Individual } from './whale/individual';
 import { createWhaleMeshes } from './whale/loadMesh';
 import { SPECIES } from './whale/species';
@@ -65,11 +65,15 @@ const drawInterval = loadDrawInterval(storage);
 const world = createWorld(Number(query.get('sky') ?? (options.debug ? 0 : Date.now())));
 const style = shared?.style ?? loadStyle(storage, query.get('style'));
 let shownStyle = style;
+function leaveSharedView() {
+  if (shared) history.replaceState(null, '', keptUrl(location.href, terrainSeed));
+}
 let stage: ReturnType<typeof createStyleStage> | undefined;
 function requestStyle(next: StyleId) {
   // 眠る長さを数字キーで選べるように、眠る画面でも切り替えない
   if (!stage || screen.name === 'bed' || screen.name === 'sleeping') return;
   stage.requestStyle(next);
+  if (next !== shownStyle) leaveSharedView();
   shownStyle = next;
   riftHint(stage.rift.phase);
   saveStyle(storage, next);
@@ -80,6 +84,8 @@ addEventListener('keydown', (event) => {
   if (next && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) requestStyle(next);
 });
 let choice = shared ? { species: shared.species, seed: shared.seed } : loadChoice(storage, query);
+/** 送り主の個体を借りている間の、自分の個体のシード */
+let ownSeed = shared ? loadChoice(storage, query).seed : null;
 let player = individualOf(choice.species, choice.seed);
 const floor = (x: number, z: number) => Math.max(SEA_LEVEL, terrain.height(x, z));
 placeAt(world, shared ? sceneStart(shared, terrain) : overrideStart(findStart(terrain), options, floor));
@@ -214,6 +220,7 @@ settings.subscribe((values) => {
   chooseWeather(world.weather, values.weather);
   audio.setVolumes(values);
   audio.setMuted(values.muted);
+  muteChorus(chorus, values.muted);
 });
 bindTimeSpeed(settings, world.clock, options.speed);
 
@@ -222,8 +229,12 @@ createSharing(storage, () => sceneOf(world, terrainSeed, shownStyle, choice));
 /** 共有された景色は、泳ぎ始めるまでそのままにする */
 let held = shared !== null;
 
-const chooseWhale = (next: Choice) => {
+const chooseWhale = (picked: Choice) => {
+  const next = pickOwn(picked, choice, ownSeed);
+  if (!next) return;
+  ownSeed = null;
   if (next.species !== choice.species || next.seed !== choice.seed) {
+    leaveSharedView();
     relayVoices.silence(surroundings.player);
     hush(chorus);
   }
