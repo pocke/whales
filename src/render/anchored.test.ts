@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildWhaleMesh } from '../whale/buildMesh';
 import { individualOf } from '../whale/individual';
 import { shapeOf, SPECIES } from '../whale/species';
-import { anchorShift, ANCHOR_WRAP, createAnchor } from './anchored';
+import { bodyHull } from './bodyHull';
+import { anchorShift, ANCHOR_WRAP, createAnchor, MAX_BODIES } from './anchored';
 import { orientBody } from './orientation';
 import { createInstance, type WhaleInstance } from './whale';
 
@@ -36,6 +37,8 @@ function bodyCoord(uniforms: ReturnType<typeof createAnchor>['uniforms'], world:
   const k = Math.min(1, Math.max(0, (0.21 - u) / 0.71));
   return [q.x, q.y - swim.x * k * k * Math.sin(swim.y + u * 3.9), q.z - swim.z * u * u * swim.w * 0.28];
 }
+
+vi.mock('./bodyHull', { spy: true });
 
 describe('体の座標', () => {
   it('しなって傾いた体の表面の点から、しなる前のメッシュの点に戻る', () => {
@@ -115,6 +118,14 @@ describe('体として扱うクジラ', () => {
     const beside = whaleAt(30, 0, 500, 3);
     const seen = whaleAt(600, 0, 0, 4);
     expect(follow(createAnchor(), [own, behind, beside, seen], own)).toEqual([40, 600]);
+  });
+
+  it('体を囲む形は、選んだクジラの分だけ作る', () => {
+    vi.mocked(bodyHull).mockClear();
+    const own = whaleAt(40, 0, 0);
+    const behind = Array.from({ length: 20 }, (_, i) => whaleAt(-100 - i * 20, 0, 0, i + 10));
+    follow(createAnchor(), [own, ...behind, ...[60, 80, 100, 120, 140].map((d) => whaleAt(d, 0, 0, 2))], own);
+    expect(vi.mocked(bodyHull).mock.calls.length).toBeLessThanOrEqual(MAX_BODIES);
   });
 
   it('同じくらいの大きさのクジラは、前のコマで選んだ方を選び続ける', () => {

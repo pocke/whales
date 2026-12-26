@@ -212,8 +212,7 @@ function reachOf(whale: WhaleInstance, hull: BodyHull) {
   return (hull.radius + Math.abs(amplitude) + Math.abs(turnBend) * length * 0.28) * scale;
 }
 
-/** ANCHORED を差し込んだシェーダーの uniform と、その更新。画風ごとに 1 組持つ */
-/** swell は絵本の頭を大きくした形 */
+/** ANCHORED を差し込んだシェーダーの uniform と、その更新。画風ごとに 1 組持つ。swell は絵本の頭を大きくした形 */
 export function createAnchor(swell = false) {
   const vectors = (count: number) => ({ value: Array.from({ length: count }, () => new THREE.Vector4()) });
   const uniforms = {
@@ -248,7 +247,8 @@ export function createAnchor(swell = false) {
       const { x, y, z } = whale.position;
       const distance = Math.hypot(x - viewpoint.x, y - viewpoint.y, z - viewpoint.z);
       sphere.center.set(x, y, z);
-      sphere.radius = reachOf(whale, hullOf(whale, swell));
+      // 体を囲む形は作るのに数 ms かかるので、画面に入るかはイッカクの牙まで入る大まかな球で調べる
+      sphere.radius = whale.individual.length * 1.5;
       if (!frustum.intersectsSphere(sphere)) continue;
       // 大きさが拮抗する 2 頭がコマごとに入れ替わると模様が飛ぶので、選んでいた方を優先する
       const held = previous.has(whale) ? 1.2 : 1;
