@@ -66,7 +66,7 @@ const POOL = 48;
 const SPLASH_MARKS = 6;
 const WAKE_MARKS = 10;
 /** 引き波の跡を置く間隔。体長との比 */
-const WAKE_SPACING = 0.45;
+const WAKE_SPACING = 0.6;
 /** これより遅い体は泡を引かない (m/s) */
 const WAKE_SPEED = 4;
 /** 水面をかすめている間に繰り返さないための間隔 */

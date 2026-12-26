@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FOOTPRINT_LIFE, STRETCH } from '../sim/seaReaction';
+import { FOOTPRINT_LIFE, SPLASH_FOAM_SECONDS, STRETCH, WAKE_FOAM_SECONDS, WAKE_STRETCH } from '../sim/seaReaction';
 import type { WaterFx } from '../sim/waterFx';
 import { sprayTexture } from './sprayTexture';
 import type { StyleId } from './style';
@@ -58,18 +58,20 @@ void splashSea(vec2 xz, vec2 p, float footprint, out vec2 slope, out float foam,
     float R = splashForm[i].x, strength = splashForm[i].y, age = at.w;
     vec2 d = xz - at.xy;
     vec2 ahead = vec2(cos(at.z), sin(at.z)), side = vec2(-ahead.y, ahead.x);
-    vec2 q = vec2(dot(d, ahead) / ${f(STRETCH)}, dot(d, side));
+    bool waves = splashForm[i].z > .5;
+    float stretch = waves ? ${f(STRETCH)} : ${f(WAKE_STRETCH)};
+    vec2 q = vec2(dot(d, ahead) / stretch, dot(d, side));
     float r = length(q);
     if (r > R * 3. + 5. * age + 8.) continue;
-    if (splashForm[i].z > .5) {
+    if (waves) {
       float e = max(.3, footprint);
       float dh = (splashHeight(r + e, R, strength, age) - splashHeight(r, R, strength, age)) / e;
       // 波の輪が定規で描いたようにそろわないように、場所ごとに強さを変える
       float uneven = .25 + 1.5 * textureLod(sprayNoise, p / 23., 2.).r;
-      slope += (ahead * q.x / ${f(STRETCH)} + side * q.y) / max(r, 1e-3) * dh * uneven;
+      slope += (ahead * q.x / stretch + side * q.y) / max(r, 1e-3) * dh * uneven;
     }
     float reach = R * (1. + 1.1 * (1. - exp(-age / 5.)));
-    float amount = (.5 + .5 * strength) * exp(-age / 24.) * smoothstep(0., .15, age) * smoothstep(0., 10., ${f(FOOTPRINT_LIFE)} - age);
+    float amount = (.5 + .5 * strength) * exp(-age / (waves ? ${f(SPLASH_FOAM_SECONDS)} : ${f(WAKE_FOAM_SECONDS)})) * smoothstep(0., .15, age) * smoothstep(0., 10., ${f(FOOTPRINT_LIFE)} - age);
     if (amount <= 0. || r > reach * 1.5) continue;
     // 泡は外へ押し流され、時間とともに大きな塊から消えて筋と網目が残る
     vec2 drift = p - d * (1. - R / reach);

@@ -18,6 +18,11 @@ export interface Footprint {
 export const FOOTPRINT_LIFE = 34;
 /** 体の向きに沿った長さと、横の幅の比 */
 export const STRETCH = 1.4;
+/** 体が引きずった泡は細長い筋になる。並んだ跡がつながる長さにする */
+export const WAKE_STRETCH = 3.2;
+/** 泡が 1/e に薄まる秒数 */
+export const SPLASH_FOAM_SECONDS = 24;
+export const WAKE_FOAM_SECONDS = 4;
 
 const fade = (age: number) => smoothstep(clamp((FOOTPRINT_LIFE - age) / 10, 0, 1));
 const bump = (x: number) => Math.exp(-x * x);
@@ -28,7 +33,7 @@ function distance(f: Footprint, x: number, z: number) {
   const dz = z - f.z;
   const c = Math.cos(f.yaw);
   const s = Math.sin(f.yaw);
-  return Math.hypot((dx * c + dz * s) / STRETCH, dz * c - dx * s);
+  return Math.hypot((dx * c + dz * s) / (f.wave ? STRETCH : WAKE_STRETCH), dz * c - dx * s);
 }
 
 /** 海面の高さの変化 (m)。GPU の式は render/seaSplash.ts */
@@ -57,6 +62,6 @@ export function seaFoam(f: Footprint, x: number, z: number, age: number) {
   const r = distance(f, x, z);
   const reach = R * (1 + 1.1 * (1 - Math.exp(-age / 5)));
   const patch = 1 - smoothstep(clamp((r / reach - 0.5) / 0.5, 0, 1));
-  const density = (0.5 + 0.5 * f.strength) * Math.exp(-age / 24);
+  const density = (0.5 + 0.5 * f.strength) * Math.exp(-age / (f.wave ? SPLASH_FOAM_SECONDS : WAKE_FOAM_SECONDS));
   return clamp(1.25 * patch * density * smoothstep(clamp(age / 0.15, 0, 1)) * fade(age), 0, 1);
 }

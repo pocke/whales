@@ -50,3 +50,16 @@ describe('seaFoam', () => {
     expect(seaFoam(f, f.x + 8, f.z, 3)).toBeGreaterThan(seaFoam(f, f.x, f.z + 8, 3));
   });
 });
+
+describe('the foam which a swimming body drags along', () => {
+  const drag = print({ wave: false, radius: 2.2, strength: 0.4 });
+
+  it('is a long streak, so that the marks of a wake run into one another', () => {
+    expect(seaFoam(drag, drag.x + 5, drag.z, 1)).toBeGreaterThan(0.2);
+    expect(seaFoam(drag, drag.x, drag.z + 5, 1)).toBeLessThan(0.05);
+  });
+
+  it('is gone long before the foam of a splash', () => {
+    expect(seaFoam(drag, drag.x, drag.z, 10)).toBeLessThan(0.1);
+  });
+});
