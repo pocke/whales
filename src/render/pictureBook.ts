@@ -21,6 +21,7 @@ import type { StyleId } from './style';
 import { createTerrainView } from './terrain';
 import type { TerrainSource } from './terrainSource';
 import { createUnderwater } from './underwater';
+import { createWatercolor } from './watercolor';
 import { createInstance, createWhaleView, writeNpc, writePlayer, type WhaleInstance } from './whale';
 
 export function createPictureBook(
@@ -50,6 +51,7 @@ export function createPictureBook(
   const clipped = new THREE.Group().add(whales.object, spouts.object, splash.object, rings.object, fx.object);
   scene.add(sky.object, terrain.object, underwater.object, clouds.object, clipped);
 
+  const watercolor = style === 'watercolor' ? createWatercolor() : null;
   const own = createInstance(player());
   const rest = createRestingWhales(sleep);
   const instances = new WeakMap<Npc, WhaleInstance>();
@@ -64,9 +66,12 @@ export function createPictureBook(
       sky.prepare(renderer, camera);
       clouds.prepare(renderer, camera);
     },
-    composite: clouds.composite,
+    composite: watercolor?.composite ?? clouds.composite,
     restart: clouds.restart,
-    warmUp: clouds.warmUp,
+    async warmUp(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
+      await watercolor?.warmUp(renderer);
+      await clouds.warmUp?.(renderer, camera);
+    },
     warmUpTargets: () =>
       whales
         .warmUpTargets()
@@ -105,6 +110,7 @@ export function createPictureBook(
       terrain.update(state);
       sky.update(state, herd);
       clouds.update(state);
+      watercolor?.update(state);
     },
   };
 }

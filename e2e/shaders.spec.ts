@@ -17,6 +17,7 @@ for (const depth of ['reversed', 'logarithmic']) {
     const output = await build({
       configFile: false,
       logLevel: 'error',
+      define: { 'import.meta.url': 'document.baseURI' },
       build: {
         write: false,
         lib: { entry: fileURLToPath(new URL('./shaders.entry.ts', import.meta.url)), formats: ['iife'], name: 'shaders' },

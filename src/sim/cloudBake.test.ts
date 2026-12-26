@@ -3,6 +3,7 @@ import { asFloats, runBakeJob } from './cloudBake';
 import { distanceVolume, shadowMap, skipMap } from './cloudMaps';
 import { addCloud, createCloudField, setCloudStrength } from './clouds';
 import { noiseData } from './noiseData';
+import { paperData } from './paper';
 import { puffInstances } from './puffInstances';
 
 /** Worker へ渡すと、複製されたものが届く */
@@ -14,6 +15,10 @@ const edited = () => {
 };
 
 describe('a job run in the cloud worker', () => {
+  it('generates the paper texture of the requested size', () => {
+    expect(runBakeJob({ kind: 'paper', size: 64 })).toEqual([paperData(64)]);
+  });
+
   it('bakes the distance volume and the skip map from a copy of the field', () => {
     const result = runBakeJob(structuredClone({ kind: 'volume' as const, field: edited(), x: 100, z: 200 }));
     expect(result[0]).toEqual(distanceVolume(edited(), 100, 200));
