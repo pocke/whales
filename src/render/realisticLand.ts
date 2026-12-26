@@ -45,9 +45,16 @@ Ground realisticGround(vec2 p, vec3 at, float h, vec3 n, float nz, float woods, 
   float closeUp = exp(-dist / 220.);
   vec4 pebble = texture(detailMap, p / 16.);
 
+  // 草地: 株の濃淡、枯れた所、土の出た所
   vec3 color = mix(grass, forest, smoothstep(.43, .57, woods));
-  color *= mix(1., .45 + 1.5 * canopy.g * (.4 + 1.2 * grain.g), near);
-  color = mix(color, vec3(.12, .10, .05), smoothstep(.55, .8, nz) * .45);
+  float clump = canopy.r + (grain.r - .5) * .9 + (pebble.g - .5) * .5 * closeUp;
+  color *= mix(1., .7, smoothstep(.48, .72, clump) * near);
+  color *= mix(1., 1.22, smoothstep(.5, .28, clump) * near);
+  float open = 1. - smoothstep(.45, .6, woods);
+  color = mix(color, vec3(.17, .135, .055), smoothstep(.45, .8, broad.g + (canopy.g - .5) * .45 + (grain.b - .5) * .3) * .7 * open);
+  color = mix(color, vec3(.13, .095, .06), smoothstep(.68, .9, grain.g + (canopy.g - .5) * .6 + (pebble.g - .5) * .5 * closeUp) * .65 * open * near);
+  color *= 1. + (pebble.r - .5) * .7 * closeUp;
+  color = mix(color, vec3(.11, .09, .045), smoothstep(.55, .8, nz) * .35);
   vec3 bump = vec3((broad.ba - .5) * .7 + (canopy.ba - .5) * .5 * near + (grain.ba - .5) * .35 * exp(-dist / 600.), 0.).xzy;
 
   // 岩と雪。森の木を生やさない範囲 (sim/forest.ts の soil) と同じ式を、細かい模様で崩す
