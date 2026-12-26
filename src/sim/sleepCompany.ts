@@ -5,7 +5,7 @@ import type { FloorHeight, Vec3 } from './flight';
 import { addPod, createPod, cruiseOf, floorClearance, freeSlot, isHidden, type Herd, type Npc, type Surroundings } from './herd';
 import { stepDepart, type DepartBehavior } from './herdDepart';
 import { approach, clamp, smoothstep, wrapAngle } from './math';
-import { COMPANIONS, restingPose, type Sleep, type Sleeper } from './sleep';
+import { COMPANIONS, restingPose, SLEEP_SECONDS, type Sleep, type Sleeper } from './sleep';
 import { ORBIT_SPEED, WAKE_LOOK_SECONDS, WAKE_RISE, WAKE_RISE_TAU } from './sleepCamera';
 
 /** この体長の何倍かより近くにいる同じ種の仲間も、一緒に眠る */
@@ -22,6 +22,8 @@ const DURATION: [number, number] = [5, 9];
 const PACE = 11;
 /** 現れる瞬間に泳いでいる速さの上限 (m/s) */
 const ENTRY_SPEED = 20;
+/** 起き始める前に着いておく余裕 (秒) */
+const SPARE = 0.3;
 const REST_SECONDS = 2;
 const SAMPLES = 40;
 
@@ -49,6 +51,8 @@ interface Member {
   lift: number;
   /** 次に現れる場所を探す時刻 */
   retryAt: number;
+  /** 次は高さをずらして探す */
+  raised?: boolean;
 }
 
 interface Session {
@@ -57,6 +61,8 @@ interface Session {
   /** 最初の仲間が来る向き。後の仲間も近い向きから来る */
   bearing: number | null;
   released: boolean;
+  /** 起こされた後は仲間が着くのを待つので、着く時刻で道を選ばない */
+  roused: boolean;
 }
 
 const sessions = new WeakMap<Map<Individual, Sleeper>, Session>();
@@ -218,11 +224,13 @@ function slideSeconds(path: Path, facing: number | null = null): number {
 
 /** 現れた瞬間に画面に入らず、何にもぶつからずに来られる道 */
 function findPath(session: Session, member: Member, around: Surroundings, floor: FloorHeight): Path | undefined {
+  const rises = member.raised ? [1.6, -1.6] : [0];
   const { player, view } = around;
   const { length, species } = member.individual;
   const forward = forwardOf(around);
   const goal = placeOf(around, species, length, member.sleeper.slot);
   const near = Math.max(size(between(player, view)) * 1.4, length * 4);
+  const left = session.roused ? Infinity : SLEEP_SECONDS - SPARE - session.time;
   let best: Path | undefined;
   let lowest = Infinity;
   let bearing = 0;
@@ -235,22 +243,27 @@ function findPath(session: Session, member: Member, around: Surroundings, floor:
         (Math.abs(turn) < 1 ? 10 : 0);
       if (score >= lowest) continue;
       const angle = player.yaw + turn;
-      const offset = { x: Math.cos(angle) * near * radius, y: 0, z: Math.sin(angle) * near * radius };
-      const world = add(player, offset);
-      offset.y = withinWater(world.y, floor(world.x, world.z), length, around) - player.y;
-      const start = add(player, offset);
-      if (!isHidden(around, start, length * 0.6 + 4) || !roomAt(start, length, around, floor)) continue;
-      const toward = unit(between(offset, goal));
-      const path = bezier(offset, unit(add(toward, forward, 0.8)), goal, forward, 0);
-      path.speed = Math.min(ENTRY_SPEED, (1.5 * path.along[SAMPLES]!) / path.duration);
-      if (Math.abs(turn) < 1 && slideSeconds(path) > 0.25) continue;
-      if (marginOf(session, member, path, around, length) < 1) continue;
-      let roomy = true;
-      for (let time = 1; time < path.duration && roomy; time += 1) {
-        roomy = roomAt(add(player, pointAt(path, time)), length, around, floor);
+      for (const rise of rises) {
+        const offset = { x: Math.cos(angle) * near * radius, y: rise * length, z: Math.sin(angle) * near * radius };
+        const world = add(player, offset);
+        offset.y = withinWater(world.y, floor(world.x, world.z), length, around) - player.y;
+        const start = add(player, offset);
+        if (!isHidden(around, start, length * 0.6 + 4) || !roomAt(start, length, around, floor)) continue;
+        const toward = unit(between(offset, goal));
+        const path = bezier(offset, unit(add(toward, forward, 0.8)), goal, forward, 0);
+        path.speed = Math.min(ENTRY_SPEED, (1.5 * path.along[SAMPLES]!) / path.duration);
+        if (Math.abs(turn) < 1 && slideSeconds(path) > 0.25) continue;
+        const first = between(offset, pointAt(path, 0.3));
+        if (secondsLeft(path, 0, Math.atan2(first.z, first.x)) > left) continue;
+        if (marginOf(session, member, path, around, length) < 1) continue;
+        let roomy = true;
+        for (let time = 1; time < path.duration && roomy; time += 1) {
+          roomy = roomAt(add(player, pointAt(path, time)), length, around, floor);
+        }
+        if (!roomy) continue;
+        [best, lowest, bearing] = [path, score, turn];
+        break;
       }
-      if (!roomy) continue;
-      [best, lowest, bearing] = [path, score, turn];
     }
   }
   if (best) session.bearing ??= bearing;
@@ -328,7 +341,7 @@ function begin(sleep: Sleep, herd: Herd, around: Surroundings, player: Individua
     members.push({ individual, sleeper: { slot, rest: 0 }, delay, time: 0, lift: 0, retryAt: delay });
   }
   sleep.company = new Map(members.map((m) => [m.individual, m.sleeper]));
-  const session = { time: 0, members, bearing: null, released: false };
+  const session = { time: 0, members, bearing: null, released: false, roused: false };
   for (const member of members) {
     if (member.npc && member.sleeper.slot > 0) member.path = approachPath(session, member, around);
   }
@@ -341,7 +354,12 @@ function call(session: Session, member: Member, herd: Herd, around: Surroundings
   member.retryAt = session.time + RETRY;
   if (!freeSlot(herd, around)) return;
   const path = findPath(session, member, around, floor);
-  if (!path) return;
+  if (!path) {
+    // 高さをずらすのは、同じ高さのどこからも来られないときのためのもの。1 コマで両方を調べると重いので、次のコマに回す
+    member.raised = !member.raised;
+    if (member.raised) member.retryAt = session.time;
+    return;
+  }
   const start = add(around.player, path.points[0]!);
   const heading = between(path.points[0]!, path.points[1]!);
   const npc = createPod(herd, member.individual, start, Math.atan2(heading.z, heading.x)).whales[0]!;
@@ -553,6 +571,7 @@ export function gatherSleepers(
   }
   const session = (sleep.company && sessions.get(sleep.company)) || begin(sleep, herd, around, player);
   session.time += dt;
+  session.roused = sleep.roused;
   for (const member of session.members) {
     if (!member.npc) {
       if (session.time >= member.retryAt && session.time <= member.delay + GIVE_UP) call(session, member, herd, around, floor);
