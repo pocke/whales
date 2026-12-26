@@ -177,6 +177,15 @@ describe('the water of a body passing through the surface', () => {
     expect(high(2.2)).toBeLessThan(high(1.2) * 0.3);
   });
 
+  it('collapses the column left behind after the tail is out, rather than fading it where it stands', () => {
+    const column = (age: number) =>
+      Math.max(0, ...puffs(long({ kind: 'exit' }), age).filter((p) => p.kind === PUFF_AIR && p.alpha > 0.1).map((p) => p.y));
+    // 通り抜けは 1 秒で終わる
+    expect(column(1.3)).toBeGreaterThan(5);
+    expect(column(2.1)).toBeGreaterThan(0);
+    expect(column(2.1)).toBeLessThan(column(1.3) * 0.4);
+  });
+
   it('raises the middle column only after the body has sunk', () => {
     const column = (age: number) => {
       const s = long({ dx: 0 });

@@ -61,11 +61,19 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
   };
   /** 一度に通る体は、広がりも大きさも体の場所で変えない */
   const drawnOut = clamp(span / 0.4, 0, 1);
+  // 放物線のままだと、高い塊は頂点のあたりで薄れて消えて、同じ形の柱が残って見える。尾が抜けたら持ち上げる力が切れて、高い所ほど速く落ちる
+  const slump = leaving ? clamp((age - Math.min(span, splash.stop) - 0.2) / 0.9, 0, 1) : 0;
+  const kept = 1 - smoothstep(slump);
+  const slumping = (6 * slump * (1 - slump)) / 0.9;
 
   /** along と across は体の向きとその横。中心からのずれ (o*) は陰影に使う */
   function put(i: number, along: number, across: number, y: number, r: number, alpha: number, erosion: number, kind: number, vAlong = 0, vAcross = 0, vy = 0) {
     alpha *= thinned(share, random(seed, i, 13));
     if (count >= capacity || alpha <= 0.004) return;
+    if (kind === PUFF_AIR) {
+      vy = vy * kept - y * slumping;
+      y = Math.max(y * kept, r * 0.15);
+    }
     const x = forward.x * along - forward.z * across + shift.x;
     const z = forward.z * along + forward.x * across + shift.z;
     const o = count++ * PUFF_STRIDE;
