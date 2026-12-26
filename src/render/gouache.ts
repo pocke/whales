@@ -5,6 +5,7 @@ import type { World } from '../sim/world';
 import { ANCHORED, createAnchor } from './anchored';
 import { FULL_SCREEN_VERTEX, fullScreenTriangle, shader } from './material';
 import { noiseTexture } from './noiseTexture';
+import { SEE_THROUGH_HEIGHT, SEE_THROUGH_LEVEL } from './seeThrough';
 import type { WhaleInstance } from './whale';
 
 const SIZE = 256;
@@ -80,7 +81,7 @@ precision highp float;
 ${ANCHORED}
 uniform sampler2D colorMap, paintMap;
 uniform bool light;
-uniform float waterLevel;
+uniform float waterLevel, waveReach;
 in vec2 vUv;
 out vec4 outColor;
 
@@ -129,6 +130,17 @@ float nearWater(ivec2 p, vec2 size) {
 }
 
 bool inWaterBand(ivec2 p, vec2 size) { return abs(heightAt(p, size)) < ${WATER_BAND.toFixed(2)}; }
+
+${SEE_THROUGH_HEIGHT}
+
+/** 水面より下の体の画素は、実際の位置ではなく透かしの面の深度を持つ */
+bool seenThrough(ivec2 p, vec2 size) {
+  float level = seeThroughLevel(waveReach, cameraMatrix[3].y, waterLevel);
+  // カメラが面より下のときは、体の深度がこの高さに書かれない。カメラが低いと面が近クリップ面 (2 m) より手前になり、
+  // 深度は 2 m に丸まる
+  return cameraMatrix[3].y > level
+    && (nearness(p) > .4995 || abs(heightAt(p, size) - level) < .005 + 2e-4 / max(nearness(p), 1e-7));
+}
 
 void main() {
   vec2 size = vec2(textureSize(colorMap, 0));
@@ -186,7 +198,8 @@ void main() {
   bool wet = nearPlaneHeight(p, size) < waterLevel;
   // 影は右下の紙との差からも出るので、水を通して見える海面が右下にある所にも付けない
   ivec2 front = p + ivec2(-drop, drop), back = p + ivec2(drop, -drop);
-  if (shaded > 0. && cameraMatrix[3].y < 3.
+  // カメラが低いと透かしの面が海面の高さの幅に入るので、水面の下の体が落とす影まで消えてしまう
+  if (shaded > 0. && cameraMatrix[3].y < 3. && !seenThrough(front, size)
     && (inWaterBand(front, size) || (nearWater(back, size) >= 1. && inWaterBand(back, size)))) shaded = 0.;
   // 水の上から見た水平線の縁は残す。水を通して見た海面と、水中の物に接する海面の縁を消す
   if (rim > 0. && inWaterBand(p, size)) {
@@ -221,6 +234,7 @@ void main() {
 export function createGouache(
   quality: () => { readonly light: boolean } = () => ({ light: false }),
   waterLevel: THREE.IUniform<number> = { value: 0 },
+  waveReach: THREE.IUniform<number> = { value: SEE_THROUGH_LEVEL },
 ) {
   const paint = new THREE.DataTexture(paintPixels(SIZE, 7), SIZE, SIZE);
   paint.wrapS = paint.wrapT = THREE.RepeatWrapping;
@@ -240,6 +254,7 @@ export function createGouache(
     paintMap: { value: paint },
     light: { value: false },
     waterLevel,
+    waveReach,
   };
   const scene = new THREE.Scene().add(
     fullScreenTriangle(

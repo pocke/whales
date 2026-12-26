@@ -24,12 +24,10 @@ const WHEEL_DISTANCE = 0.001;
 const KEYS = {
   yaw: ['KeyD', 'KeyA', 1],
   distance: ['KeyS', 'KeyW', 30],
-  height: ['Space', 'Shift', 10],
+  height: ['Space', 'KeyC', 10],
   roll: ['KeyE', 'KeyQ', 0.6],
   zoom: ['KeyX', 'KeyZ', 0.8],
 } as const;
-
-const keyOf = (code: string) => code.replace(/^Shift(Left|Right)$/, 'Shift');
 
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -204,16 +202,15 @@ export function createPhotoMode(canvas: HTMLElement, actions: PhotoActions) {
       return;
     }
     // Space はフォーカスのあるボタンやチェック欄を押すキーなので、そのときは使わない
-    // Shift は Shift+Tab にも使うので、ボタンやつまみにフォーカスがあるときは Space と同じく使わない
-    const code = keyOf(event.code);
+    const { code } = event;
     const onControl = event.target instanceof HTMLElement && event.target.matches('button, input');
-    if (!view || ((code === 'Space' || code === 'Shift') && onControl)) return;
+    if (!view || (code === 'Space' && onControl)) return;
     if (Object.values(KEYS).some(([plus, minus]) => code === plus || code === minus)) {
       event.preventDefault();
       held.add(code);
     }
   });
-  addEventListener('keyup', (event) => held.delete(keyOf(event.code)));
+  addEventListener('keyup', (event) => held.delete(event.code));
   addEventListener('blur', () => held.clear());
 
   return {

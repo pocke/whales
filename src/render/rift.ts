@@ -303,6 +303,15 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
       ...depthOnly,
       uniforms: { halfSize },
       vertexShader: `${PLACE}\nvoid main() { gl_Position = place(); gl_Position.z = ${far}. * gl_Position.w; }`,
+      // 奥が 1 の深度では、頂点で z = w にしても補間で 1 をわずかに下回る画素ができ、深度 1 で描く空がそこで落ちる
+      fragmentShader: /* glsl */ `
+        out vec4 outColor;
+        void main() {
+          outColor = vec4(0.);
+          #ifndef USE_REVERSED_DEPTH_BUFFER
+          gl_FragDepth = 1.;
+          #endif
+        }`,
     }),
   );
   opening.renderOrder = 1;

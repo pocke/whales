@@ -159,16 +159,11 @@ void main() {
   vec2 aspect = vec2(1. / shape.x, 1.) * min(shape.x, 1.);
   // 紙の目は表面に貼る。画面に固定すると、泳いだり見回したりする間、汚れたガラス越しに見える
   vec2 tooth = anchoredTexture(paperMap, s, ${PAPER_TILE} * min(shape.x, 1.)).rg;
-  // 塗り残した縁だけは絵の縁なので、画面の紙を読む
-  vec2 sheet = vUv * paperScale;
-  float margin = texture(paperMap, sheet).r;
   // 輪郭が紙の目に沿って少し震える
   vec2 wobble = ((fine.rg - .5) * .006 * (1. - near * .8) + (tooth - .5) * .0022) * aspect;
   vec2 uv = vUv + wobble;
 
-  vec4 crisp = textureLod(source, vUv + wobble * .3, 0.);
   float coverage = min(src.a, 1.);
-  vec3 sharp = toDisplay(crisp.rgb / clamp(crisp.a, .001, 1.));
   vec3 raw = toDisplay(src.rgb / max(coverage, .001));
   float range = log2(max(z, 1.));
   float reserve = 0., pool = 0.;
@@ -186,7 +181,12 @@ void main() {
     float thin = smoothstep(.2, .8, max(min(behind.x, behind.y), min(behind.z, behind.w)));
     // 周りより手前にある物は、ぼかした塗り面ではなく形のとおりに塗る
     float standing = smoothstep(.4, 1., max(max(behind.x, behind.y), max(behind.z, behind.w)));
-    color = mix(wash.rgb, sharp, max(near * .85, standing * .85));
+    color = wash.rgb;
+    float shown = max(near * .85, standing * .85);
+    if (shown > 0.) {
+      vec4 crisp = textureLod(source, vUv + wobble * .3, 0.);
+      color = mix(color, toDisplay(crisp.rgb / clamp(crisp.a, .001, 1.)), shown);
+    }
 
     // 周りのどこよりも明るい所は、マスキングで紙を残したように抜く。片側だけと比べると、物の縁が白く抜ける
     float around = max(max(luma(left.rgb), luma(right.rgb)), max(luma(down.rgb), luma(up.rgb)));
@@ -222,12 +222,22 @@ void main() {
   vec2 pixel = vUv * vec2(shape.x, 1.) / min(shape.x, 1.);
   vec2 whole = vec2(shape.x, 1.) / min(shape.x, 1.);
   float edge = min(min(pixel.x, whole.x - pixel.x), min(pixel.y, whole.y - pixel.y));
-  float ragged = texture(paperMap, sheet * .11).r * .6 + texture(paperMap, sheet * .04 + .37).r * .4;
-  float inset = edge - .002 - ragged * .022 - (margin - .5) * .006;
   float aa = shape.y * 1.5;
-  float painted = smoothstep(-aa, aa, inset);
-  color = mix(color, color - (color - color * color) * .7, (1. - smoothstep(0., .012, inset)) * painted);
-  color = mix(PAPER * (1. + (margin - .5) * .09), color, painted);
+  // 塗り残した縁だけは絵の縁なので、画面の紙を読む
+  vec2 sheet = vUv * paperScale;
+  // 分岐の中では暗黙の微分が定まらないので、外で求める
+  vec2 gx = dFdx(sheet), gy = dFdy(sheet);
+  // 紙の値がどうであっても、これより内側の画素は縁の処理で色が変わらない。
+  // .027 は inset が edge から引く最大の量 (.002 + .022 + .006 / 2)
+  if (edge < .027 + max(.012, aa)) {
+    float margin = textureGrad(paperMap, sheet, gx, gy).r;
+    float ragged = textureGrad(paperMap, sheet * .11, gx * .11, gy * .11).r * .6
+      + textureGrad(paperMap, sheet * .04 + .37, gx * .04, gy * .04).r * .4;
+    float inset = edge - .002 - ragged * .022 - (margin - .5) * .006;
+    float painted = smoothstep(-aa, aa, inset);
+    color = mix(color, color - (color - color * color) * .7, (1. - smoothstep(0., .012, inset)) * painted);
+    color = mix(PAPER * (1. + (margin - .5) * .09), color, painted);
+  }
 
   // 裂け目の合成が alpha を被覆率として割るので、色にも掛けて返す
   outColor = vec4(pow(color, vec3(2.2)) * coverage, coverage);
