@@ -92,6 +92,8 @@ export function createBatch(
   material: THREE.ShaderMaterial,
   heightRange: (chunk: DrawChunk) => [number, number],
   visible: (chunk: DrawChunk, camera: THREE.Camera) => boolean,
+  /** 置く四角 (origin からの座標) が分かってから、描かないと決める */
+  lost: (x: number, z: number, size: number, camera: THREE.Camera) => boolean = () => false,
 ) {
   const data = new Float32Array(source.capacity * 4);
   const instances = new THREE.DataTexture(data, source.capacity, 1, THREE.RGBAFormat, THREE.FloatType);
@@ -121,6 +123,7 @@ export function createBatch(
       if (!visible(chunk, camera)) continue;
       const size = chunkSize(chunk.level);
       const { x, z } = chunkOffset(chunk, origin);
+      if (lost(x, z, size, camera)) continue;
       // 分割代入は配列のイテレータを確保する
       const range = heightRange(chunk);
       box.min.set(x, range[0], z);

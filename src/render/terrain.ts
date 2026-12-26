@@ -3,6 +3,7 @@ import { LOW_POLY_STRIDE } from '../sim/lowPolyGround';
 import { chunkSize, SAMPLES, TEXELS } from '../sim/terrainChunk';
 import { crestHeight, PATTERN_PERIOD, setSwell, swellFor } from '../sim/terrainWaves';
 import { MAX_LEVEL } from '../sim/terrainLod';
+import { lostInWater, mayDropFarLand } from '../sim/waterSight';
 import type { World } from '../sim/world';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
@@ -421,6 +422,8 @@ function createLand(source: TerrainSource, origin: World['origin'], uniforms: Te
       },
       // 水面より上からは、全部が海の底にあるチャンクは見えない
       (chunk, camera) => levelStrides[chunk.level] === stride && (chunk.maxHeight > -2 || camera.position.y < 3),
+      // crestHeight() は最後に update した画風の海の値なので、裂け目で 2 つの画風を描く間は使えない
+      (x, z, size, camera) => mayDropFarLand(style, uniforms.echoAim.value.w) && lostInWater(camera.position, uniforms.waveReach.value, x, z, size),
     ),
   );
 }
