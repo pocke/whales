@@ -270,9 +270,14 @@ void main() {
 #elif STYLE == 1
   color *= sun * max(l, 0.) * .85 + ambientColor * mix(.75, 1.05, up);
 #elif STYLE == 2
-  color *= sun * smoothstep(-.3, .75, l) * .8 + ambientColor * mix(.95, 1.2, up);
-  float rim = pow(clamp(1. - dot(N, V), 0., 1.), 2.);
-  color = mix(color, skyColor(vec3(0., .2, .97)), rim * .4);
+  // 藍を 3 段に塗り重ねる。境目と色味は体に貼り付いたノイズで揺らし、腹は紙の白を残す
+  float blot = noise3(q * 7. + vTraits.x * 37.), fleck = noise3(q * 19. + 5.);
+  float washed = l + (blot - .5) * .9 + (fleck - .5) * .3;
+  float tone = smoothstep(-.12, -.06, washed) * .45 + smoothstep(.42, .7, washed) * .55;
+  vec3 tint = mix(vec3(.72, .9, 1.3), vec3(1.25, .82, 1.1), smoothstep(.35, .65, noise3(q * 4. + 11.)));
+  float bare = clamp(k.light, 0., 1.);
+  color *= mix(tint, vec3(1.), bare);
+  color *= sun * (tone * .95 + bare * .25) + ambientColor * mix(.5 + bare * .5, .9 + bare * .3, up);
 #else
   float occlusion = mix(.55, 1., smoothstep(-1., .4, N.y));
   color *= sun * max(l, 0.) + ambientColor * mix(.35, 1., up);
@@ -322,12 +327,18 @@ void main() {
 
 const linear = (c: Rgb): Rgb => c.map((v) => v ** 2.2) as Rgb;
 
-/** 画風ごとの色。ローポリと水彩は絵本の色を白へ寄せる */
+/** 画風ごとの色。ローポリは絵本の色を白へ寄せる。水彩は背を藍へ、腹と傷を紙の色へ寄せる */
 export function paletteFor(species: SpeciesId, style: StyleId): Palette {
   const { painted, realistic } = PALETTES[species];
   if (style === 'realistic') return realistic;
   const paper: Rgb = [0.94, 0.91, 0.87];
-  const toPaper = style === 'lowPoly' ? 0.08 : style === 'watercolor' ? 0.2 : 0;
+  if (style === 'watercolor') {
+    const indigo: Rgb = [0.07, 0.14, 0.36];
+    const tinted = (c: Rgb, amount: number) => linear(c.map((v, i) => v + (indigo[i]! - v) * amount) as Rgb);
+    const bare = (c: Rgb) => linear(c.map((v, i) => v + (paper[i]! - v) * 0.5) as Rgb);
+    return { back: tinted(painted.back, 0.6), belly: bare(painted.belly), mid: tinted(painted.mid, 0.4), scar: bare(painted.scar) };
+  }
+  const toPaper = style === 'lowPoly' ? 0.08 : 0;
   const wash = (c: Rgb) => linear(c.map((v, i) => v + (paper[i] - v) * toPaper) as Rgb);
   return { back: wash(painted.back), belly: wash(painted.belly), mid: wash(painted.mid), scar: wash(painted.scar) };
 }

@@ -37,6 +37,8 @@ out vec4 outColor;
 const SOLID_FRAGMENT = /* glsl */ `
 ${FRAGMENT_PARS}
 in vec3 vColor, vNormal;
+/** 物ごとの座標。世界の座標で模様を付けると、原点の移動で跳び、泳ぐ魚の上を流れる */
+in vec3 vPaint;
 
 void main() {
   #include <logdepthbuf_fragment>
@@ -51,7 +53,7 @@ void main() {
 #if STYLE == 0
   l = mix(smoothstep(.25, .45, l) * .7 + smoothstep(.7, .85, l) * .3, l, .3);
 #elif STYLE == 2
-  l = smoothstep(-.1, .9, l);
+  l = smoothstep(.3, .38, l + (noise3(vPaint * .45) - .5) * .5);
 #endif
   float lit = 1. - cloudShadow(vWorld);
   vec3 color = vColor * (sunColor * l * lit * .8 + ambientColor * (.6 + .4 * n.y) + .02);
@@ -59,7 +61,7 @@ void main() {
   // 葉や扇は光が透けるので、影の側も真っ暗にしない
   color += vColor * waterBright * waterLight() * .35 * (1. - l);
 #if STYLE == 2
-  color *= .85 + .3 * noise3(vWorld * .9);
+  color *= mix(vec3(.6, .85, 1.35), vec3(1.4, 1., .75), smoothstep(.3, .7, noise3(vPaint * .22)));
 #endif
   outColor = vec4(applyFog(color, vWorld), 1);
 }`;
@@ -71,12 +73,13 @@ in vec4 iPlace;
 /** x: 向き、y: 色の違い */
 in vec2 iForm;
 uniform vec3 colorA, colorB;
-out vec3 vWorld, vColor, vNormal;
+out vec3 vWorld, vColor, vNormal, vPaint;
 
 void main() {
   float c = cos(iForm.x), s = sin(iForm.x);
   mat3 turn = mat3(c, 0., s, 0., 1., 0., -s, 0., c);
   vec3 local = turn * position * iPlace.w;
+  vPaint = local + vec3(iForm, iForm.x) * 37.;
 #if KIND == 3
   // 海藻は、上ほど大きく波に揺れる
   float h = position.y;
@@ -96,7 +99,7 @@ ${PARS}
 /** xyz: 群れの中心、w: 群れの番号 */
 in vec4 iSchool;
 in float iFish;
-out vec3 vWorld, vColor, vNormal;
+out vec3 vWorld, vColor, vNormal, vPaint;
 
 void main() {
   int school = int(iSchool.w), fish = int(iFish);
@@ -109,6 +112,7 @@ void main() {
   vec3 side = vec3(-forward.z, 0., forward.x);
   float size = .55 + .35 * hash2(ivec2(school, 13)) + .2 * h1;
   vec3 local = position * size;
+  vPaint = local + vec3(h1, h2, h3) * 37.;
   float wag = sin(waterTime * 11. + h3 * 20. + position.x * 5.) * max(-position.x, 0.) * .35 * size;
   vWorld = center + forward * local.x + vec3(0., local.y, 0.) + side * (local.z + wag);
   vNormal = forward * normal.x + vec3(0., normal.y, 0.) + side * normal.z;

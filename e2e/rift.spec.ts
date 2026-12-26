@@ -124,6 +124,21 @@ test('finishes a switch after the WebGL context is lost while preparing', async 
   await expect(body(page)).toHaveAttribute('data-rift', 'idle realistic', SWITCH);
 });
 
+test('gives up the switch when the current style is chosen during the preparation', async ({ page }) => {
+  await play(page);
+  await page.evaluate(() => {
+    dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit4' }));
+    dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit1' }));
+  });
+  await expect
+    .poll(() => page.evaluate(() => {
+      const { phase, style, next, queued } = (window as unknown as { whales: { rift: Record<string, unknown> } }).whales.rift;
+      return { phase, style, next, queued };
+    }))
+    .toEqual({ phase: 'idle', style: 'pictureBook', next: null, queued: null });
+  await expect(page.locator('.rift-hint')).toBeHidden();
+});
+
 test('switches the style from the menu and swims on right away', async ({ page }) => {
   await play(page);
   await page.keyboard.press('Escape');
