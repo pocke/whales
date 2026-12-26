@@ -60,7 +60,10 @@ export function createStyleStage(options: StageOptions) {
   let seed = 1;
 
   async function prepare(style: StyleId, world: World, herd: Herd) {
-    await load(style);
+    // 合図を画面に出してから、止まる処理を始める
+    const loading = load(style);
+    await new Promise(requestAnimationFrame);
+    await loading;
     const view = viewOf(style);
     view.update(world, herd, renderer.camera);
     portal.shape(seed++);
