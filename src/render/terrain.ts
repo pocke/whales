@@ -297,7 +297,7 @@ void main() {
 #endif
   // 音の波には、等高線で形が浮かぶ
   if (echoAim.w > 0.) {
-    #if STYLE == 1
+#if STYLE == 1
     // h は面の中で一定なので、線は画素の高さから引く
     float contour = vWorld.y / 30.;
 #else

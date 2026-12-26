@@ -507,7 +507,7 @@ export function createWhaleView(lighting: Lighting, style: StyleId, meshes: Whal
     object: group,
     /** 遠くの粗さは数ミリ秒で作れるので先に頼み、初めて現れた個体がすぐ描けるようにする */
     preload() {
-      for (const bucket of buckets) if (bucket.lod === (style === 'lowPoly' ? 'lowPoly' : 'far')) request(bucket);
+      for (const bucket of buckets) if (bucket.lod === 'far' || (style === 'lowPoly' && bucket.lod === 'lowPoly')) request(bucket);
     },
     /** 初めて現れた種で止まらないように、始める前に一度描いておく対象 */
     warmUpTargets() {
