@@ -70,6 +70,45 @@ describe('createPrewarmPace', () => {
     expect(starts[2]! - starts[1]!).toBeGreaterThanOrEqual(500);
   });
 
+  /** work を始めた時刻の間隔 */
+  async function intervals(steps: number, stretchAt = -1) {
+    let now = 0;
+    let pending = 0;
+    const pace = createPrewarmPace(async () => {
+      now += 16 + pending;
+      pending = 0;
+      return now;
+    });
+    const starts: number[] = [];
+    for (let i = 0; i < steps; i++) {
+      await pace.measure(
+        async () => {
+          starts.push(now);
+          if (i === stretchAt) pending = 20;
+        },
+        () => true,
+      );
+    }
+    return starts.slice(1).map((start, i) => start - starts[i]!);
+  }
+
+  it('shortens the gap step by step while the frames stay even', async () => {
+    const gaps = await intervals(16);
+    expect(gaps[0]).toBeGreaterThanOrEqual(500);
+    expect(gaps.some((gap) => gap >= 250 && gap < 500)).toBe(true);
+    expect(gaps.some((gap) => gap >= 100 && gap < 250)).toBe(true);
+    // 最後は、フレームが揃うのを待つだけ
+    expect(gaps.at(-1)).toBeLessThan(200);
+    expect(gaps.at(-1)).toBeLessThan(gaps[0]! / 3);
+    for (let i = 1; i < gaps.length; i++) expect(gaps[i]).toBeLessThanOrEqual(gaps[i - 1]!);
+  });
+
+  it('goes back to the longest gap after a stretched step', async () => {
+    const gaps = await intervals(16, 12);
+    expect(gaps[11]).toBeLessThan(250);
+    expect(gaps[12]).toBeGreaterThanOrEqual(500);
+  });
+
   it('waits for the frames to be even before a step', async () => {
     // 30 フレーム目までは、3 回に 1 回が長い
     let now = 0;
