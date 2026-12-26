@@ -50,7 +50,7 @@ export function createPictureBook(
   const spouts = createSpouts(lighting, style);
   const rings = createRings(lighting, style);
   const fx = createAbilityFx(lighting, style, abilities);
-  const terrain = createTerrainView(lighting, style, terrainSource);
+  const terrain = createTerrainView(lighting, style, terrainSource, quality);
   const sky = createSky(lighting, style);
   const clouds = createClouds(lighting, style, sky.overlay);
   const underwater = createUnderwater(lighting, style, water.items, () => quality().seabed);
