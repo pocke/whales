@@ -20,6 +20,7 @@ function setup(
   driver = 'OpenGL',
 ) {
   const canvas = new EventTarget();
+  const screen = { still: true };
   /** 温めるためにコンパイルした物の画風を、順に並べる */
   const compiled: string[] = [];
   /** 描画先にした物 */
@@ -70,6 +71,7 @@ function setup(
     onEvent() {},
     onChange() {},
     pacing,
+    draws: () => screen.still && pacing() === 'free',
   });
   const world = createWorld();
   world.whale.position.y = 120;
@@ -85,7 +87,7 @@ function setup(
     }
   };
   const count = (style: StyleId) => compiled.filter((name) => name === style).length;
-  return { stage, world, herd, step, frames, compiled, count, targets, log, canvas };
+  return { stage, world, herd, step, frames, compiled, count, targets, log, canvas, screen };
 }
 
 beforeEach(() => {
@@ -466,5 +468,139 @@ describe('compiling in the background', () => {
     stage.prewarm(world, herd);
     await frames(20);
     expect(askedBeforeFirstDraw(log, 'lowPoly')).toBe(asked);
+  });
+});
+
+describe('the preparation ahead while the style list comes and goes', () => {
+  it('goes on with the others while swimming after the guessed style is compiled', async () => {
+    const { stage, world, herd, count } = setup(undefined, () => 'paced');
+    stage.prefer('realistic');
+    stage.prewarm(world, herd);
+    await vi.advanceTimersByTimeAsync(120_000);
+    for (const style of ['lowPoly', 'watercolor', 'realistic']) expect(count(style as StyleId)).toBe(MESHES);
+  });
+
+  it('does not draw when swimming starts again while a shader compiles', async () => {
+    let pacing: 'free' | 'paced' = 'free';
+    const { stage, world, herd, frames, log } = setup(undefined, () => pacing);
+    stage.prewarm(world, herd);
+    while (!log.includes('compile lowPoly')) await frames(1);
+    pacing = 'paced';
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(log).not.toContain('draw lowPoly');
+  });
+
+  it('compiles a material shared by several meshes once while swimming', async () => {
+    const { stage, world, herd, compiled } = setup(
+      (view, style) => {
+        if (style !== 'lowPoly') return;
+        const material = new THREE.MeshBasicMaterial();
+        for (const mesh of view.scene.children as THREE.Mesh[]) mesh.material = material;
+      },
+      () => 'paced',
+    );
+    stage.prewarm(world, herd);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(compiled.filter((name) => name === 'lowPoly')).toHaveLength(1);
+  });
+
+  it('draws the sample of a material which only an empty instanced mesh has used', async () => {
+    const material = new THREE.MeshBasicMaterial();
+    const { stage, world, herd, frames, log } = setup((view, style) => {
+      if (style !== 'lowPoly') return;
+      const empty = new THREE.InstancedMesh(new THREE.BufferGeometry(), material, 4);
+      empty.count = 0;
+      view.scene.add(empty);
+      const sample = new THREE.Mesh(new THREE.BufferGeometry(), material);
+      sample.name = 'sample';
+      view.warmUpTargets = () => new THREE.Group().add(sample);
+    });
+    stage.prewarm(world, herd);
+    await frames(600);
+    expect(log).toContain('draw sample');
+  });
+
+  it('is not moved to the current style, which the opened list focuses', async () => {
+    const { stage, world, herd, frames, compiled } = setup();
+    stage.prefer('realistic');
+    stage.prefer('pictureBook');
+    stage.prewarm(world, herd);
+    await frames(20);
+    expect(compiled[0]).toBe('realistic');
+  });
+
+  it('gives back the buffers of a style whose last step fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const release = vi.fn();
+    const { stage, world, herd, frames } = setup((view, style) => {
+      if (style !== 'lowPoly') return;
+      view.release = release;
+      view.warmUp = async () => {
+        throw new Error('broken');
+      };
+    });
+    stage.prewarm(world, herd);
+    await frames(600);
+    expect(release).toHaveBeenCalled();
+  });
+
+  it('runs again after the context is restored', async () => {
+    const { stage, world, herd, frames, canvas, count } = setup();
+    stage.prewarm(world, herd);
+    await frames(600);
+    canvas.dispatchEvent(new Event('webglcontextrestored'));
+    stage.prewarm(world, herd);
+    await frames(600);
+    expect(count('lowPoly')).toBe(2 * MESHES);
+  });
+});
+
+describe('asking in batches on a machine with long frames', () => {
+  it('goes on asking while the frames are no longer than usual', async () => {
+    vi.stubGlobal('requestAnimationFrame', (callback: (now: number) => void) => setTimeout(() => callback(Date.now()), 66));
+    const { stage, step, log } = setup(undefined, undefined, 0, true);
+    stage.requestStyle('lowPoly');
+    for (let i = 0; i < 100 && !log.includes('draw lowPoly'); i++) {
+      await step();
+      await vi.advanceTimersByTimeAsync(66);
+    }
+    const asked = log.slice(0, log.indexOf('draw lowPoly')).filter((line) => line === 'compile lowPoly');
+    expect(asked.length).toBeGreaterThanOrEqual(MESHES);
+  });
+});
+
+describe('a preparation which fails while drawing', () => {
+  it('leaves no target selected', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { stage, world, herd, frames, targets, log } = setup((view, style) => {
+      if (style === 'lowPoly') (view.scene.children[0] as THREE.Mesh).name = 'broken';
+    });
+    const push = log.push.bind(log);
+    log.push = (line) => {
+      if (line === 'draw broken') throw new Error('broken');
+      return push(line);
+    };
+    stage.requestStyle('lowPoly');
+    stage.step(world, herd, createCamera(world.whale), 14, 1 / 60);
+    await frames(600);
+    expect(console.error).toHaveBeenCalled();
+    expect(targets.at(-1)).toBeNull();
+  });
+});
+
+describe('while the style list is open over a moving world', () => {
+  it('compiles without waiting between the shaders, and draws after the screen stands still', async () => {
+    const { stage, world, herd, frames, log, screen } = setup();
+    screen.still = false;
+    stage.prewarm(world, herd);
+    await frames(900);
+    for (const style of ['lowPoly', 'watercolor', 'realistic']) {
+      expect(log).toContain(`compile ${style}`);
+      expect(log).not.toContain(`draw ${style}`);
+    }
+    screen.still = true;
+    await frames(3000);
+    expect(log).toContain('draw realistic');
+    expect(stage.prewarming).toBe(false);
   });
 });

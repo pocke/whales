@@ -466,19 +466,19 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
   /** 隠れた物と数が 0 の物は、描いても何も描かれないので、描いたことにしない */
   const mark = (object: THREE.Object3D) =>
     object.traverseVisible((child) => {
-      const { geometry, material } = child as THREE.Mesh;
-      if ((geometry as THREE.InstancedBufferGeometry | undefined)?.instanceCount === 0) return;
+      const { geometry, material, count } = child as THREE.InstancedMesh;
+      if (count === 0 || (geometry as THREE.InstancedBufferGeometry | undefined)?.instanceCount === 0) return;
       for (const one of [material ?? []].flat()) drawn.add(one);
     });
 
-  /** コンパイルしてから、draw なら 1 回描く。target がある物は、同じ形式の 1 画素の複製に描いて、本物を大きくしない */
+  /** コンパイルしてから、その時点で draw() が true なら 1 回描く。target がある物は、同じ形式の 1 画素の複製に描いて、本物を大きくしない */
   async function warmOne(
     webgl: THREE.WebGLRenderer,
     camera: THREE.PerspectiveCamera,
     { object, target }: WarmPass,
     buffer: THREE.WebGLRenderTarget,
     between?: () => Promise<unknown>,
-    draw = true,
+    draw: () => boolean = () => true,
   ) {
     const scratch = target?.clone();
     scratch?.setSize(1, 1);
@@ -491,7 +491,7 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
       webgl.setRenderTarget(null);
       await compiled;
       await between?.();
-      if (!draw) return;
+      if (!draw()) return;
       webgl.setRenderTarget(output);
       webgl.render(object, camera);
       mark(object);
@@ -560,7 +560,14 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
         const frame = () => new Promise<number>(requestAnimationFrame);
         let last = await frame();
         let now = await frame();
-        const usual = now - last;
+        const intervals: number[] = [];
+        for (let i = 0; i < 3; i++) {
+          last = now;
+          now = await frame();
+          intervals.push(now - last);
+        }
+        // 直前に場面を作った余波の 1 フレームを、普段とみなさない
+        const usual = intervals.sort((a, b) => a - b)[1]!;
         for (let turn = 0; rest.length > 0 && wanted(); turn++) {
           for (const item of rest.splice(0, BATCHES[Math.min(turn, BATCHES.length - 1)])) request(webgl, camera, item, buffer);
           // 別のプロセスでの作業は、頼んだ次のフレームより後に画面を止めることもある
@@ -645,7 +652,8 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
       );
       const buffer = createBuffer();
       try {
-        await warmOne(webgl, camera, { object }, buffer, () => new Promise(requestAnimationFrame));
+        // 泳いでいる間に呼ぶので、描かない
+        await warmOne(webgl, camera, { object }, buffer, undefined, () => false);
       } finally {
         buffer.dispose();
         object.geometry.dispose();
@@ -663,8 +671,8 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
       run: (work: () => Promise<void>) => Promise<boolean>,
       /** コンパイルを同時に頼んでおく数。裏でコンパイルできる環境でだけ、2 以上が効く */
       ahead: () => number = () => 1,
-      /** false なら、コンパイルだけする。最初の描画は画面を止めることがある */
-      draw = true,
+      /** false の間は、コンパイルだけする。最初の描画は画面を止めることがある */
+      draw: () => boolean = () => true,
     ) {
       if (!punch.geometry.getAttribute('point')) shape(0);
       const buffer = createBuffer();
@@ -676,10 +684,12 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
           return total + vertexShader.length + fragmentShader.length;
         }, 0);
       try {
-        const queue = passes.filter(draw ? fresh : unasked).sort((a, b) => size(a) - size(b));
+        const queue = passes.filter(draw() ? fresh : unasked).sort((a, b) => size(a) - size(b));
         const requested = new Set<WarmPass>();
         for (const [i, item] of queue.entries()) {
           if (!fresh(item)) continue;
+          // 描かないときは、同じ材質をもう頼んであれば何も残っていない。先に頼んだ物は、ここで終わりを待つ
+          if (!draw() && !requested.has(item) && !unasked(item)) continue;
           const work = () => {
             for (const later of parallel(webgl) ? queue.slice(i + 1, i + ahead()) : []) {
               if (requested.has(later) || !fresh(later)) continue;

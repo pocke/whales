@@ -486,6 +486,8 @@ function start() {
     onChange: () => (needsRender = true),
     // 泳いでいる間は、フレームの延びを調べながら作る。画風の一覧を開いている間は、泳いでいても調べない
     pacing: () => (screen.name === 'playing' && !ui.styleMenuOpen() ? 'paced' : 'free'),
+    // 画風の一覧は世界を止めないので、開いていても描かない
+    draws: () => screen.name !== 'playing',
   }));
   if (query.has('debug')) Object.assign((window as unknown as { whales: object }).whales, { rift: rifts.rift });
   rifts.view.preload();
