@@ -97,22 +97,22 @@ const BODIES: Record<SpeciesId, string> = {
 #if STYLE == 3
   float area = smoothstep(.3, .42, s) * (1. - smoothstep(.78, .88, s)) * (1. - fin.x);
   float near = 1. - faded(px, 95.);
-  // .3 は筋の濃さの平均で、遠くでは筋の代わりにこの濃さで塗る
-  float crease = .3;
+  // .32 は筋の濃さの平均で、遠くでは筋の代わりにこの濃さで塗る
+  float crease = .32;
   if (area > 0. && near > 0.) {
     // 値のノイズの格子が模様に出ないように、筋を横切る向きの座標を揺らす
-    float bend = (noise3(q * 23. + 3.) - .5) * .035;
+    float bend = (noise3(q * 23. + 3.) - .5) * .055;
     float ripple = noise3(vec3(q.x * 16., (q.y + bend) * 100., q.z * 95.) + seed);
     // 幅を画素の大きさに合わせて広げ、そのぶん薄くする
     float width = .14 + px * 60.;
     float thin = (1. - smoothstep(0., width, abs(ripple - .5))) * .14 / width;
-    thin *= smoothstep(.25, .65, noise3(q * 19. + seed)) * 1.7;
+    thin *= smoothstep(.15, .55, noise3(q * 19. + seed)) * 1.7;
     crease = mix(crease, thin, near);
-    k.bump = -thin * near * area * .0003 * .14 / width;
+    k.bump = -thin * near * area * .0002 * .14 / width;
   }
-  k.line += crease * area * .75;
+  k.line += crease * area * .85;
   // 線は描く側で凹みにも使われる。画素の細さの筋では四角い照り返しになるので打ち消し、凹みは上の浅いものだけにする
-  k.bump += crease * area * .75 * .0012;
+  k.bump += crease * area * .85 * .0012;
   k.mid = smoothstep(.35, .75, noise3(q * vec3(12., 24., 24.) + seed)) * .45 * (1. - k.light);
 #else
   float wrinkled = smoothstep(.3, .42, s) * (1. - smoothstep(.78, .88, s)) * (1. - fin.x) * (1. - faded(px, 95.));
