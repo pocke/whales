@@ -40,14 +40,23 @@ describe('sleep', () => {
     expect(sleepWeight(state.sleep)).toBe(0);
   });
 
-  it('keeps the hour reached when woken halfway', () => {
+  it.each([0, 0.3, SLEEP_SECONDS / 2, SLEEP_SECONDS - 1])('hurries to the hour chosen when woken after %f seconds', (seconds) => {
     const state = night();
-    run(SLEEP_SECONDS / 2, step(state));
-    const { hour } = state.clock;
+    run(seconds, step(state));
     wake(state.sleep, state.clock);
-    run(5, step(state));
-    expect(state.clock.hour).toBeCloseTo(hour, 6);
+    run(3, step(state));
+    expect(state.clock.hour).toBeCloseTo(6, 6);
     expect(state.sleep.phase).toBe('awake');
+  });
+
+  it('is not awake before the hour chosen', () => {
+    const state = night();
+    run(0.3, step(state));
+    wake(state.sleep, state.clock);
+    run(3, (dt) => {
+      step(state)(dt);
+      if (state.sleep.phase === 'awake') expect(state.clock.hour).toBeCloseTo(6, 6);
+    });
   });
 
   it('settles into the sleeping posture and out of it without a jump', () => {

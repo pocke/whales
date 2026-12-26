@@ -3,13 +3,15 @@ import type { SpeciesId } from '../whale/species';
 import { CLOUD_TOP } from './clouds';
 import { MIN_SPEED, type FloorHeight } from './flight';
 import { approach, clamp, smoothstep } from './math';
-import { skipHours, stepClock, type Clock } from './time';
+import { hurrySkip, skipHours, stepClock, type Clock } from './time';
 import { rebase, stepSkies, type World } from './world';
 
 /** 眠る長さによらず、この秒数で時刻を早送りする */
 export const SLEEP_SECONDS = 14;
 /** 眠る姿勢に移る秒数と、起きる秒数 */
 const SETTLE_SECONDS = 2.5;
+/** 途中で起こされたときに、残りの時刻を早送りする秒数 */
+const HURRY_SECONDS = 2;
 export const MAX_HOURS = 24;
 export const MORNING = 6;
 export const EVENING = 17.5;
@@ -33,10 +35,10 @@ export function startSleep(sleep: Sleep, clock: Clock, hours: number): void {
   skipHours(clock, clamp(hours, 1 / 60, MAX_HOURS), SLEEP_SECONDS);
 }
 
-/** 早送りを今の時刻で止めて、起き始める */
+/** 起きる時刻まで急いで早送りしながら、起き始める */
 export function wake(sleep: Sleep, clock: Clock): void {
   if (sleep.phase !== 'sleeping') return;
-  clock.skip = null;
+  hurrySkip(clock, HURRY_SECONDS);
   sleep.phase = 'waking';
 }
 
@@ -46,7 +48,7 @@ export function stepSleep(sleep: Sleep, clock: Clock, dt: number): void {
   if (sleep.phase === 'sleeping' && !clock.skip) sleep.phase = 'waking';
   const change = dt / SETTLE_SECONDS;
   sleep.settled = clamp(sleep.settled + (sleep.phase === 'sleeping' ? change : -change), 0, 1);
-  if (sleep.phase === 'waking' && sleep.settled === 0) sleep.phase = 'awake';
+  if (sleep.phase === 'waking' && sleep.settled === 0 && !clock.skip) sleep.phase = 'awake';
 }
 
 export const sleepWeight = (sleep: Sleep) => smoothstep(sleep.settled);

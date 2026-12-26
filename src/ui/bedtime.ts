@@ -25,13 +25,13 @@ export function createBedtime(
 ) {
   const sleep = createSleep();
   /** 選んだが、まだ眠り始めていない長さと、選んだ時刻 */
-  let chosen: { hours: number; at: number } | null = null;
+  let chosen: { hours: number; at: number; hurried: boolean } | null = null;
   let startedAt = 0;
   let distance = 0;
 
   const view = createSleepView({
     start(hours) {
-      chosen = { hours, at: world.clock.hour };
+      chosen = { hours, at: world.clock.hour, hurried: false };
       startedAt = performance.now();
       actions.dispatch('sleep');
     },
@@ -48,9 +48,8 @@ export function createBedtime(
 
   const interrupt = () => {
     if (actions.screen() !== 'sleeping') return;
-    if (chosen === null) return wake(sleep, world.clock);
-    chosen = null;
-    actions.dispatch('woke');
+    if (chosen) chosen.hurried = true;
+    else wake(sleep, world.clock);
   };
 
   // 「おやすみ」を 2 回押したり、ホイールの余韻が届いたりしても、すぐには起こさない
@@ -82,6 +81,7 @@ export function createBedtime(
         // 裂け目を待つ間に進んだ分を引いて、選んだときに見せた時刻に起きる
         const waited = (world.clock.hour - chosen.at + 24) % 24;
         startSleep(sleep, world.clock, chosen.hours - waited);
+        if (chosen.hurried) wake(sleep, world.clock);
         chosen = null;
         distance = camera.targetDistance;
       }
