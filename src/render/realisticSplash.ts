@@ -137,8 +137,10 @@ void main() {
     float height = clamp(.5 + .45 * vOffset.y + .3 * n.y, 0., 1.);
     float body_, speck;
     if (vKind > .5) {
-      body_ = smoothstep(-.1, .9, d) * round_;
-      speck = fine * round_ * .35;
+      // 横に伸ばした濃淡で筋にする。板の縁が見えないように、縁へ向かって 2 乗で薄くする
+      float wisp = texture(sprayNoise, vUv * vec2(.16, .7) + at.yx).r;
+      body_ = min(smoothstep(0., 1.1, d) * smoothstep(.2, .75, wisp) * round_ * round_ * 1.6, 1.);
+      speck = fine * round_ * round_ * .35;
       alpha = min(body_ * .8 + speck, 1.);
     } else {
       body_ = smoothstep(0., .6, d);
@@ -254,10 +256,13 @@ void main() {
       float fade_ = exp(-k * t);
       float travel = (1. - fade_) / k;
       float base_ = column ? spread * .15 * h4 : kind < .5 ? spread * (.25 + .4 * h3) * mix(1., .45 + .75 * u, passLong(pass)) : size * GIRTH_RATIO * girth * (.8 + .4 * h3);
-      center.xz += flat_ * (base_ + out_ * travel) + (column ? vec2(0.) : passAt(pass, u));
+      float down = column ? smoothstep(0., 1.2, t - up / 14.) : 0.;
+      center.xz += flat_ * (base_ + out_ * travel + down * spread * (.2 + .8 * j2)) + (column ? vec2(0.) : passAt(pass, u));
       center.y += (up + 9.8 / k) * travel - 9.8 / k * t + .1;
+      float falling = column ? step(0., t - up / 14.) * (1. - step(1.2, t - up / 14.)) : 0.;
       velocity = vec3(flat_.x * out_ * fade_, (up + 9.8 / k) * fade_ - 9.8 / k, flat_.y * out_ * fade_);
-      alpha = step(0., l) * step(delay, pass.w) * (1. - smoothstep(1.6 + 1.2 * h4, 2.6 + 1.6 * h4, t / max(rise, .5))) * smoothstep(-.3, .3, center.y);
+      velocity.xz += flat_ * falling * spread * (.2 + .8 * j2);
+      alpha = step(0., l) * step(delay, pass.w) * (1. - smoothstep(1.6 + 1.2 * h4, 2.6 + 1.6 * h4, t / max(rise, .5))) * smoothstep(-.3, .3, center.y) * (1. - .5 * down);
       radius *= 1. - .35 * smoothstep(.5, 2.5, t);
     }
   }

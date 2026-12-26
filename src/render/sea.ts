@@ -368,7 +368,7 @@ void main() {
   vec2 slope = realisticSlope(p, dist, footprint, sea);
   vec2 stirred;
   float froth, aerated;
-  splashSea(vWorld.xz, footprint, stirred, froth, aerated);
+  splashSea(vWorld.xz, footprint, dpdx, dpdy, sea.broad, stirred, froth, aerated);
   slope += stirred;
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
 #else
