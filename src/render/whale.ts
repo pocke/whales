@@ -544,6 +544,8 @@ export function createWhaleView(lighting: Lighting, style: StyleId, meshes: Whal
     const mesh = new THREE.Mesh(geometry, material);
     // 1 頭ごとに draw で調べるので、まとめた単位では省かない
     mesh.frustumCulled = false;
+    // 海面 (sea.ts の renderOrder) より先に描いて、体の向こうに隠れる海の画素の計算を深度テストで省く
+    mesh.renderOrder = -0.6;
     group.add(mesh);
     return { mesh, buffer, capacity };
   };
