@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { asFloats, runBakeJob } from './cloudBake';
-import { distanceVolume, shadowMap, skipMap } from './cloudMaps';
+import { baseMap, distanceVolume, shadowMap, skipMap } from './cloudMaps';
 import { addCloud, createCloudField, setCloudStrength } from './clouds';
 import { noiseData } from './noiseData';
 import { paperData } from './paper';
@@ -23,6 +23,7 @@ describe('a job run in the cloud worker', () => {
     const result = runBakeJob(structuredClone({ kind: 'volume' as const, field: edited(), x: 100, z: 200 }));
     expect(result[0]).toEqual(distanceVolume(edited(), 100, 200));
     expect(result[1]).toEqual(skipMap(edited(), 100, 200));
+    expect(result[2]).toEqual(baseMap(edited(), 100, 200));
   });
 
   it('bakes the shadow map', () => {

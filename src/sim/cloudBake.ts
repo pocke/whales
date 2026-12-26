@@ -1,4 +1,4 @@
-import { distanceVolume, shadowMap, skipMap } from './cloudMaps';
+import { baseMap, distanceVolume, shadowMap, skipMap } from './cloudMaps';
 import type { CloudField } from './clouds';
 import { noiseData } from './noiseData';
 import { paperData } from './paper';
@@ -28,7 +28,11 @@ export function runBakeJob(job: BakeJob): Uint8Array<ArrayBuffer>[] {
       return [near, far].flatMap(({ matrices, clouds, heights }) => [bytes(matrices), bytes(clouds), bytes(heights)]);
     }
     case 'volume':
-      return [distanceVolume(job.field, job.x, job.z), skipMap(job.field, job.x, job.z)];
+      return [
+        distanceVolume(job.field, job.x, job.z),
+        skipMap(job.field, job.x, job.z),
+        baseMap(job.field, job.x, job.z),
+      ];
     case 'shadow':
       return [shadowMap(job.field, job.x, job.z, job.size, job.texels)];
   }

@@ -1,6 +1,6 @@
 // 描画で使う、雲の配置を格子に焼いたデータ
 import { cloudsNear, placedPuff, PUFF_SQUASH, type CloudField } from './clouds';
-import { smoothstep } from './math';
+import { clamp, smoothstep } from './math';
 
 /** カメラから水平に start より遠い雲は薄れ、end で見えなくなる */
 export const CLOUD_FADE = { start: 9000, end: 11_500 };
@@ -99,6 +99,48 @@ export function skipMap(field: CloudField, centerX: number, centerZ: number): Ui
           const distance = Math.hypot((i + 0.5) * texel - x, (k + 0.5) * texel - z) - radius;
           const value = Math.max(0, Math.floor((distance / max) * 255));
           if (value < data[k * texels + i]!) data[k * texels + i] = value;
+        }
+      }
+    }
+  }
+  return data;
+}
+
+/** レイマーチングが読むノイズの繰り返しの周期 (m)。shape はずらす量の折り返しを兼ねるので、他はその約数にする */
+export const NOISE_PERIOD = { shape: 1280, puff: 640, detail: 256 };
+
+export const decodeBase = (byte: number) => (byte / 255) * (VOLUME.top - VOLUME.bottom) + VOLUME.bottom;
+
+/** 雲からこの距離 (m) までは、重なる雲のうち低い方の底を持つ */
+const BASE_OVERLAP = 350;
+/** 線形補間で、雲の端が底の無いテクセルと混ざらない幅 */
+const BASE_REACH = 600;
+
+/** 一番近い雲の、平らな底の高度。skipMap と同じ並びで、雲の無い所は VOLUME.bottom */
+export function baseMap(field: CloudField, centerX: number, centerZ: number): Uint8Array<ArrayBuffer> {
+  const { texels } = SKIP;
+  const texel = VOLUME.size / texels;
+  const left = centerX - VOLUME.size / 2;
+  const back = centerZ - VOLUME.size / 2;
+  const data = new Uint8Array(texels * texels);
+  const nearest = new Float32Array(texels * texels).fill(Infinity);
+  for (const { cloud, strength } of cloudsNear(field, centerX, centerZ, VOLUME_RADIUS)) {
+    const byte = Math.round(clamp((cloud.base - VOLUME.bottom) / (VOLUME.top - VOLUME.bottom), 0, 1) * 255);
+    for (const puff of cloud.puffs) {
+      const { x: px, z: pz, radius } = placedPuff(cloud, puff, strength);
+      const x = px - left;
+      const z = pz - back;
+      const extent = radius + BASE_REACH;
+      const i1 = Math.min(texels - 1, Math.ceil((x + extent) / texel));
+      const k1 = Math.min(texels - 1, Math.ceil((z + extent) / texel));
+      for (let k = Math.max(0, Math.floor((z - extent) / texel)); k <= k1; k++) {
+        for (let i = Math.max(0, Math.floor((x - extent) / texel)); i <= i1; i++) {
+          const distance = Math.max(BASE_OVERLAP, Math.hypot((i + 0.5) * texel - x, (k + 0.5) * texel - z) - radius);
+          const o = k * texels + i;
+          if (distance < nearest[o]! || (distance === nearest[o] && byte < data[o]!)) {
+            nearest[o] = distance;
+            data[o] = byte;
+          }
         }
       }
     }

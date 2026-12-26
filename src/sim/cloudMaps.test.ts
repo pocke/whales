@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addCloud, ADDED_CLOUD_TOP, CLOUD_SWELL, createCloudField } from './clouds';
-import { CLOUD_FADE, createRebuildCheck, decodeSkip, REBUILD_DISTANCE, SKIP, skipMap, distanceVolume, decodeDistance, shadowMap, SHADOW, snapShadowCenter, VOLUME } from './cloudMaps';
+import { baseMap, CLOUD_FADE, createRebuildCheck, decodeBase, decodeSkip, NOISE_PERIOD, REBUILD_DISTANCE, SKIP, skipMap, distanceVolume, decodeDistance, shadowMap, SHADOW, snapShadowCenter, VOLUME } from './cloudMaps';
 import { CEILING } from './flight';
 
 function single() {
@@ -76,6 +76,38 @@ describe('range of the maps', () => {
       expect(at(x, -500)).toBeGreaterThan(0);
       expect(at(x, -500)).toBeLessThanOrEqual(x - 1200 + VOLUME.size / SKIP.texels);
     }
+  });
+});
+
+describe('the periods of the noise read by the ray march', () => {
+  it('all divide the period at which the noise offset wraps, so no pattern jumps when it does', () => {
+    for (const period of Object.values(NOISE_PERIOD)) expect(NOISE_PERIOD.shape % period).toBe(0);
+  });
+});
+
+describe('the map of cloud bases', () => {
+  const read = (map: Uint8Array, x: number, z: number) =>
+    decodeBase(map[column(z, 0, VOLUME.size, SKIP.texels) * SKIP.texels + column(x, 0, VOLUME.size, SKIP.texels)]!);
+  const close = (value: number, base: number) => expect(Math.abs(value - base)).toBeLessThan(10);
+
+  it('holds the base of the cloud over each point and around it', () => {
+    const map = baseMap(single(), 0, 0);
+    close(read(map, 1000, -500), 900);
+    close(read(map, 1500, -500), 900);
+  });
+
+  it('keeps the lower base where clouds overlap', () => {
+    const field = single();
+    addCloud(field, { x: 1100, z: -500, base: 1500, puffs: [{ x: 0, y: 1600, z: 0, radius: 200 }] });
+    close(read(baseMap(field, 0, 0), 1000, -500), 900);
+  });
+
+  it('gives each cloud its own base', () => {
+    const field = single();
+    addCloud(field, { x: -3000, z: 2000, base: 1500, puffs: [{ x: 0, y: 1600, z: 0, radius: 200 }] });
+    const map = baseMap(field, 0, 0);
+    close(read(map, -3000, 2000), 1500);
+    close(read(map, 1000, -500), 900);
   });
 });
 
