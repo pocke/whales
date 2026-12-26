@@ -15,6 +15,7 @@ import {
   wake,
 } from './sleep';
 import { createWorld, REBASE_DISTANCE, stepSkies, type World } from './world';
+import { bodyPitch, NO_CONTROLS, stepWhale } from './flight';
 
 const run = (seconds: number, step: (dt: number) => void) => {
   for (let i = 0; i < Math.round(seconds * 30); i++) step(1 / 30);
@@ -238,5 +239,21 @@ describe('restingPose', () => {
     const range = Math.max(...heights) - Math.min(...heights);
     expect(range).toBeGreaterThan(0.01);
     expect(range).toBeLessThan(0.1);
+  });
+});
+
+describe('falling asleep in the middle of a leap', () => {
+  it('does not snap the head up', () => {
+    const world = createWorld();
+    const { whale } = world;
+    Object.assign(whale.position, { y: -25 });
+    whale.pitch = whale.targetPitch = 0.3;
+    whale.bodyLength = 30;
+    const sea = () => -200;
+    while (!whale.leap) stepWhale(whale, { turn: 0, climb: 1, throttle: 0 }, 1 / 60, sea);
+    stepWhale(whale, NO_CONTROLS, 1 / 60, sea);
+    const before = bodyPitch(whale);
+    restWorld(world, 'humpback', 30, sea, 1 / 60);
+    expect(Math.abs(bodyPitch(whale) - before)).toBeLessThan(0.06);
   });
 });

@@ -88,6 +88,8 @@ export function restWorld(
       ground = Math.max(ground, floor(x + Math.cos(angle) * radius, z + Math.sin(angle) * radius));
     }
   }
+  // 弧の上下の速さを残したまま弧を打ち切ると、体の傾きに足されて頭が跳ね上がる
+  if (whale.leap) whale.verticalSpeed = whale.speed * Math.sin(whale.pitch);
   const { y } = whale.position;
   const clear = ground + length * 0.6 + 8;
   // 海の中で眠ったら、海面へは出ない
