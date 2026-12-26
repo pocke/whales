@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { BIRDS, NEAR, type Wildlife } from '../sim/wildlife';
-import { clamp, smoothstep } from '../sim/math';
+import { smoothstep } from '../sim/math';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
-import { REALISTIC_FISH, REALISTIC_FRAGMENT, realisticBirdGeometry, realisticFishGeometry } from './realisticCreatures';
+import { REALISTIC_FRAGMENT, realisticBirdGeometry, realisticFishGeometry } from './realisticCreatures';
 import { RIFT_CLIP_PARS } from './riftClip';
 import { styleDefines, type StyleId } from './style';
 
-const FISH = 170;
+const FISH = 40;
 
 const lightingPars = /* glsl */ `
 ${COMMON}
@@ -88,8 +88,8 @@ in float iPhase, iShow;
 void main() {
   vec3 p = position;
   // 羽ばたきと滑空を繰り返す
-  float beating = smoothstep(-.3, .3, sin(time * (.55 + .4 * iPhase) + iPhase * 13.));
-  float rate = time * (7.5 + 3. * fract(iPhase * 7.)) + iPhase * 6.2832;
+  float beating = smoothstep(.1, .6, sin(time * (.4 + .2 * iPhase) + iPhase * 13.));
+  float rate = time * (3.4 + 1.2 * fract(iPhase * 7.)) + iPhase * 6.2832;
   float beat = sin(rate) * beating;
 #if STYLE == 3
   // 付け根から打ち下ろし、翼の先ほど遅れてしなる
@@ -98,31 +98,61 @@ void main() {
   p.y += .05 * beating * sin(rate + 2.);
   float glide = 1. - beating;
   // wing は付け根 (.18) から先までを 2.12 で割った値
-  float slope = (beat * .55 + .12 * glide + 2. * wing * (tipBeat * .75 + .2 * glide)) / 2.12 * step(.18, abs(position.z)) * sign(position.z);
+  // M の字の曲げの傾きも含める
+  float slope = (beat * .55 + .12 * glide + 2. * wing * (tipBeat * .75 + .2 * glide) + .9 - 2.3 * wing) / 2.12 * step(.18, abs(position.z)) * sign(position.z);
   vec3 n = normalize(normal - vec3(0., 0., normal.y * slope));
   vPart = part;
   vBird = 1.;
 #else
   p.y += wing * wing * (beat * 1.1 + .25 * (1. - beating));
 #endif
+  // 翼の幅を広げ、ゆっくり左右に傾けて、後ろからでも翼の形が見えるようにする
+  float winged = smoothstep(0., .1, wing);
+#if STYLE == 0
+  // 画面全体の処理が輪郭を取るので、細い翼は線につぶれる。太く大きく描く
+  p.x *= 1. + 2.6 * winged * (1. - .55 * wing);
+  p *= 1.4;
+#else
+  float chord = 1. + .9 * winged * (1. - .5 * wing);
+  p.x *= chord;
+#if STYLE == 3
+  n.x /= chord;
+#endif
+#endif
+  // 翼の形が M の字に見えるように、付け根は上げて先は下げる
+  p.y += winged * (.9 * wing - 1.15 * wing * wing);
+  // 頭を上げて、下から見上げる相手に翼の面を向ける
+  mat2 nose = mat2(.94, .34, -.34, .94);
+  p.xy = nose * p.xy;
+  float roll = sin(time * .45 + iPhase * 6.2832) * .45;
+  mat2 bank = mat2(cos(roll), sin(roll), -sin(roll), cos(roll));
+  p.yz = bank * p.yz;
   float c = cos(iPlace.w), s = sin(iPlace.w);
 #if STYLE == 3
+  n.xy = nose * n.xy;
+  n.yz = bank * n.yz;
   vNormal = vec3(n.x * c - n.z * s, n.y, n.x * s + n.z * c);
 #endif
   vec3 turned = vec3(p.x * c - p.z * s, p.y, p.x * s + p.z * c);
-  float far = max(1., distance(iPlace.xyz, cameraPosition) / 260.);
-  vec4 world = vec4(iPlace.xyz + turned * min(far, 2.4) * iShow, 1.);
+  // 追い越すときにカメラの目の前を通る鳥は、画面を覆わないように縮める
+  float range = distance(iPlace.xyz, cameraPosition);
+  float far = clamp(range / 48., 1., 2.6) * smoothstep(5., 18., range);
+  vec4 world = vec4(iPlace.xyz + turned * far * iShow, 1.);
   vWorld = world.xyz;
 #if STYLE == 0
-  // 白い体に黒い翼の先。遠くでは空に沈まないように暗い色を広げる
-  vec3 body = vec3(.98, .97, .93), dark = vec3(.16, .2, .35);
+  // 白は雲と淡い遠景に埋もれるので、絵本の鳥は赤い体に紺の翼の先にする
+  vec3 body = vec3(.86, .16, .1), dark = vec3(.1, .08, .26);
   vColor = wing > .55 ? dark : body;
 #elif STYLE == 1
-  vec3 body = vec3(.95, .93, .88), dark = vec3(.85, .33, .22);
-  vColor = wing > .55 ? dark : body;
+  vec3 body = vec3(.95, .93, .88), dark = vec3(.62, .13, .1);
+  vColor = wing > .3 ? dark : body;
 #elif STYLE == 2
-  vec3 body = vec3(.62, .66, .76), dark = vec3(.17, .2, .34);
-  vColor = mix(body, dark, smoothstep(.2, .8, wing));
+  vec3 body = vec3(.62, .66, .76), dark = vec3(.08, .1, .24);
+  // 夜空は濃紺なので、夜は月明かりより明るく塗る
+  float night = 1. - smoothstep(.25, .6, dot(sunColor * .7 + ambientColor, vec3(1. / 3.)));
+  body = mix(body, vec3(2.4), night);
+  dark = mix(dark, vec3(1.9, 2., 2.3), night);
+  vColor = mix(body, dark, smoothstep(.1, .45, wing));
 #else
   // 色は画素ごとに塗る。遠くの鳥は vSharp の分だけ霞を弱める
   vColor = vec3(0.);
@@ -149,30 +179,32 @@ uniform float shows[2];
 uniform vec4 whales[${NEAR}];
 uniform vec2 axes[${NEAR}];
 in float iFish, iSchool;
+#if STYLE != 3
+/** 目の白目は 1、瞳は 2 */
+in float mark;
+#endif
 
 /** 番号の魚が時刻 t にいる、群れの中心からの位置 */
 vec3 swim(vec4 h, int school, float t) {
   float radius = schools[school].w, heading = headings[school].x;
-#if STYLE == 3
-  // 小さい魚は、詰めないと群れに見えない
-  radius *= mix(.7, .95, headings[school].y);
-#endif
   // 球の渦、輪、帯の 3 つの形を順に移る
-  float phase = mod(t / 11. + float(school) * 1.4, 3.);
+  float phase = mod(t / 18. + float(school) * 1.4, 3.);
   float step1 = smoothstep(.7, 1., fract(phase));
   int now = int(phase), next = (now + 1) % 3;
   vec3 shapes[3];
-  float a = h.x * 6.2832 + t * (.55 + .25 * h.y);
+  float a = h.x * 6.2832 + t * (.25 + .1 * h.y);
   float spread = .3 + .7 * sqrt(h.z);
   shapes[0] = vec3(cos(a) * spread, (h.w - .5) * .9 * sqrt(1. - spread * spread * .7), sin(a) * spread) * radius;
-  shapes[1] = vec3(cos(a) * (1.1 + .25 * h.z), sin(a * 2. + t) * .18 + (h.w - .5) * .25, sin(a) * (1.1 + .25 * h.z)) * radius;
-  float along = sin(h.x * 6.2832 + t * .45) * 1.9;
-  vec3 ribbon = vec3(along, sin(along * 2.2 - t * 1.4) * .35 + (h.w - .5) * .3, sin(along * 1.3 - t) * .45 + (h.z - .5) * .35) * radius;
+  // カメラは後ろから見るので、前後に長い輪だと魚の尾ばかりが映る
+  vec3 loop = vec3(sin(a) * .6, sin(a * 2. + t * .5) * .18 + (h.w - .5) * .5, cos(a) * 1.1) * (.8 + .35 * h.z) * radius;
+  float along = sin(h.x * 6.2832 + t * .2) * 1.9;
+  vec3 ribbon = vec3(along, sin(along * 2.2 - t * .6) * .35 + (h.w - .5) * .3, sin(along * 1.3 - t * .45) * .45 + (h.z - .5) * .35) * radius;
   float c = cos(heading), s = sin(heading);
+  shapes[1] = vec3(loop.x * c - loop.z * s, loop.y, loop.x * s + loop.z * c);
   shapes[2] = vec3(ribbon.x * c - ribbon.z * s, ribbon.y, ribbon.x * s + ribbon.z * c);
   vec3 p = mix(shapes[now], shapes[next], step1);
-  // クジラに付いている間は輪になって、体を通り抜けない
-  return mix(p, shapes[1], headings[school].y) + .25 * sin(vec3(1.3, 1.7, 1.1) * t + h.wxy * 30.);
+  // 球や帯のままだと、クジラの近くで体を通り抜ける
+  return mix(p, shapes[1], headings[school].y) + .25 * sin(vec3(.7, .9, .6) * t + h.wxy * 30.);
 }
 
 void main() {
@@ -180,7 +212,7 @@ void main() {
   vec4 h = vec4(hash2(ivec2(fish, school)), hash2(ivec2(fish + 331, school)), hash2(ivec2(fish + 661, school)), hash2(ivec2(fish + 997, school)));
   vec3 here = swim(h, school, time);
   vec3 travel = vec3(headings[school].z, 0., headings[school].w);
-  vec3 forward = normalize(swim(h, school, time + .12) - here + travel * .12 + vec3(1e-5, 0., 0.));
+  vec3 forward = normalize(swim(h, school, time + .12) - here + travel * .12 * (1. - .9 * headings[school].y) + vec3(1e-5, 0., 0.));
   vec3 side = normalize(cross(forward, vec3(0., 1., 0.)) + vec3(0., 0., 1e-4));
   vec3 up = cross(side, forward);
   vec3 center = schools[school].xyz + here;
@@ -195,44 +227,46 @@ void main() {
     center += off / max(gap, 1e-3) * room * exp(-gap * gap / (room * room));
   }
   vec3 p = position;
+  float away = distance(center, cameraPosition);
+  float size = (2.1 + .8 * h.w) * clamp(away / 30., 1., 2.2) * smoothstep(3., 12., away) * shows[school];
 #if STYLE == 3
-  float wave = time * (13. + 4. * h.y) + h.y * 6.2832 + p.x * 6.;
+  float wave = time * (6. + 2. * h.y) + h.y * 6.2832 + p.x * 6.;
   float reach = .5 - p.x;
   p.z += sin(wave) * .11 * reach * reach;
   float slope = .11 * (6. * cos(wave) * reach * reach - 2. * sin(wave) * reach);
   vec3 n = normalize(normal - vec3(normal.z * slope, 0., 0.));
   // 光る帯が通る間は体を傾けて、脇腹の銀色を返す
-  float roll = sin(time * 1.7 + h.x * 40.) * .3 + pow(max(sin(dot(here, vec3(.33, .21, .27)) - time * 2.4), 0.), 6.) * .9;
+  float roll = sin(time * 1.7 + h.x * 40.) * .3 + pow(max(sin(dot(here, vec3(.33, .21, .27)) - time * 1.2), 0.), 6.) * .9;
   n.yz = mat2(cos(roll), sin(roll), -sin(roll), cos(roll)) * n.yz;
   p.yz = mat2(cos(roll), sin(roll), -sin(roll), cos(roll)) * p.yz;
-  vNormal = forward * n.x + up * n.y + side * n.z;
+  // 背丈を引き伸ばすぶん、法線の上下は縮める
+  vNormal = forward * n.x + up * n.y / 1.45 + side * n.z;
   vPart = part;
   vBird = 0.;
-  float far = clamp(distance(center, cameraPosition) / 70., 1., 1.8);
-  float size = (.32 + .28 * h.w) * far * smoothstep(3., 9., distance(center, cameraPosition)) * shows[school];
 #else
   // 尾を振る
-  p.z += sin(time * 11. + h.y * 6.2832 + p.x * 4.) * .14 * max(-p.x, 0.);
-  float far = clamp(distance(center, cameraPosition) / 90., 1., 2.6);
-  // カメラの目の前を通る魚は、大きな白い面になるので縮める
-  float size = (.8 + .5 * h.w) * far * smoothstep(3., 12., distance(center, cameraPosition)) * shows[school];
+  p.z += sin(time * 5. + h.y * 6.2832 + p.x * 4.) * .14 * max(-p.x, 0.);
 #endif
-  vec4 world = vec4(center + (forward * p.x + up * p.y + side * p.z) * size, 1.);
+  vec4 world = vec4(center + (forward * p.x + up * p.y * (STYLE == 3 ? 1.45 : 1.25) + side * p.z) * size, 1.);
   vWorld = world.xyz;
   bool above = position.y > .02, warm = school == 1;
+  // 空と海のどちらの前でも浮くように、暖かい色にする
 #if STYLE == 0
-  vColor = warm ? (above ? vec3(1., .42, .25) : vec3(1., .82, .35)) : (above ? vec3(.1, .45, .8) : vec3(.55, .9, .9));
-  if (position.x < -.3) vColor = warm ? vec3(1., .65, .7) : vec3(.15, .25, .6);
+  vColor = warm ? (above ? vec3(.92, .2, .12) : vec3(1., .62, .2)) : (above ? vec3(.95, .55, .02) : vec3(1., .88, .25));
+  if (position.x < -.3) vColor = warm ? vec3(.7, .08, .2) : vec3(.9, .3, .05);
 #elif STYLE == 1
-  vColor = warm ? (above ? vec3(.9, .3, .35) : vec3(.98, .7, .4)) : (above ? vec3(.08, .5, .5) : vec3(.5, .85, .7));
+  vColor = warm ? (above ? vec3(.85, .16, .24) : vec3(.98, .55, .35)) : (above ? vec3(.95, .45, .04) : vec3(1., .8, .3));
 #elif STYLE == 2
-  vColor = warm ? (above ? vec3(.72, .34, .32) : vec3(.9, .66, .42)) : (above ? vec3(.2, .34, .58) : vec3(.48, .68, .72));
+  vColor = warm ? (above ? vec3(.68, .16, .16) : vec3(.9, .5, .34)) : (above ? vec3(.78, .38, .05) : vec3(.94, .72, .26));
 #else
   vColor = warm ? vec3(.05, .17, .11) : vec3(.025, .13, .19);
 #endif
+#if STYLE != 3
+  if (mark > .5) vColor = mark > 1.5 ? vec3(.02) : vec3(.97);
+#endif
   // 光る帯が群れを横切る
   vSharp = 0.;
-  vGlint = pow(max(sin(dot(here, vec3(.33, .21, .27)) - time * 2.4 + h.x * .9), 0.), 24.);
+  vGlint = pow(max(sin(dot(here, vec3(.33, .21, .27)) - time * 1.2 + h.x * .9), 0.), 24.) * (STYLE == 3 ? 1. : .35);
   gl_Position = projectionMatrix * viewMatrix * world;
   #include <logdepthbuf_vertex>
 }`;
@@ -280,29 +314,50 @@ function birdGeometry() {
   return geometry;
 }
 
-/** +x が前。紡錘形の胴と、二又の尾びれ */
+/** +x が前。紡錘形の胴と、二又の尾びれと、両側の目 */
 function fishGeometry() {
   const nose = [0.5, 0, 0];
   const root = [-0.3, 0, 0];
-  const ring = [
-    [0.1, 0.17, 0],
-    [0.1, 0, 0.08],
-    [0.1, -0.15, 0],
-    [0.1, 0, -0.08],
+  // 胴は前と後ろの 2 つの輪で丸くする
+  const ring = (x: number, height: number, width: number) => [
+    [x, height, 0],
+    [x, 0, width],
+    [x, -height * 0.9, 0],
+    [x, 0, -width],
   ];
-  const body = ring.flatMap((a, i) => {
-    const b = ring[(i + 1) % 4];
+  const front = ring(0.28, 0.16, 0.075);
+  const back = ring(-0.06, 0.18, 0.085);
+  const body = front.flatMap((a, i) => {
+    const j = (i + 1) % 4;
     return [
-      [nose, a, b],
-      [root, b, a],
+      [nose, a, front[j]],
+      [a, back[i], front[j]],
+      [front[j], back[i], back[j]],
+      [root, back[j], back[i]],
     ];
   });
   const fin = [
-    [root, [-0.55, 0.2, 0], [-0.42, 0, 0]],
-    [root, [-0.42, 0, 0], [-0.55, -0.2, 0]],
+    [root, [-0.62, 0.28, 0], [-0.44, 0, 0]],
+    [root, [-0.44, 0, 0], [-0.62, -0.28, 0]],
   ];
+  const diamond = (x: number, y: number, z: number, r: number) => {
+    const [front, top, back, bottom] = [[x + r, y, z], [x, y + r, z], [x - r, y, z], [x, y - r, z]];
+    return [
+      [front, top, back],
+      [front, back, bottom],
+    ];
+  };
+  const sides = [-1, 1];
+  const white = sides.flatMap((side) => diamond(0.29, 0.025, side * 0.062, 0.065));
+  const pupil = sides.flatMap((side) => diamond(0.305, 0.025, side * 0.066, 0.034));
+  const triangles = [...body, ...fin, ...white, ...pupil];
+  const marks = triangles.flatMap((_, i) => {
+    const mark = i < body.length + fin.length ? 0 : i < body.length + fin.length + white.length ? 1 : 2;
+    return [mark, mark, mark];
+  });
   const geometry = new THREE.InstancedBufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute([...body, ...fin].flat(2), 3));
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(triangles.flat(2), 3));
+  geometry.setAttribute('mark', new THREE.Float32BufferAttribute(marks, 1));
   return geometry;
 }
 
@@ -317,7 +372,6 @@ export function createWildlifeView(lighting: Lighting, style: StyleId, wildlife:
     });
 
   const realistic = style === 'realistic';
-  const perSchool = realistic ? REALISTIC_FISH : FISH;
   const count = wildlife.flocks.length * BIRDS;
   const birds = realistic ? realisticBirdGeometry() : birdGeometry();
   const places = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4).setUsage(THREE.DynamicDrawUsage);
@@ -331,7 +385,7 @@ export function createWildlifeView(lighting: Lighting, style: StyleId, wildlife:
   const birdMesh = new THREE.Mesh(birds, material(birdVertex, { time: birdTime }));
 
   const fish = realistic ? realisticFishGeometry() : fishGeometry();
-  const total = wildlife.schools.length * perSchool;
+  const total = wildlife.schools.length * FISH;
   const schoolCount = wildlife.schools.length;
   fish.setAttribute('iFish', new THREE.InstancedBufferAttribute(Float32Array.from({ length: total }, (_, i) => Math.floor(i / schoolCount)), 1));
   fish.setAttribute('iSchool', new THREE.InstancedBufferAttribute(Float32Array.from({ length: total }, (_, i) => i % schoolCount), 1));
@@ -359,11 +413,7 @@ export function createWildlifeView(lighting: Lighting, style: StyleId, wildlife:
         target.frustumCulled = false;
         return target;
       }),
-    /** eye は origin からの相対座標 */
-    draw(origin: { x: number; z: number }, time: number, eye: { x: number; y: number; z: number }) {
-      // 写実の魚は頂点が多く、どの群れも遠いときは 1 匹が数画素なので、数を間引く
-      const nearest = Math.min(...wildlife.schools.map((s) => Math.hypot(s.x - origin.x - eye.x, s.y - eye.y, s.z - origin.z - eye.z)));
-      fish.instanceCount = realistic ? Math.round(total * clamp(1 - (nearest - 60) / 200, 0.35, 1)) : total;
+    draw(origin: { x: number; z: number }, time: number) {
       // 世界を置くまでは原点に重なっているので描かない
       object.visible = wildlife.placed;
       birdTime.value = fishUniforms.time.value = time;

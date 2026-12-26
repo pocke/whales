@@ -18,7 +18,10 @@ export default defineConfig({
     // 裂け目の演出のように時間で進むものを、描画の遅さに引きずられずに実時間で進める
     storageState: {
       cookies: [],
-      origins: [{ origin: new URL(url).origin, localStorage: [{ name: 'whales.debug.drawInterval', value: process.env.DRAW_INTERVAL ?? (gpu ? '0' : '2000') }] }],
+      origins: [{ origin: new URL(url).origin, localStorage: [
+        { name: 'whales.debug.drawInterval', value: process.env.DRAW_INTERVAL ?? (gpu ? '0' : '2000') },
+        { name: 'whales.debug.shaderCheck', value: '1' },
+      ] }],
     },
     viewport: { width: 640, height: 360 },
     // ヘッドレスの Chromium は、WSL2 では GPU を使えずに CPU で描く

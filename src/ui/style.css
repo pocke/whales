@@ -111,6 +111,11 @@ select:focus-visible {
   max-width: 26rem;
 }
 
+#menu .panel {
+  max-width: min(30.5rem, calc(100% - 2.5rem));
+  box-sizing: border-box;
+}
+
 h1::after,
 h2::after {
   content: '';
@@ -353,6 +358,10 @@ body[data-input='touch'] #hud {
 
   .panel {
     padding: 1.2rem 1.4rem;
+  }
+
+  #menu {
+    padding-block: calc(3rem + env(safe-area-inset-top)) calc(3rem + env(safe-area-inset-bottom));
   }
 }
 
@@ -657,6 +666,14 @@ body.auto-quiet[data-screen='playing'] :is(#hud, #play-buttons, #play-buttons *,
 .setting.choice button {
   padding: 0.4rem 0.8rem;
   font-size: 0.9rem;
+}
+
+#title .setting {
+  margin-bottom: 0.6rem;
+}
+
+#title .setting button {
+  min-height: 44px;
 }
 
 .sleep-length {
