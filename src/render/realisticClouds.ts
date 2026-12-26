@@ -165,6 +165,8 @@ void main() {
   float m = dot(rd, sunDir);
   float phase = mix(.55 + .45 * pow(max(m, 0.), 6.) * 2.2, 1., .3);
   float t = t0 + noise * 30.;
+  // カメラが雲の中にあるほど 1。境目で画が切り替わらないように、距離で連続に変える
+  float within = smoothstep(40., -40., surface(ro));
   for (int i = 0; i < 128; i++) {
     if (t >= t1 || T < .03) break;
     vec3 p = ro + rd * t;
@@ -215,6 +217,9 @@ void main() {
       vec3 light = sunColor * (scattered * powder + rim) * mix(.75, 1., height)
         + ambientColor * vec3(.9, .96, 1.1) * mix(.6, 1.05, height);
       light *= mix(.72, 1.12, smoothstep(-45., 40., bump));
+      // 雲の中は四方からの散乱で明るい。外から見た陰の色にすると、曇りの夜のように沈む
+      vec3 inner = (sunColor * .6 + ambientColor * vec3(.95, .98, 1.03)) * mix(.86, 1., exp(-depth * .006));
+      light = mix(light, inner, within * (1. - smoothstep(150., 450., t)));
       float e = exp(-dense * step * .04);
       float w = T * (1. - e);
       sum += w * light * .62;
