@@ -185,10 +185,10 @@ void main() {
     if (fade > 0.) {
       vec2 at = (p.xz - volumeCorner) / ${VOLUME.size}.;
       base = textureLod(cloudBaseMap, at, 0.).r * ${VOLUME.top - VOLUME.bottom}. + ${VOLUME.bottom}.;
-      bulk = textureLod(bulkMap, vec3(at.x, (p.y - ${VOLUME.bottom}.) / ${VOLUME.top - VOLUME.bottom}., at.y), 0.).r;
       h = p.y - base;
       // 底より下は密度が 0 になるので、ノイズを読まない
       if (h > -10.) {
+        bulk = textureLod(bulkMap, vec3(at.x, (p.y - ${VOLUME.bottom}.) / ${VOLUME.top - VOLUME.bottom}., at.y), 0.).r;
         bump = puffs(p, h, step) * bulk;
         dense = density(p, sd, h, bulk, bump, step, step * smoothstep(3000., 8000., t)) * fade;
       }
