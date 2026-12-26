@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CLOUD_TOP } from './clouds';
-import { createClock, stepClock } from './time';
+import { summonAurora } from './nightSky';
+import { createClock, setHour, stepClock } from './time';
 import {
   COMPANIONS,
   createSleep,
@@ -13,7 +14,8 @@ import {
   stepSleep,
   wake,
 } from './sleep';
-import { createWorld, REBASE_DISTANCE } from './world';
+import { createWorld, REBASE_DISTANCE, stepSkies, type World } from './world';
+import { bodyPitch, NO_CONTROLS, stepWhale } from './flight';
 
 const run = (seconds: number, step: (dt: number) => void) => {
   for (let i = 0; i < Math.round(seconds * 30); i++) step(1 / 30);
@@ -40,13 +42,23 @@ describe('sleep', () => {
     expect(sleepWeight(state.sleep)).toBe(0);
   });
 
-  it('keeps the hour reached when woken halfway', () => {
+  it.each([0, 0.3, SLEEP_SECONDS / 2, SLEEP_SECONDS - 1])('hurries to the hour chosen when woken after %f seconds', (seconds) => {
     const state = night();
-    run(SLEEP_SECONDS / 2, step(state));
-    const { hour } = state.clock;
+    run(seconds, step(state));
     wake(state.sleep, state.clock);
-    run(5, step(state));
-    expect(state.clock.hour).toBeCloseTo(hour, 6);
+    run(3, step(state));
+    expect(state.clock.hour).toBeCloseTo(6, 6);
+    expect(state.sleep.phase).toBe('awake');
+  });
+
+  it('is not awake before the hour chosen', () => {
+    const state = night();
+    run(0.3, step(state));
+    wake(state.sleep, state.clock);
+    run(3, (dt) => {
+      step(state)(dt);
+      if (state.sleep.phase === 'awake') expect(state.clock.hour).toBeCloseTo(6, 6);
+    });
     expect(state.sleep.phase).toBe('awake');
   });
 
@@ -70,6 +82,39 @@ describe('sleep', () => {
     expect(hoursUntil(22, 6)).toBe(8);
     expect(hoursUntil(5, 6)).toBe(1);
     expect(hoursUntil(6, 6)).toBe(24);
+  });
+});
+
+describe('a night through to the waking', () => {
+  const sleepThrough = (world: World, hours: number, pressed: number) => {
+    const sleep = createSleep();
+    startSleep(sleep, world.clock, hours);
+    for (let i = 0; i < 20 * 30 && sleep.phase !== 'awake'; i++) {
+      if (i / 30 >= pressed) wake(sleep, world.clock);
+      restWorld(world, 'humpback', 14, () => 0, 1 / 30, sleep.phase === 'waking');
+      stepSleep(sleep, world.clock, 1 / 30);
+    }
+    expect(sleep.phase).toBe('awake');
+  };
+
+  it.each([1, 6, Infinity])('gets up at the hour chosen however fast the time goes, pressed after %f seconds', (pressed) => {
+    const world = createWorld();
+    setHour(world.clock, 20);
+    world.clock.speed = 20;
+    sleepThrough(world, 8, pressed);
+    expect(world.clock.hour).toBeCloseTo(4, 1);
+  });
+
+  it('leaves no aurora in the morning when woken early', () => {
+    const world = createWorld();
+    setHour(world.clock, 22);
+    world.weather.override = 'clear';
+    summonAurora(world.sky, { x: 1, z: 0 }, 1);
+    for (let i = 0; i < 300; i++) stepSkies(world, 1 / 30, () => 0);
+    expect(world.sky.aurora).toBeGreaterThan(0.5);
+    sleepThrough(world, 10, 1);
+    expect(world.clock.hour).toBeCloseTo(8, 1);
+    expect(world.sky.aurora).toBeLessThan(0.01);
   });
 });
 
@@ -146,8 +191,32 @@ describe('restWorld', () => {
   it('lets go of a dash it fell asleep in', () => {
     const world = createWorld();
     world.whale.dash = 1;
+    Object.assign(world.whale.kick, { amount: 1, brace: 1, left: 2, power: 1, held: true });
+    restWorld(world, 'humpback', 14, () => 0, 1 / 60);
+    expect(world.whale.kick.amount).toBeGreaterThan(0.9);
+    expect(world.whale.kick.brace).toBeGreaterThan(0.9);
     run(5, (dt) => restWorld(world, 'humpback', 14, () => 0, dt));
     expect(world.whale.dash).toBeLessThan(0.01);
+    expect(world.whale.kick.amount).toBeLessThan(0.01);
+    expect(world.whale.kick.brace).toBeLessThan(0.01);
+  });
+
+  it('slows a kicking tail down gradually', () => {
+    const world = createWorld();
+    const { whale } = world;
+    const advance = (step: () => void) => {
+      const from = whale.swimPhase;
+      step();
+      return whale.swimPhase - from;
+    };
+    const dash = () => stepWhale(whale, { ...NO_CONTROLS, dash: 1 }, 1 / 60, () => -100);
+    for (let i = 0; i < 30; i++) dash();
+    let previous = advance(dash);
+    for (let i = 0; i < 120; i++) {
+      const next = advance(() => restWorld(world, 'humpback', 14, () => -100, 1 / 60));
+      expect(Math.abs(next - previous)).toBeLessThan(0.15);
+      previous = next;
+    }
   });
 
   it('beats the tail on as it was', () => {
@@ -194,5 +263,32 @@ describe('restingPose', () => {
     const range = Math.max(...heights) - Math.min(...heights);
     expect(range).toBeGreaterThan(0.01);
     expect(range).toBeLessThan(0.1);
+  });
+});
+
+describe('falling asleep in the middle of a leap', () => {
+  const cases = [
+    { length: 30, pitch: 0.3, dash: 0, frames: 1 },
+    { length: 14, pitch: 0.7, dash: 0, frames: 1 },
+    { length: 14, pitch: 0.7, dash: 0, frames: 150 },
+    { length: 4.5, pitch: 1, dash: 1, frames: 1 },
+    { length: 30, pitch: 1, dash: 1, frames: 200 },
+  ];
+
+  it.each(cases)('snaps neither the head nor the rise and fall ($length m, pitch $pitch, dash $dash, frame $frames)', (at) => {
+    const world = createWorld();
+    const { whale } = world;
+    const sea = () => -200;
+    whale.position.y = -40;
+    whale.pitch = whale.targetPitch = at.pitch;
+    whale.bodyLength = at.length;
+    while (!whale.leap) stepWhale(whale, { turn: 0, climb: 1, throttle: 0, dash: at.dash }, 1 / 60, sea);
+    for (let i = 0; i < at.frames; i++) stepWhale(whale, { ...NO_CONTROLS, dash: at.dash }, 1 / 60, sea);
+    expect(whale.leap).not.toBeNull();
+    const before = bodyPitch(whale);
+    const { verticalSpeed } = whale;
+    restWorld(world, 'humpback', at.length, sea, 1 / 60);
+    expect(Math.abs(bodyPitch(whale) - before)).toBeLessThan(0.06);
+    expect(Math.abs(whale.verticalSpeed - verticalSpeed)).toBeLessThan(2);
   });
 });

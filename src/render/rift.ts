@@ -243,7 +243,7 @@ export const punching = (root: THREE.Object3D, draw: () => void) =>
 const WARM_SLICE = 8;
 
 /** 裂け目の窓と縁。裂け目が開いている間の描画を受け持つ */
-export function createRiftPortal(reversedDepth: boolean) {
+export function createRiftPortal(reversedDepth: boolean, samples: () => number = () => 4) {
   const halfSize = { value: new THREE.Vector2() };
   const time = { value: 0 };
   const near = reversedDepth ? 1 : -1;
@@ -252,11 +252,19 @@ export function createRiftPortal(reversedDepth: boolean) {
   const createBuffer = () =>
     new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType,
-      samples: 4,
+      samples: samples(),
       resolveDepthBuffer: false,
       depthTexture: new THREE.DepthTexture(1, 1, THREE.FloatType),
     });
   const behind = createBuffer();
+  /** 本体の描画先のサンプル数は、品質の段で変わる */
+  function matched() {
+    if (behind.samples !== samples()) {
+      behind.samples = samples();
+      behind.dispose();
+    }
+    return behind;
+  }
 
   // 手前の画風: 窓の色を透明にして、面の深度を書く。面より奥の物は深度テストで落ちる
   const punch = new THREE.Mesh(
@@ -331,7 +339,7 @@ export function createRiftPortal(reversedDepth: boolean) {
   function pass(current: RiftSide, next: RiftSide): RiftPass {
     return {
       next,
-      buffer: behind,
+      buffer: matched(),
       drawNext(webgl, camera) {
         // 裂け目を越えた体は窓の外からも見えるので、窓の外を塞ぐ前に描いて色を残す
         webgl.setClearAlpha(0);
@@ -406,7 +414,7 @@ export function createRiftPortal(reversedDepth: boolean) {
         // 写実の雲は合成する大きさのバッファを持つので、合成まで画面の大きさで 1 回通す
         const { drawNext, drawCurrent } = pass(current, next);
         webgl.getDrawingBufferSize(size);
-        behind.setSize(size.x, size.y);
+        matched().setSize(size.x, size.y);
         behind.resolveDepthBuffer = next.composite !== undefined;
         webgl.setRenderTarget(behind);
         drawNext(webgl, camera, behind);

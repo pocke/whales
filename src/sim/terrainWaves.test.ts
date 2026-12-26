@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { crestHeight, PATTERN_PERIOD, setSwell, swellFor, waveHeight } from './terrainWaves';
+import { crestHeight, PATTERN_PERIOD, setSwell, swellFor, waveHeight, lensPhase, SWELLS, wavePhase } from './terrainWaves';
 
 describe('wave height', () => {
   it('repeats every pattern period, so the GPU can use wrapped coordinates', () => {
@@ -46,5 +46,20 @@ describe('the highest crest', () => {
       setSwell(gain);
       for (let i = 0; i < 3000; i++) expect(Math.abs(waveHeight(i * 1.7, i * 2.9, i * 0.31))).toBeLessThanOrEqual(crestHeight());
     }
+  });
+});
+
+describe('lensPhase', () => {
+  it('matches the swell of the sea surface seen from the moved origin', () => {
+    const wave = SWELLS[0];
+    const time = 41.5;
+    const origin = { x: -9 * 1024, z: 21 * 1024 };
+    const x = 13.25;
+    const z = -7.5;
+    const turns = (wave.kx * (origin.x + x) + wave.kz * (origin.z + z)) / PATTERN_PERIOD;
+    const onSurface = turns * Math.PI * 2 + wavePhase(wave.speed, time);
+    const underwater = ((wave.kx * x + wave.kz * z) / PATTERN_PERIOD) * Math.PI * 2 + lensPhase(wave, time, origin);
+    expect(Math.sin(underwater)).toBeCloseTo(Math.sin(onSurface), 9);
+    expect(Math.cos(underwater)).toBeCloseTo(Math.cos(onSurface), 9);
   });
 });

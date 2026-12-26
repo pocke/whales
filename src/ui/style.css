@@ -215,6 +215,41 @@ body[data-input='touch'] {
   background: var(--paper);
 }
 
+#style-menu {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  width: max-content;
+  margin: 0;
+  padding: 0.6rem;
+  border-radius: 1.4rem;
+  /* 下の操作の案内が透けると、項目と重なって読みにくい */
+  background: #fdf9ee;
+}
+
+#style-menu button {
+  padding: 0.35rem 1.2rem;
+  font-size: 0.9rem;
+}
+
+#play-buttons button[data-preparing] {
+  animation: preparing 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes preparing {
+  to {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #play-buttons button[data-preparing] {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
 #play-buttons svg {
   width: 1.5rem;
   height: 1.5rem;
@@ -225,7 +260,7 @@ body[data-input='touch'] {
   stroke-linejoin: round;
 }
 
-body[data-input='desktop'] #toolbar > :not(#open-menu, #open-photo, #open-sleep, #auto),
+body[data-input='desktop'] #toolbar > :not(#open-menu, #open-photo, #open-sleep, #auto, #open-style),
 body[data-input='desktop'] #toolbar svg,
 body[data-input='desktop'] .pad,
 body[data-input='touch'] #toolbar span {
@@ -360,7 +395,8 @@ body[data-input='touch'] #hud {
     padding: 1.2rem 1.4rem;
   }
 
-  #menu {
+  #menu,
+  #settings {
     padding-block: calc(3rem + env(safe-area-inset-top)) calc(3rem + env(safe-area-inset-bottom));
   }
 }
@@ -647,7 +683,7 @@ body[data-auto='on'][data-screen='playing'] #auto-notice {
   transition: opacity 1s;
 }
 
-body.auto-quiet[data-screen='playing'] :is(#hud, #play-buttons, #play-buttons *, #auto-notice) {
+body.auto-quiet[data-screen='playing']:not(:has(#style-menu:not([hidden]))) :is(#hud, #play-buttons, #play-buttons *, #auto-notice) {
   opacity: 0;
   pointer-events: none;
 }

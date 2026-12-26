@@ -1,4 +1,4 @@
-import { clamp, smoothstep } from './math';
+import { clamp } from './math';
 
 /** 1 日の長さ (実時間の秒) */
 export const DAY_SECONDS = 1200;
@@ -11,6 +11,8 @@ export interface Skip {
   hours: number;
   duration: number;
   elapsed: number;
+  /** 始まりの速さ。全体を一定の速さで進むときを 1 とする */
+  pace: number;
 }
 
 export interface Clock {
@@ -43,7 +45,21 @@ export function setSpeed(clock: Clock, speed: number): void {
 
 /** hours 時間ぶんを duration 秒かけて早送りする。時間が止まっていても進む */
 export function skipHours(clock: Clock, hours: number, duration = 4): void {
-  clock.skip = { from: clock.hour, hours, duration: Math.max(duration, 1e-3), elapsed: 0 };
+  clock.skip = { from: clock.hour, hours, duration: Math.max(duration, 1e-3), elapsed: 0, pace: 0 };
+}
+
+/** 始まりの速さが pace、終わりの速さが 0 の、0 から 1 までの曲線 */
+const progress = (u: number, pace: number) => u * u * (3 - 2 * u) + pace * u * (1 - u) ** 2;
+const progressSpeed = (u: number, pace: number) => 6 * u * (1 - u) + pace * (1 - u) * (1 - 3 * u);
+
+/** 早送りの残りを seconds 秒に縮める。速さは今の速さから続ける */
+export function hurrySkip(clock: Clock, seconds: number): void {
+  const { skip } = clock;
+  if (!skip || skip.duration - skip.elapsed <= seconds) return;
+  const at = skip.elapsed / skip.duration;
+  const left = 1 - progress(at, skip.pace);
+  const speed = progressSpeed(at, skip.pace) / skip.duration;
+  clock.skip = { from: clock.hour, hours: skip.hours * left, duration: seconds, elapsed: 0, pace: (speed * seconds) / left };
 }
 
 export function stepClock(clock: Clock, dt: number): void {
@@ -54,12 +70,11 @@ export function stepClock(clock: Clock, dt: number): void {
     clock.weatherSeconds += dt * Math.max(1, clock.speed);
     return;
   }
-  const progress = (seconds: number) => smoothstep(seconds / skip.duration);
-  const before = progress(skip.elapsed);
+  const before = progress(skip.elapsed / skip.duration, skip.pace);
   skip.elapsed = clamp(skip.elapsed + dt, 0, skip.duration);
   // 浮動小数点の誤差で終わりが 1 フレーム遅れないようにする
   const done = skip.duration - skip.elapsed < 1e-9;
-  const after = done ? 1 : progress(skip.elapsed);
+  const after = done ? 1 : progress(skip.elapsed / skip.duration, skip.pace);
   clock.hour = wrapHour(skip.from + skip.hours * after);
   clock.weatherSeconds += skip.hours * (after - before) * HOUR_SECONDS;
   if (done) clock.skip = null;

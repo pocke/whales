@@ -16,6 +16,7 @@ import type { StyleId } from '../render/style';
 import type { StartPlace } from '../sim/startPlace';
 import type { Screen } from './screen';
 import { createSelectView, type LoadState } from './selectView';
+import { createStyleMenu } from './styleMenu';
 import { fillSettings } from './settingsView';
 import type { createSettings } from '../settings/settings';
 import type { Choice } from '../whale/choice';
@@ -48,18 +49,20 @@ const TOUCH_CONTROLS: [MessageKey, MessageKey][] = [
   ['pinchKey', 'zoom'],
   ['callButtonKey', 'call'],
   ['abilityButtonKey', 'abilityHelp'],
+  ['styleButtonKey', 'styleKeys'],
   ['menuButtonKey', 'pause'],
   ['topButtonsKey', 'photoAndCruise'],
 ];
 
 /** 泳ぎ始めに出す操作。残りはメニューの一覧で見せる */
-const BASICS: MessageKey[] = ['speed', 'turn', 'look', 'lift', 'dash', 'abilityHelp', 'pause'];
+const BASICS: MessageKey[] = ['speed', 'turn', 'look', 'lift', 'dash', 'abilityHelp', 'styleKeys', 'pause'];
 
 const HELP_SECONDS = 7;
 
 export interface UiActions {
   requestPlay(): void;
-  closeMenu(): void;
+  /** パネルの外側か、泳いでいる画面などの canvas が押された */
+  pressOutside(): void;
   playUnlocked(): void;
   openMenu(): void;
   call(): void;
@@ -76,9 +79,14 @@ export interface UiActions {
   back(): void;
   chooseWhale(choice: Choice): void;
   chooseStyle(style: StyleId): void;
+  /** 泳いでいる画面のまま切り替える */
+  switchStyle(style: StyleId): void;
   chooseStartPlace(place: StartPlace): void;
   settings: ReturnType<typeof createSettings>;
 }
+
+/** 押した所からこれより離れて離したら、押したのでなく引いたとみなす (CSS px) */
+const TAP_SLOP = 12;
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -101,7 +109,7 @@ export function createUi(actions: UiActions) {
   const bed = element('bed');
   const selectView = createSelectView(actions.chooseWhale);
   const settingsView = fillSettings(element('settings-list'), actions.settings);
-  // 上の列は右端から左へ並ぶので、先頭のメニューがいつも右上の角に来る。画風などの項目はここへ足す
+  // 上の列は右端から左へ並ぶので、先頭のメニューがいつも右上の角に来る
   const toolbar: (ButtonSpec | undefined)[] = [
     { id: 'open-menu', label: 'pause', icon: ICONS.menu, press: () => actions.openMenu() },
     fullscreenButton(),
@@ -116,6 +124,7 @@ export function createUi(actions: UiActions) {
         (document.activeElement as HTMLElement | null)?.blur();
       },
     },
+    { id: 'open-style', label: 'artStyle', icon: ICONS.style, press: (keyboard) => styleMenu.toggle(keyboard) },
     { id: 'call', label: 'call', icon: ICONS.call, press: () => actions.call() },
     { id: 'ability', label: 'ability', icon: ICONS.ability, ...actions.ability },
     { id: 'open-sleep', label: 'sleep', icon: ICONS.sleep, press: () => actions.openSleep() },
@@ -123,11 +132,12 @@ export function createUi(actions: UiActions) {
   fillButtons(element('toolbar'), toolbar.filter((spec) => spec !== undefined), actions.bindHold);
   fillButtons(element('pad-left'), SPEED_BUTTONS, actions.bindHold);
   fillButtons(element('pad-right'), LIFT_BUTTONS, actions.bindHold);
+  const styleMenu = createStyleMenu(element('style-menu'), element('open-style'), actions.switchStyle);
   // クリックしたボタンにフォーカスが残ると、Space がダッシュにならない
   element('toolbar').addEventListener('click', (event) => {
     if (event.detail > 0) (document.activeElement as HTMLElement | null)?.blur();
   });
-  const playOnlyButtons = ['open-menu', 'open-photo', 'auto', 'open-sleep'].map((id) => element(id));
+  const playOnlyButtons = ['open-menu', 'open-photo', 'auto', 'open-sleep', 'open-style'].map((id) => element(id));
   element('auto').setAttribute('aria-pressed', 'false');
   const unlockedButton = element('play-unlocked');
   let mode: InputMode = 'desktop';
@@ -143,16 +153,30 @@ export function createUi(actions: UiActions) {
   const showMenuButton = () => {
     const hidden = !(screenName === 'playing' && (mode === 'touch' || !actions.isPointerLocked()));
     for (const button of playOnlyButtons) button.hidden = hidden;
+    if (hidden) styleMenu.close();
   };
 
   start.addEventListener('click', actions.requestPlay);
   resume.addEventListener('click', actions.requestPlay);
-  // パネルの中から外へドラッグして離しても、click は両方を含む menu に届く
-  let pressedOutside = false;
-  menu.addEventListener('pointerdown', (event) => (pressedOutside = event.target === menu));
-  menu.addEventListener('click', (event) => {
-    if (event.target === menu && pressedOutside) actions.closeMenu();
-  });
+  // select の一覧を閉じるために押した分は、一覧が閉じた後のページにも届く。その時の :open はもう外れている
+  let listOpen = false;
+  for (const list of document.querySelectorAll('select')) {
+    const look = () => setTimeout(() => (listOpen = CSS.supports('selector(:open)') && list.matches(':open')), 100);
+    for (const type of ['pointerdown', 'click', 'keydown', 'keyup', 'change', 'blur']) list.addEventListener(type, look);
+  }
+  // クジラを選ぶ画面は背景を覆わないので、外側は canvas になる
+  for (const outside of [menu, settings, bed, element('view')]) {
+    let pressedAt: { x: number; y: number } | null = null;
+    outside.addEventListener('pointerdown', ({ target, clientX: x, clientY: y }) => {
+      pressedAt = target === outside && !listOpen ? { x, y } : null;
+      listOpen = false;
+    });
+    // パネルの中から外へドラッグして離しても、click は両方を含む要素に届く
+    outside.addEventListener('click', ({ target, clientX, clientY }) => {
+      if (target !== outside || !pressedAt) return;
+      if (Math.hypot(clientX - pressedAt.x, clientY - pressedAt.y) < TAP_SLOP) actions.pressOutside();
+    });
+  }
   unlockedButton.addEventListener('click', actions.playUnlocked);
   element('to-title').addEventListener('click', actions.toTitle);
   for (const button of [titleSelect, menuSelect]) button.addEventListener('click', actions.openSelect);
@@ -250,10 +274,12 @@ export function createUi(actions: UiActions) {
     },
     showChoice: selectView.show,
     showSetting: settingsView.show,
+    showPreparing: styleMenu.setPreparing,
     showStartPlace(place: StartPlace) {
       for (const button of placeButtons) button.setAttribute('aria-pressed', String(button.dataset.startPlace === place));
     },
     showStyle(style: StyleId) {
+      styleMenu.show(style);
       for (const button of styleButtons) button.setAttribute('aria-pressed', String(button.dataset.style === style));
     },
     /** ロックできていないときだけ出すボタンを、状態に合わせる */
