@@ -4,6 +4,7 @@ import { smoothstep } from '../sim/math';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
 import { REALISTIC_FRAGMENT, realisticBirdGeometry, realisticFishGeometry } from './realisticCreatures';
+import { BIRD_COLORS, BIRD_MARK, storybookBirdGeometry } from './storybookBird';
 import { RIFT_CLIP_PARS } from './riftClip';
 import { styleDefines, type StyleId } from './style';
 
@@ -84,6 +85,10 @@ in vec4 iPlace;
 /** 翼の付け根からの遠さ (0〜1) */
 in float wing;
 in float iPhase, iShow;
+#if STYLE == 0
+/** 色分け。storybookBird.ts の BIRD_MARK */
+in float mark;
+#endif
 
 void main() {
   vec3 p = position;
@@ -106,28 +111,35 @@ void main() {
 #else
   p.y += wing * wing * (beat * 1.1 + .25 * (1. - beating));
 #endif
+#if STYLE == 0
+  p *= 1.35;
+#else
   // 翼の幅を広げ、ゆっくり左右に傾けて、後ろからでも翼の形が見えるようにする
   float winged = smoothstep(0., .1, wing);
-#if STYLE == 0
-  // 画面全体の処理が輪郭を取るので、細い翼は線につぶれる。太く大きく描く
-  p.x *= 1. + 2.6 * winged * (1. - .55 * wing);
-  p *= 1.4;
-#else
   float chord = 1. + .9 * winged * (1. - .5 * wing);
   p.x *= chord;
 #if STYLE == 3
   n.x /= chord;
 #endif
 #endif
+#if STYLE != 0
   // 翼の形が M の字に見えるように、付け根は上げて先は下げる
   p.y += winged * (.9 * wing - 1.15 * wing * wing);
+#endif
   // 頭を上げて、下から見上げる相手に翼の面を向ける
   mat2 nose = mat2(.94, .34, -.34, .94);
   p.xy = nose * p.xy;
-  float roll = sin(time * .45 + iPhase * 6.2832) * .45;
+  float roll = sin(time * .45 + iPhase * 6.2832) * (STYLE == 0 ? .2 : .45);
   mat2 bank = mat2(cos(roll), sin(roll), -sin(roll), cos(roll));
   p.yz = bank * p.yz;
-  float c = cos(iPlace.w), s = sin(iPlace.w);
+  float heading = iPlace.w;
+#if STYLE == 0
+  // 真後ろからは頭もくちばしも見えないので、後ろから見える鳥は体を斜めに向ける。いつも同じだけ回すと、ほかの向きから横滑りして見える
+  vec2 sight = iPlace.xz - cameraPosition.xz;
+  float seen = mod(iPlace.w - atan(sight.y, sight.x) + PI, 2. * PI) - PI;
+  heading += .75 * smoothstep(-.7, -.1, seen) * (1. - smoothstep(0., 1.2, seen));
+#endif
+  float c = cos(heading), s = sin(heading);
 #if STYLE == 3
   n.xy = nose * n.xy;
   n.yz = bank * n.yz;
@@ -140,9 +152,9 @@ void main() {
   vec4 world = vec4(iPlace.xyz + turned * far * iShow, 1.);
   vWorld = world.xyz;
 #if STYLE == 0
-  // 白は雲と淡い遠景に埋もれるので、絵本の鳥は赤い体に紺の翼の先にする
-  vec3 body = vec3(.86, .16, .1), dark = vec3(.1, .08, .26);
-  vColor = wing > .55 ? dark : body;
+  vec3 colors[${BIRD_COLORS.length}] = vec3[](${BIRD_COLORS.map((color) => `vec3(${color.map((v) => v.toFixed(3)).join(', ')})`).join(', ')});
+  vec3 dark = colors[${BIRD_MARK.tip}];
+  vColor = colors[int(mark + .5)];
 #elif STYLE == 1
   vec3 body = vec3(.95, .93, .88), dark = vec3(.62, .13, .1);
   vColor = wing > .3 ? dark : body;
@@ -373,10 +385,11 @@ export function createWildlifeView(lighting: Lighting, style: StyleId, wildlife:
 
   const realistic = style === 'realistic';
   const count = wildlife.flocks.length * BIRDS;
-  const birds = realistic ? realisticBirdGeometry() : birdGeometry();
+  const storybook = style === 'pictureBook';
+  const birds = realistic ? realisticBirdGeometry() : storybook ? storybookBirdGeometry() : birdGeometry();
   const places = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4).setUsage(THREE.DynamicDrawUsage);
   birds.setAttribute('iPlace', places);
-  birds.setAttribute('wing', wingOf(birds));
+  if (!storybook) birds.setAttribute('wing', wingOf(birds));
   birds.setAttribute('iPhase', new THREE.InstancedBufferAttribute(Float32Array.from({ length: count }, (_, i) => (i * 0.618) % 1), 1));
   const shows = new THREE.InstancedBufferAttribute(new Float32Array(count), 1).setUsage(THREE.DynamicDrawUsage);
   birds.setAttribute('iShow', shows);
