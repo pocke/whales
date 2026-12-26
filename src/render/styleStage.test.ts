@@ -110,3 +110,35 @@ describe('choosing a style that was prepared before', () => {
     expect(stage.rift.phase).toBe('opening');
   });
 });
+
+describe('giving up after the preparation has finished', () => {
+  it('releases the buffer of the rift and prepares again the next time', async () => {
+    const released = vi.spyOn(THREE.WebGLRenderTarget.prototype, 'dispose');
+    const { stage, frames, step, compiled } = setup();
+    // メニューを開いている間は、用意だけが進んで裂け目は進まない
+    stage.requestStyle('realistic');
+    stage.step(createWorld(), createHerd(1), createCamera(createWorld().whale), 14, 1 / 60);
+    await frames(120);
+    const prepared = compiled.length;
+    released.mockClear();
+    stage.requestStyle('pictureBook');
+    expect(released).toHaveBeenCalled();
+    stage.requestStyle('realistic');
+    await step(1);
+    expect(stage.rift.phase).toBe('preparing');
+    await step(10);
+    expect(compiled.length).toBeGreaterThan(prepared);
+  });
+});
+
+describe('warming', () => {
+  it('is true only while something is being prepared', async () => {
+    const { stage, frames } = setup();
+    expect(stage.warming).toBe(false);
+    stage.requestStyle('realistic');
+    stage.step(createWorld(), createHerd(1), createCamera(createWorld().whale), 14, 1 / 60);
+    expect(stage.warming).toBe(true);
+    await frames(120);
+    expect(stage.warming).toBe(false);
+  });
+});

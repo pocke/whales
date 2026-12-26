@@ -109,8 +109,17 @@ export function createStyleStage(options: StageOptions) {
     get busy() {
       return holdsControls(rift);
     },
+    /** 次の画風を実際に用意している最中 */
+    get warming() {
+      return preparing !== null;
+    },
     requestStyle(style: StyleId) {
       requestStyle(rift, style);
+      // 取りやめたら、奥の画風を持ち越さない。用意の途中なら、終わりに解放する
+      if (rift.phase === 'idle') {
+        ready = null;
+        if (preparing === null) portal.release();
+      }
       onChange();
     },
     /** 切り替えの間のクジラの操作。null ならプレイヤーの操作を使う */
