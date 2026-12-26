@@ -3,6 +3,7 @@ import { PATTERN_PERIOD, WAVES, wavePhase } from '../sim/terrainWaves';
 import { SAMPLES, TEXELS } from '../sim/terrainChunk';
 import { COMMON } from './glsl';
 import { SEA_GLOW_SPOTS, shader } from './material';
+import { SEA_SPLASH_PARS } from './seaSplash';
 import { styleDefines, type StyleId } from './style';
 import { CHUNK_VERTEX, chunkGrid, createBatch, type TerrainUniforms } from './terrainBatch';
 import type { TerrainSource } from './terrainSource';
@@ -54,6 +55,7 @@ in vec3 vWorld;
 in vec2 vTexel;
 flat in int vLayer;
 out vec4 outColor;
+${SEA_SPLASH_PARS}
 
 // テクスチャの繰り返しの幅が PATTERN_PERIOD を割り切れば、原点の移動で模様は動かない
 vec2 ripple(vec2 p, float period, vec2 speed) {
@@ -277,6 +279,10 @@ void main() {
   vec2 slope = turned(p, 32., vec2(1.6, .7), mat2(2., 1., -1., 2.)) * .22 * exp(-dist / 500.)
     + turned(p, 128., vec2(-1.2, 2.3), mat2(2., -1., 1., 2.)) * .3 * exp(-dist / 2500.)
     + turned(p, 1024., vec2(2., -1.), mat2(1., 2., -2., 1.)) * .12;
+  vec2 stirred;
+  float froth, aerated;
+  splashSea(vWorld.xz, footprint, stirred, froth, aerated);
+  slope += stirred;
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
 #else
   vec2 slope = ripple(p, 256., vec2(2.4, 1.1)) * .16 * exp(-dist / 1500.) + ripple(p.yx, 1024., vec2(-2., 3.)) * .08;
@@ -496,6 +502,7 @@ void main() {
   }
 #if STYLE == 3
   color = mix(color, vec3(.7) * (sunColor * .7 * lit + ambientColor), surf * .6);
+  color = splashColor(color, froth, aerated, sunColor * .7 * lit + ambientColor);
 #elif STYLE == 0
   // 原点が移っても飛ばないように、PATTERN_PERIOD でちょうど整数回くり返す
   float scallop = abs(sin((p.x + p.y) * (6.283185307 * 274. / ${PATTERN_PERIOD}.) + foamNoise.r * 6.))
