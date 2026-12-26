@@ -262,6 +262,11 @@ export function createWatercolor(quality: () => { readonly light: boolean } = ()
   let world: World | null = null;
 
   return {
+    /** 次に描くときに確保し直される */
+    release() {
+      wash.dispose();
+      output.dispose();
+    },
     update(state: World, list: readonly WhaleInstance[], own: WhaleInstance) {
       world = state;
       anchor.follow(state.origin, list, own);

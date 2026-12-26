@@ -46,3 +46,12 @@ export function loadDrawInterval(storage: GetStorage): number {
     return 0;
   }
 }
+
+/** 画面テストは ?debug を付けずに開くことがあるので、保存した値でもシェーダーの失敗を調べる */
+export function loadShaderCheck(storage: GetStorage): boolean {
+  try {
+    return storage().getItem('whales.debug.shaderCheck') !== null;
+  } catch {
+    return false;
+  }
+}

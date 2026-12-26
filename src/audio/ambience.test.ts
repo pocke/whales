@@ -43,3 +43,10 @@ describe('rain', () => {
     expect(rainy({ cloud: 1 }).rainGain).toBeLessThan(rainy({}).rainGain * 0.5);
   });
 });
+
+describe('dashing', () => {
+  it('makes the wind louder than at full speed, and the water too', () => {
+    expect(levels({ speed: 80 }).windGain).toBeGreaterThan(levels({ speed: 28 }).windGain + 0.05);
+    expect(levels({ speed: 60, underwater: true }).deepGain).toBeGreaterThan(levels({ speed: 28, underwater: true }).deepGain + 0.05);
+  });
+});

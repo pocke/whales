@@ -8,6 +8,7 @@ import type { World } from '../sim/world';
 import type { Individual } from '../whale/individual';
 import type { WhaleMeshes } from '../whale/loadMesh';
 import { createAbilityFx } from './abilityFx';
+import { createStreaks } from './streaks';
 import { createClouds } from './clouds';
 import { createGouache } from './gouache';
 import { createRestingWhales } from './restingWhales';
@@ -53,14 +54,15 @@ export function createPictureBook(
   const terrain = createTerrainView(lighting, style, terrainSource, quality);
   const sky = createSky(lighting, style);
   const clouds = createClouds(lighting, style, sky.overlay);
-  const underwater = createUnderwater(lighting, style, water.items, () => quality().seabed);
+  const underwater = createUnderwater(lighting, style, water.items, () => quality().seabed, () => quality().light);
   const splash =
     style === 'realistic'
       ? createRealisticSplash(lighting, style, water.fx, quality)
       : createSplash(lighting, style, water.fx);
   const creatures = createWildlifeView(lighting, style, wildlife);
+  const streaks = createStreaks(lighting, style);
   /** 裂け目の面で切って描く物。裂け目の奥にある分は、窓の外からも見える */
-  const clipped = new THREE.Group().add(whales.object, spouts.object, splash.object, rings.object, fx.object, creatures.object);
+  const clipped = new THREE.Group().add(whales.object, spouts.object, splash.object, rings.object, fx.object, creatures.object, streaks.object);
   scene.add(sky.object, terrain.object, underwater.object, clouds.object, clipped);
 
   const watercolor = style === 'watercolor' ? createWatercolor(quality) : null;
@@ -80,7 +82,11 @@ export function createPictureBook(
       clouds.prepare(renderer, camera);
     },
     composite: gouache ?? watercolor?.composite ?? clouds.composite,
-    release: gouache?.release,
+    release() {
+      gouache?.release();
+      watercolor?.release();
+      clouds.release?.();
+    },
     restart: clouds.restart,
     async warmUp(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
       await watercolor?.warmUp(renderer);
@@ -95,6 +101,7 @@ export function createPictureBook(
           ...splash.warmUpTargets(),
           ...creatures.warmUpTargets(),
           fx.warmUpTarget(),
+          streaks.warmUpTarget(),
           ...underwater.warmUpTargets(),
           ...sky.warmUpTargets(),
           ...terrain.warmUpTargets(),
@@ -108,6 +115,7 @@ export function createPictureBook(
         fx.pose(PLAYER_BODY, own, herd.time);
       }
       fx.update(own, herd.time, state);
+      streaks.draw(hidesPlayer() ? null : state.whale, own.individual.length, state.time);
       for (const pod of herd.pods) {
         for (const npc of pod.whales) {
           let instance = instances.get(npc);
@@ -123,7 +131,7 @@ export function createPictureBook(
       // 波の高さは地形の更新で画風ごとに切り替わるので、水面を見る splash と underwater より先に呼ぶ
       terrain.update(state);
       splash.draw(state.origin, state.time, camera.position);
-      creatures.draw(state.origin, state.time, camera.position);
+      creatures.draw(state.origin, state.time);
       underwater.update(state, camera);
       rings.draw(hidesPlayer() ? ringsWithoutPlayer(chorus.rings) : chorus.rings, herd.time, state.origin, camera.position);
       sky.update(state, herd);

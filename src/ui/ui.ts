@@ -13,19 +13,22 @@ import {
 import { previewFraming } from './framing';
 import type { Framing } from '../render/renderer';
 import type { StyleId } from '../render/style';
+import type { StartPlace } from '../sim/startPlace';
 import type { Screen } from './screen';
 import { createSelectView, type LoadState } from './selectView';
+import { createStyleMenu } from './styleMenu';
 import { fillSettings } from './settingsView';
 import type { createSettings } from '../settings/settings';
 import type { Choice } from '../whale/choice';
 
-type KeyName = 'W / S' | 'A / D' | 'Space / Shift' | 'F' | 'E' | 'P' | 'O' | 'N' | '1 – 4' | 'Esc';
+type KeyName = 'W / S' | 'A / D' | 'Q / Shift' | 'Space' | 'F' | 'E' | 'P' | 'O' | 'N' | '1 – 4' | 'Esc';
 
 const CONTROLS: [MessageKey | KeyName, MessageKey][] = [
   ['W / S', 'speed'],
   ['A / D', 'turn'],
   ['mouseKey', 'look'],
-  ['Space / Shift', 'lift'],
+  ['Q / Shift', 'lift'],
+  ['Space', 'dash'],
   ['F', 'call'],
   ['E', 'abilityHelp'],
   ['wheelKey', 'zoom'],
@@ -41,21 +44,24 @@ const TOUCH_CONTROLS: [MessageKey, MessageKey][] = [
   ['dragKey', 'look'],
   ['leftButtonsKey', 'speed'],
   ['rightButtonsKey', 'lift'],
+  ['dashButtonKey', 'dash'],
   ['twoFingerKey', 'freeLook'],
   ['pinchKey', 'zoom'],
   ['callButtonKey', 'call'],
   ['abilityButtonKey', 'abilityHelp'],
+  ['styleButtonKey', 'styleKeys'],
   ['menuButtonKey', 'pause'],
   ['topButtonsKey', 'photoAndCruise'],
 ];
 
 /** 泳ぎ始めに出す操作。残りはメニューの一覧で見せる */
-const BASICS: MessageKey[] = ['speed', 'turn', 'look', 'lift', 'abilityHelp', 'pause'];
+const BASICS: MessageKey[] = ['speed', 'turn', 'look', 'lift', 'dash', 'abilityHelp', 'styleKeys', 'pause'];
 
 const HELP_SECONDS = 7;
 
 export interface UiActions {
   requestPlay(): void;
+  closeMenu(): void;
   playUnlocked(): void;
   openMenu(): void;
   call(): void;
@@ -72,6 +78,9 @@ export interface UiActions {
   back(): void;
   chooseWhale(choice: Choice): void;
   chooseStyle(style: StyleId): void;
+  /** 泳いでいる画面のまま切り替える */
+  switchStyle(style: StyleId): void;
+  chooseStartPlace(place: StartPlace): void;
   settings: ReturnType<typeof createSettings>;
 }
 
@@ -96,7 +105,7 @@ export function createUi(actions: UiActions) {
   const bed = element('bed');
   const selectView = createSelectView(actions.chooseWhale);
   const settingsView = fillSettings(element('settings-list'), actions.settings);
-  // 上の列は右端から左へ並ぶので、先頭のメニューがいつも右上の角に来る。画風などの項目はここへ足す
+  // 上の列は右端から左へ並ぶので、先頭のメニューがいつも右上の角に来る
   const toolbar: (ButtonSpec | undefined)[] = [
     { id: 'open-menu', label: 'pause', icon: ICONS.menu, press: () => actions.openMenu() },
     fullscreenButton(),
@@ -111,6 +120,7 @@ export function createUi(actions: UiActions) {
         (document.activeElement as HTMLElement | null)?.blur();
       },
     },
+    { id: 'open-style', label: 'artStyle', icon: ICONS.style, press: (keyboard) => styleMenu.toggle(keyboard) },
     { id: 'call', label: 'call', icon: ICONS.call, press: () => actions.call() },
     { id: 'ability', label: 'ability', icon: ICONS.ability, ...actions.ability },
     { id: 'open-sleep', label: 'sleep', icon: ICONS.sleep, press: () => actions.openSleep() },
@@ -118,12 +128,18 @@ export function createUi(actions: UiActions) {
   fillButtons(element('toolbar'), toolbar.filter((spec) => spec !== undefined), actions.bindHold);
   fillButtons(element('pad-left'), SPEED_BUTTONS, actions.bindHold);
   fillButtons(element('pad-right'), LIFT_BUTTONS, actions.bindHold);
-  const playOnlyButtons = ['open-menu', 'open-photo', 'auto', 'open-sleep'].map((id) => element(id));
+  const styleMenu = createStyleMenu(element('style-menu'), element('open-style'), actions.switchStyle);
+  // クリックしたボタンにフォーカスが残ると、Space がダッシュにならない
+  element('toolbar').addEventListener('click', (event) => {
+    if (event.detail > 0) (document.activeElement as HTMLElement | null)?.blur();
+  });
+  const playOnlyButtons = ['open-menu', 'open-photo', 'auto', 'open-sleep', 'open-style'].map((id) => element(id));
   element('auto').setAttribute('aria-pressed', 'false');
   const unlockedButton = element('play-unlocked');
   let mode: InputMode = 'desktop';
   const languageButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-language]')];
   const styleButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-style]')];
+  const placeButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-start-place]')];
   let language: Language = 'en';
   let statusKey: MessageKey | null = 'loading';
   let helpRemaining = HELP_SECONDS;
@@ -133,10 +149,17 @@ export function createUi(actions: UiActions) {
   const showMenuButton = () => {
     const hidden = !(screenName === 'playing' && (mode === 'touch' || !actions.isPointerLocked()));
     for (const button of playOnlyButtons) button.hidden = hidden;
+    if (hidden) styleMenu.close();
   };
 
   start.addEventListener('click', actions.requestPlay);
   resume.addEventListener('click', actions.requestPlay);
+  // パネルの中から外へドラッグして離しても、click は両方を含む menu に届く
+  let pressedOutside = false;
+  menu.addEventListener('pointerdown', (event) => (pressedOutside = event.target === menu));
+  menu.addEventListener('click', (event) => {
+    if (event.target === menu && pressedOutside) actions.closeMenu();
+  });
   unlockedButton.addEventListener('click', actions.playUnlocked);
   element('to-title').addEventListener('click', actions.toTitle);
   for (const button of [titleSelect, menuSelect]) button.addEventListener('click', actions.openSelect);
@@ -149,6 +172,10 @@ export function createUi(actions: UiActions) {
 
   for (const button of styleButtons) {
     button.addEventListener('click', () => actions.chooseStyle(button.dataset.style as StyleId));
+  }
+
+  for (const button of placeButtons) {
+    button.addEventListener('click', () => actions.chooseStartPlace(button.dataset.startPlace as StartPlace));
   }
 
   function setStatus(key: MessageKey | null) {
@@ -169,7 +196,10 @@ export function createUi(actions: UiActions) {
           return [term, detail];
         }),
       );
-    list(document.querySelector('#hud .controls')!, controls.filter(([, description]) => BASICS.includes(description)), true);
+    list(document.querySelector('#hud .controls')!, controls.filter(
+      // タッチでは、ボタンに書いてある名前で分かるので、クジラに重なる行を増やさない
+      ([, description]) => BASICS.includes(description) && !(mode === 'touch' && description === 'dash'),
+    ), true);
     list(document.querySelector('#menu .controls')!, controls, false);
   }
 
@@ -227,7 +257,12 @@ export function createUi(actions: UiActions) {
     },
     showChoice: selectView.show,
     showSetting: settingsView.show,
+    showPreparing: styleMenu.setPreparing,
+    showStartPlace(place: StartPlace) {
+      for (const button of placeButtons) button.setAttribute('aria-pressed', String(button.dataset.startPlace === place));
+    },
     showStyle(style: StyleId) {
+      styleMenu.show(style);
       for (const button of styleButtons) button.setAttribute('aria-pressed', String(button.dataset.style === style));
     },
     /** ロックできていないときだけ出すボタンを、状態に合わせる */

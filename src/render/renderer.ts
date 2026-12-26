@@ -50,7 +50,8 @@ export interface RiftPass {
 
 type Viewpoint = Pick<CameraState, 'position' | 'target'> & { roll?: number };
 
-export function createRenderer(canvas: HTMLCanvasElement) {
+/** checkShaders が false なら、コンパイルの失敗を調べない。調べると、ドライバーの完了を同期で待つ */
+export function createRenderer(canvas: HTMLCanvasElement, checkShaders = true) {
   // 反転深度には EXT_clip_control が要る。無いブラウザは対数深度で遠景の分解能を確保する
   const reversed = supportsClipControl();
   const renderer = new THREE.WebGLRenderer({
@@ -61,6 +62,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     powerPreference: 'high-performance',
   });
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+  renderer.debug.checkShaderErrors = checkShaders;
 
   const target = new THREE.WebGLRenderTarget(1, 1, {
     type: THREE.HalfFloatType,
@@ -158,7 +160,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     /** 前に呼んでから、確保の失敗やコンテキストの喪失が起きたか */
     failed: () => gl.isContextLost() || gl.getError() !== gl.NO_ERROR,
     depthMode: reversedDepthBuffer ? 'reversed' : logarithmicDepthBuffer ? 'logarithmic' : 'standard',
-    resize(width: number, height: number, pixelRatio: number) {
+    resize(width: number, height: number, pixelRatio: number, samples = 4) {
+      // サンプル数は確保し直さないと変わらない
+      if (target.samples !== samples) {
+        target.samples = samples;
+        target.dispose();
+      }
       renderer.setPixelRatio(pixelRatio);
       renderer.setSize(width, height, false);
       target.setSize(Math.floor(width * pixelRatio), Math.floor(height * pixelRatio));
@@ -167,6 +174,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       size = { width, height };
       project();
     },
+    /** 画角を、画面の形で決まる値から degrees だけ広げる。setFraming で反映する */
+    widen(degrees: number) {
+      camera.fov = verticalFov(camera.aspect) + degrees;
+    },
     /** 画面の一部がパネルで隠れるときに、残りの場所へ被写体を寄せる */
     setFraming(next: Framing | null) {
       framing = next;
@@ -174,6 +185,10 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     },
     webgl: renderer,
     camera,
+    /** 本体の描画先の MSAA のサンプル数 */
+    get samples() {
+      return target.samples;
+    },
     render(view: View, state: Viewpoint, rift?: RiftPass) {
       aim(state);
       view.prepare?.(renderer, camera);

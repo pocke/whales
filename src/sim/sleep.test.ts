@@ -143,6 +143,13 @@ describe('restWorld', () => {
     expect(world.whale).toMatchObject({ leap: null, lift: 0, avoid: 0 });
   });
 
+  it('lets go of a dash it fell asleep in', () => {
+    const world = createWorld();
+    world.whale.dash = 1;
+    run(5, (dt) => restWorld(world, 'humpback', 14, () => 0, dt));
+    expect(world.whale.dash).toBeLessThan(0.01);
+  });
+
   it('beats the tail on as it was', () => {
     const before = createWorld().whale.swimPhase;
     expect(rest('orca').world.whale.swimPhase).toBeGreaterThan(before + 1);

@@ -335,6 +335,11 @@ const USE: Record<SpeciesId, (abilities: Abilities, context: AbilityContext, tim
 function settle(abilities: Abilities, { world, around }: AbilityContext): void {
   if (abilities.species === around.player.species) return;
   abilities.species = around.player.species;
+  dropAbility(abilities, world);
+}
+
+/** 特技のやりかけを捨てる */
+export function dropAbility(abilities: Abilities, world: World): void {
   abilities.tasks = [];
   abilities.start = -Infinity;
   abilities.duration = 0;

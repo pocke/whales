@@ -7,3 +7,8 @@ export function verticalFov(aspect: number): number {
   const needed = (2 * Math.atan(MIN_HALF_WIDTH / aspect) * 180) / Math.PI;
   return Math.min(MAX_FOV, Math.max(BASE_FOV, needed));
 }
+
+/** ダッシュ中に広げる画角 (度) */
+const DASH_WIDENING = 7;
+
+export const dashWidening = (dash: number, reducedMotion: boolean) => (reducedMotion ? 0 : DASH_WIDENING * dash);

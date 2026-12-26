@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PATTERN_PERIOD } from '../sim/terrainWaves';
 import { WAVE_READS } from './realisticSea';
+import { BUBBLE_BOX } from './underwater';
 import realistic from './realisticSea.ts?raw';
 import source from './sea.ts?raw';
 
@@ -61,5 +62,11 @@ describe('sea patterns', () => {
     const periods = [...realistic.matchAll(/ \/ vec2\(([\d.]+), ([\d.]+)\)/g)].flatMap((m) => [Number(m[1]), Number(m[2])]);
     expect(periods.length).toBeGreaterThanOrEqual(6);
     for (const period of periods) expect(PATTERN_PERIOD % period).toBe(0);
+  });
+});
+
+describe('bubbles of the realistic sea', () => {
+  it('do not jump when the pattern offset wraps around', () => {
+    expect(PATTERN_PERIOD % BUBBLE_BOX).toBe(0);
   });
 });

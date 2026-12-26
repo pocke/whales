@@ -18,6 +18,7 @@ export const IDLE_INPUT: Readonly<PlayerInput> = {
   turn: 0,
   climb: 0,
   throttle: 0,
+  dash: 0,
   steerYaw: 0,
   steerPitch: 0,
   lookingAround: false,
