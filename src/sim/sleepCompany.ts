@@ -369,11 +369,8 @@ function swimToPlace(session: Session, member: Member, around: Surroundings, flo
     return;
   }
   const path = member.path!;
-  // 急な折り返しでは体の向きが道に追いつけないので、向きがそろうまで道を進むのを遅らせる
-  const ahead = between(pointAt(path, member.time), pointAt(path, member.time + 0.3));
-  const along = Math.hypot(ahead.x, ahead.z) > 1;
-  const behind = along ? Math.abs(wrapAngle(Math.atan2(ahead.z, ahead.x) - npc.yaw)) : 0;
-  member.time += dt * clamp(1 - (behind - 0.3) / 0.7, TURNING_PACE, 1);
+  const { along, aim: course, pace } = following(path, member.time, npc.yaw);
+  member.time += dt * pace;
   const settled = smoothstep(clamp(member.time / path.duration, 0, 1));
   // 同じ周期でそろって揺れないように、定位置の番号ごとに変える
   const sway = (period: number) => Math.sin((session.time * 2 * Math.PI) / period + sleeper.slot * 2.4) * settled;
@@ -390,7 +387,7 @@ function swimToPlace(session: Session, member: Member, around: Surroundings, flo
   const resting = player.yaw + Math.sin(sleeper.slot * 2.1) * 0.12 + sway(11 + sleeper.slot) * 0.04;
   const swimming = speed > 0.1 ? Math.atan2(moved.z, moved.x) : resting;
   // ずれの大きさで目指す向きを切り替えると、境目で回る向きが行き来して体がばたつく
-  const aim = along ? Math.atan2(ahead.z, ahead.x) : resting + wrapAngle(swimming - resting) * smoothstep(clamp((speed - 1) / 3, 0, 1));
+  const aim = along ? course : resting + wrapAngle(swimming - resting) * smoothstep(clamp((speed - 1) / 3, 0, 1));
   const turn = clamp(wrapAngle(aim - npc.yaw), -TURN_RATE * dt, TURN_RATE * dt);
   npc.yaw = wrapAngle(npc.yaw + turn);
   npc.yawRate = turn / dt;
@@ -471,6 +468,43 @@ function chooseCourse(npc: Npc, around: Surroundings, floor: FloorHeight, taken:
     }
   }
   return best!;
+}
+
+/** 一緒に眠る仲間の、最後の 1 頭が定位置に着くまでの秒数 */
+export function arrivalSeconds(sleep: Sleep, species: Individual['species']): number {
+  const session = sleep.company && sessions.get(sleep.company);
+  // 眠り始める前は仲間がまだ決まっていないので、全員を呼ぶ場合で見積もる
+  if (!session) return COMPANIONS[species] ? (COMPANIONS[species] - 1) * STAGGER + DURATION[1] : 0;
+  let longest = 0;
+  for (const { sleeper, npc, path, time, delay } of session.members) {
+    if (sleeper.slot === 0) continue;
+    if (npc) longest = Math.max(longest, secondsLeft(path!, time, npc.yaw));
+    else if (session.time <= delay + GIVE_UP) longest = Math.max(longest, Math.max(0, delay - session.time) + DURATION[1]);
+  }
+  return longest;
+}
+
+/** 体の向きが yaw の仲間が、道の time 秒の所から泳ぎ切るまでの秒数 */
+function secondsLeft(path: Path, time: number, yaw: number): number {
+  const STEP_SECONDS = 0.1;
+  let at = time;
+  let heading = yaw;
+  let seconds = 0;
+  while (at < path.duration) {
+    const { pace, aim } = following(path, at, heading);
+    at += STEP_SECONDS * pace;
+    heading += clamp(wrapAngle(aim - heading), -TURN_RATE * STEP_SECONDS, TURN_RATE * STEP_SECONDS);
+    seconds += STEP_SECONDS;
+  }
+  return seconds;
+}
+
+/** 道の time 秒の所で目指す向きと、体の向きが yaw のときに道を進む速さの割合。急な折り返しでは体が道に追いつけないので遅らせる */
+function following(path: Path, time: number, yaw: number) {
+  const ahead = between(pointAt(path, time), pointAt(path, time + 0.3));
+  const along = Math.hypot(ahead.x, ahead.z) > 1;
+  const aim = along ? Math.atan2(ahead.z, ahead.x) : yaw;
+  return { along, aim, pace: clamp(1 - (Math.abs(wrapAngle(aim - yaw)) - 0.3) / 0.7, TURNING_PACE, 1) };
 }
 
 /** 起きた仲間を 1 頭ずつの群れに分けて、それぞれの向きへ泳がせる */

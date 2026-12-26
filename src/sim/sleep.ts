@@ -13,6 +13,8 @@ export const SLEEP_SECONDS = 14;
 const SETTLE_SECONDS = 2.5;
 /** 途中で起こされたときに、残りの時刻を早送りする秒数 */
 const HURRY_SECONDS = 2;
+/** 起こされた後、仲間を待つのをあきらめる、眠り始めからの秒数 */
+const LONGEST_WAIT = 30;
 export const MAX_HOURS = 24;
 export const MORNING = 6;
 export const EVENING = 17.5;
@@ -30,30 +32,41 @@ export interface Sleep {
   settled: number;
   /** 眠りに入ってからの秒数 */
   time: number;
+  /** 起こされて、仲間が着くのを待っている */
+  roused: boolean;
   /** 一緒に眠る仲間。眠り始めの最初のフレームで決める */
   company: Map<Individual, Sleeper> | null;
 }
 
-export const createSleep = (): Sleep => ({ phase: 'awake', settled: 0, time: 0, company: null });
+export const createSleep = (): Sleep => ({ phase: 'awake', settled: 0, time: 0, roused: false, company: null });
 
 export function startSleep(sleep: Sleep, clock: Clock, hours: number): void {
   sleep.phase = 'sleeping';
   sleep.settled = sleep.time = 0;
+  sleep.roused = false;
   sleep.company = null;
   skipHours(clock, clamp(hours, 1 / 60, MAX_HOURS), SLEEP_SECONDS);
 }
 
-/** 起きる時刻まで急いで早送りしながら、起き始める */
-export function wake(sleep: Sleep, clock: Clock): void {
+/**
+ * 起きる時刻まで急いで早送りしながら、起き始める。
+ * 仲間がまだ着いていなければ (arrival > 0) 早送りだけを始め、起き始めるのは stepSleep が着いたのを見てから
+ */
+export function wake(sleep: Sleep, clock: Clock, arrival = 0): void {
   if (sleep.phase !== 'sleeping') return;
-  hurrySkip(clock, HURRY_SECONDS);
-  sleep.phase = 'waking';
+  sleep.roused = true;
+  hurrySkip(clock, Math.max(HURRY_SECONDS, arrival));
+  if (arrival <= 0) sleep.phase = 'waking';
 }
 
-export function stepSleep(sleep: Sleep, clock: Clock, dt: number): void {
+/** arrival は、仲間の最後の 1 頭が着くまでの残りの秒数。起こされた後だけ見る */
+export function stepSleep(sleep: Sleep, clock: Clock, dt: number, arrival = 0): void {
   if (sleep.phase === 'awake') return;
   sleep.time += dt;
-  if (sleep.phase === 'sleeping' && !clock.skip) sleep.phase = 'waking';
+  // 仲間がどこかで引っかかっても、いつかは起きる
+  const waiting = sleep.roused && arrival > 0 && sleep.time < LONGEST_WAIT;
+  if (sleep.roused && !waiting) wake(sleep, clock);
+  if (sleep.phase === 'sleeping' && !clock.skip && !waiting) sleep.phase = 'waking';
   const change = dt / SETTLE_SECONDS;
   sleep.settled = clamp(sleep.settled + (sleep.phase === 'sleeping' ? change : -change), 0, 1);
   if (sleep.phase === 'waking' && sleep.settled === 0 && !clock.skip) sleep.phase = 'awake';
