@@ -42,8 +42,17 @@ async function play(page: Page) {
 
 test('switches the style with a number key and starts with it next time', async ({ page }) => {
   await play(page);
+  // 用意の間は問い合わせも待たされるので、合図が出たことはページの中で記録する
+  await page.evaluate(() => {
+    const hint = document.querySelector<HTMLElement>('.rift-hint')!;
+    new MutationObserver(() => {
+      if (!hint.hidden) document.body.dataset.hinted = document.body.dataset.rift ?? 'before opening';
+    }).observe(hint, { attributes: true });
+  });
   await page.keyboard.press('2');
+  await expect(body(page)).toHaveAttribute('data-hinted', 'before opening');
   await expect(body(page)).toHaveAttribute('data-rift', 'idle lowPoly', SWITCH);
+  await expect(page.locator('.rift-hint')).toBeHidden();
   await page.reload();
   await expect(body(page)).toHaveAttribute('data-terrain', /chunks/);
   expect(await rift(page)).toMatchObject({ style: 'lowPoly', phase: 'idle' });

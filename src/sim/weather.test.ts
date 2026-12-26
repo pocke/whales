@@ -50,6 +50,37 @@ describe('stepWeather', () => {
     expect(weather.rain).toBe(CONDITIONS.rain.rain);
   });
 
+  it('keeps the clouds until the rain has stopped', () => {
+    const weather = createWeather();
+    weather.override = 'rain';
+    stepWeather(weather, 0, 0.1);
+    weather.override = 'clear';
+    for (let i = 0; i < 300 && weather.rain > 0; i++) {
+      stepWeather(weather, 0, 0.1);
+      if (weather.rain > 0) {
+        expect(weather.cloudAmount).toBe(CONDITIONS.rain.cloudAmount);
+        expect(weather.overcast).toBe(CONDITIONS.rain.overcast);
+      }
+    }
+    expect(weather.rain).toBe(0);
+    run(weather, 30);
+    expect(weather).toMatchObject(CONDITIONS.clear);
+  });
+
+  it('leaves a rainbow after rain even when time runs fast', () => {
+    const weather = createWeather();
+    weather.override = 'rain';
+    stepWeather(weather, 0, 0.1);
+    weather.override = 'clear';
+    let brightest = 0;
+    for (let i = 1; i <= 600; i++) {
+      stepWeather(weather, i * 0.1 * 20, 0.1);
+      brightest = Math.max(brightest, rainbowStrength(weather, 0.3));
+    }
+    expect(brightest).toBeGreaterThan(0.9);
+    expect(weather.wet).toBe(0);
+  });
+
   it('never changes suddenly afterwards', () => {
     const weather = createWeather();
     stepWeather(weather, 0, 0.1);

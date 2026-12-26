@@ -12,7 +12,7 @@ import { createClouds } from './clouds';
 import { createRestingWhales } from './restingWhales';
 import { createSleep, type Sleep } from '../sim/sleep';
 import { createLighting } from './material';
-import { createRings } from './rings';
+import { createRings, ringsWithoutPlayer } from './rings';
 import { createRiftClip } from './riftClip';
 import { createSky } from './sky';
 import { createSplash } from './splash';
@@ -107,7 +107,7 @@ export function createPictureBook(
       splash.draw(state.origin, state.time);
       creatures.draw(state.origin, state.time);
       underwater.update(state, camera);
-      rings.draw(chorus.rings, herd.time, state.origin, camera.position);
+      rings.draw(hidesPlayer() ? ringsWithoutPlayer(chorus.rings) : chorus.rings, herd.time, state.origin, camera.position);
       terrain.update(state);
       sky.update(state, herd);
       clouds.update(state);
