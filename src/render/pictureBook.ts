@@ -23,6 +23,7 @@ import type { TerrainSource } from './terrainSource';
 import { createUnderwater } from './underwater';
 import { createWildlife, type Wildlife } from '../sim/wildlife';
 import { createWildlifeView } from './wildlife';
+import { QUALITY, type CurrentQuality } from '../settings/quality';
 import { createInstance, createWhaleView, writeNpc, writePlayer, type WhaleInstance } from './whale';
 
 export function createPictureBook(
@@ -36,6 +37,7 @@ export function createPictureBook(
   hidesPlayer: () => boolean = () => false,
   sleep: Sleep = createSleep(),
   wildlife: Wildlife = createWildlife(0),
+  quality: CurrentQuality = () => QUALITY.high,
 ) {
   const scene = new THREE.Scene();
   const clip = createRiftClip();
@@ -47,7 +49,7 @@ export function createPictureBook(
   const terrain = createTerrainView(lighting, style, terrainSource);
   const sky = createSky(lighting, style);
   const clouds = createClouds(lighting, style, sky.overlay);
-  const underwater = createUnderwater(lighting, style, water.items);
+  const underwater = createUnderwater(lighting, style, water.items, () => quality().seabed);
   const splash = createSplash(lighting, style, water.fx);
   const creatures = createWildlifeView(lighting, style, wildlife);
   /** 裂け目の面で切って描く物。裂け目の奥にある分は、窓の外からも見える */

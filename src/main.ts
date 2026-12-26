@@ -20,6 +20,7 @@ import { cameraScaleFor, createCamera, stepCamera } from './sim/camera';
 import { MAX_DT } from './sim/flight';
 import { createDrawPace, frameTimes } from './sim/pace';
 import { createHerd, createSurroundings, observe, stepHerd } from './sim/herd';
+import { createQualityControl, settingsFor } from './settings/quality';
 import { createSettings } from './settings/settings';
 import { applyPlayerInput, IDLE_INPUT, tuneInput } from './sim/input';
 import { wrapAngle } from './sim/math';
@@ -206,7 +207,8 @@ const dispatch = (event: ScreenEvent) => {
   debugPanel?.sync();
 };
 
-const settings = createSettings(storage);
+const settings = createSettings(storage, settingsFor(matchMedia('(pointer: coarse)').matches));
+const quality = createQualityControl();
 settings.subscribe((values) => {
   chooseWeather(world.weather, values.weather);
   audio.setVolumes(values);
@@ -339,7 +341,8 @@ function start() {
   let resized = false;
   const resize = () => {
     resized = true;
-    renderer.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 1.5));
+    renderer.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 1.5) * quality.current.scale);
+    document.body.dataset.quality = `${settings.values.quality} ${quality.current.scale}`;
     needsRender = true;
   };
   canvas.addEventListener('webglcontextrestored', () => {
@@ -348,6 +351,10 @@ function start() {
   });
   addEventListener('resize', resize);
   resize();
+  settings.subscribe((values) => {
+    if (quality.choose(values.quality)) resize();
+    else document.body.dataset.quality = `${values.quality} ${quality.current.scale}`;
+  });
   terrainSource.onChange = () => (needsRender = true);
   cloudBaker.onBaked(() => (needsRender = true));
   terrainSource.onError = () => ui.fail('terrainError');
@@ -356,7 +363,7 @@ function start() {
   const rifts = (stage = createStyleStage({
     renderer,
     createView: (next) =>
-      createPictureBook(() => player, meshes, terrainSource, next, water, chorus, ability.abilities, () => photo.hidesWhale, bedtime.sleep, wildlife),
+      createPictureBook(() => player, meshes, terrainSource, next, water, chorus, ability.abilities, () => photo.hidesWhale, bedtime.sleep, wildlife, () => quality.current),
     load: (next) => meshes.load(player.species, player.variant, next === 'lowPoly' ? 'lowPoly' : 'near'),
     initial: style,
     floor: seabed,
@@ -515,6 +522,9 @@ function start() {
     const { from, times } = split ? frameTimes(last, now, rifts.rift.phase) : { from: last, times: [now] };
     last = from;
     times.forEach((time, i) => frame(time, i === times.length - 1));
+    // 刻む前の間隔が描画の重さを表す。描画を間引く設定のときは当てにならない
+    const swimming = screen.name === 'playing' || screen.name === 'title';
+    if (!drawInterval && swimming && quality.frame(interval, !terrainReady || rifts.rift.phase !== 'idle')) resize();
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
