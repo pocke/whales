@@ -45,7 +45,8 @@ function setup({ perSide = 2, rank = 0.1, detail = 1 } = {}) {
   );
   let seconds = 0;
   vi.stubGlobal('performance', { now: () => seconds * 1000 });
-  const terrain = { terrain: { seed: 1 }, onChange() {}, onError() {} } as unknown as TerrainSource;
+  const onChange = vi.fn();
+  const terrain = { terrain: { seed: 1 }, onChange, onError() {} } as unknown as TerrainSource;
   const lighting = { ...createLighting('realistic'), ...createRiftClip() };
   const forest = createForest(lighting, 'realistic', terrain, () => ({ ...QUALITY.high, detail }));
   const camera = new THREE.PerspectiveCamera();
@@ -80,9 +81,10 @@ function setup({ perSide = 2, rank = 0.1, detail = 1 } = {}) {
   const canopy = () => {
     const { canopyMap, canopyFrame } = far.material.uniforms;
     const data = (canopyMap!.value as THREE.DataTexture).image.data as Uint8Array;
-    return { shaded: data.reduce((sum, value) => sum + Number(value > 0), 0), corner: canopyFrame!.value as THREE.Vector3 };
+    const { version } = canopyMap!.value as THREE.DataTexture;
+    return { shaded: data.reduce((sum, value) => sum + Number(value > 0), 0), version, corner: canopyFrame!.value as THREE.Vector3 };
   };
-  return { forest, world, meshes, near, far, tufts, frame, arrive, settle, places, canopy, asked };
+  return { forest, world, meshes, near, far, tufts, frame, arrive, settle, places, canopy, asked, onChange };
 }
 
 describe('createForest', () => {
@@ -130,6 +132,28 @@ describe('createForest', () => {
     frame();
     expect(places(tufts)).toEqual(before);
     expect(canopy().corner.x).toBe(corner - 1024);
+  });
+
+  it('redraws the canopy map once per 128 m, not every time a cell crosses its edge', () => {
+    const { settle, frame, canopy } = setup();
+    // 先に行く手の升目まで全部届けておく
+    for (let x = 0; x <= 1280; x += 256) settle(x);
+    settle(0);
+    const { version } = canopy();
+    for (let x = 16; x <= 1280; x += 16) frame(x);
+    expect(canopy().version - version).toBeLessThanOrEqual(10);
+  });
+
+  // 呼び出し元は描いた直後に描き直しの要求を消すので、描いている最中に頼むと落ちる
+  it('asks for a redraw only after the frame that left cells unplaced', async () => {
+    const { frame, arrive, onChange } = setup();
+    frame();
+    arrive();
+    onChange.mockClear();
+    frame();
+    expect(onChange).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(onChange).toHaveBeenCalled();
   });
 
   it('keeps streaming under water', () => {

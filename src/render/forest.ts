@@ -153,8 +153,10 @@ vec2 downwash(vec3 base) {
     if (radius <= 0.) continue;
     vec2 away = base.xz - bodies[i].xz;
     float apart = length(away);
-    float force = (1. - smoothstep(radius, radius * 2.5 + 10., apart)) * (1. - smoothstep(14., 40., bodies[i].y - base.y));
-    push += away / max(apart, 1.) * force;
+    float above = bodies[i].y - base.y;
+    float force = (1. - smoothstep(radius, radius * 2.5 + 10., apart)) * (1. - smoothstep(14., 40., above)) * smoothstep(-4., 4., above);
+    // 真上を通るときに倒れる向きが反対へ跳ばないように、中心の近くでは弱める
+    push += away / max(apart, radius * .5) * force;
   }
   return push / max(1., length(push));
 }
@@ -338,7 +340,6 @@ const PALETTES: Record<StyleId, number[]> = {
   watercolor: [0x2c6e68, 0x7a9c3e, 0x93ac48, 0x3d7c5a],
   realistic: [0x1a3020, 0x30431f, 0x424e28, 0x243c28],
 };
-
 
 function instanced(shape: THREE.BufferGeometry, capacity: number, grounded = false) {
   const geometry = new THREE.InstancedBufferGeometry();

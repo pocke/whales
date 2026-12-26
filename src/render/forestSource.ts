@@ -28,8 +28,14 @@ function createSource(terrain: TerrainSource) {
     for (const { i, j } of rings[layer].want(x, z)) send({ layer, i, j });
   };
   let at = { x: 0, z: 0 };
+  /** 最後に地図を描いた中心と、その後で地図の範囲に届いた升目の数 */
+  let drawn = { x: 0, z: 0 };
+  let arrived = 0;
   worker.onmessage = ({ data }: MessageEvent<ForestResult>) => {
     rings[data.layer].receive(data.i, data.j, data.data);
+    const [x, z] = data.data;
+    const reach = CANOPY_REACH + CANOPY_STEP + TREE_CELL * 1.5;
+    if (data.layer === 'trees' && x !== undefined && Math.hypot(x - drawn.x, z! - drawn.z) <= reach) arrived++;
     request(data.layer, at.x, at.z);
     // 止まった絵 (写真モードなど) も描き直す
     terrain.onChange();
@@ -75,8 +81,11 @@ function createSource(terrain: TerrainSource) {
     nearCells,
     /** 毎フレーム呼ぶ。地図は画風で共有するので、描き直したかもここで覚える */
     shade(at: Viewpoint, origin: { x: number; z: number }) {
-      // 遠くの升目が届いても描き直さないように、地図に入る升目の数を版にする
-      if (shaded.due(nearCells(at.x, at.z, CANOPY_REACH).length, { ...at, y: 0 })) drawCanopy(at.x, at.z, at.detail);
+      // 遠くの升目が届いても、カメラが少し動いただけでも、描き直さない
+      if (shaded.due(arrived, { ...at, y: 0 })) {
+        drawn = { x: at.x, z: at.z };
+        drawCanopy(at.x, at.z, at.detail);
+      }
       canopy.canopyFrame.value.x = corner.x - origin.x;
       canopy.canopyFrame.value.y = corner.z - origin.z;
     },
