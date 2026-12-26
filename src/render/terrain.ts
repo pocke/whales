@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LOW_POLY_STRIDE } from '../sim/lowPolyGround';
 import { chunkSize, SAMPLES, TEXELS } from '../sim/terrainChunk';
 import { PATTERN_PERIOD } from '../sim/terrainWaves';
 import { MAX_LEVEL } from '../sim/terrainLod';
@@ -393,7 +394,7 @@ void main() {
 /** メッシュの格子の間隔 (テクセル数)。添字はレベル */
 const strides = (style: StyleId) =>
   // ローポリは、遠くの山でも面が見える大きさにする
-  Array.from({ length: MAX_LEVEL + 2 }, () => (style === 'lowPoly' ? 8 : 2));
+  Array.from({ length: MAX_LEVEL + 2 }, () => (style === 'lowPoly' ? LOW_POLY_STRIDE : 2));
 
 function createLand(source: TerrainSource, origin: World['origin'], uniforms: TerrainUniforms, style: StyleId) {
   const meshStride = strides(style);

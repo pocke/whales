@@ -31,6 +31,7 @@ import { createTerrain, SEA_LEVEL } from './sim/terrain';
 import { findStart, overrideStart, placeAt } from './sim/terrainStart';
 import { setHour } from './sim/time';
 import { gatherSleepers } from './sim/sleepCompany';
+import { lowPolyGround } from './sim/lowPolyGround';
 import { cameraFloorAt } from './sim/water';
 import { createWildlife, stepWildlife } from './sim/wildlife';
 import { createWaterStage, stepWaterStage } from './sim/waterStage';
@@ -86,6 +87,11 @@ placeAt(world, shared ? sceneStart(shared, terrain) : overrideStart(findStart(te
 const cameraFloor = (x: number, z: number) => cameraFloorAt(terrain.height(x + world.origin.x, z + world.origin.z), world.whale.position.y);
 /** 泳ぐ床。海の上では海底まで潜れる */
 const seabed = (x: number, z: number) => terrain.height(x, z);
+// ローポリの陸は面が本当の地面より高く描かれるので、写真モードのカメラは面の高さも床にする
+const photoFloor = (x: number, z: number) =>
+  shownStyle === 'lowPoly'
+    ? Math.max(cameraFloor(x, z), cameraFloorAt(lowPolyGround(seabed, x + world.origin.x, z + world.origin.z), world.whale.position.y))
+    : cameraFloor(x, z);
 const water = createWaterStage(seabed);
 const wildlife = createWildlife(Number(query.get('herd') ?? Date.now()));
 if (options.hour !== null) setHour(world.clock, options.hour);
@@ -375,7 +381,7 @@ function start() {
     const { name } = screen;
     const { whale } = world;
     // 選択画面ではクジラと時計を止めたまま、泳ぐ動きと雨や波だけを進める
-    const viewed = name === 'photo' ? photo.camera(whale, cameraFloor) : name === 'select' ? preview.camera : camera;
+    const viewed = name === 'photo' ? photo.camera(whale, photoFloor) : name === 'select' ? preview.camera : camera;
     const swimming = { ...whale, swimPhase: whale.swimPhase + preview.seconds * 1.2, roll: 0, yawRate: 0 };
     renderer.setFraming(name === 'photo' ? photo.framing() : ui.framing());
     const { view, pass } = rifts.update(name === 'select' ? { ...world, whale: swimming } : world, herd, renderer.aim(viewed));
