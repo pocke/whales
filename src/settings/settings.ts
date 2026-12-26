@@ -27,7 +27,7 @@ export const SETTINGS = [
     label: 'quality',
     group: 'displayGroup',
     type: 'choice',
-    initial: 'high',
+    initial: 'auto',
     options: [
       { value: 'auto', label: 'qualityAuto' },
       { value: 'high', label: 'qualityHigh' },

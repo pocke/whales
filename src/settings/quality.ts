@@ -1,4 +1,5 @@
-import { SETTINGS } from './settings';
+import type { GetStorage } from '../i18n/language';
+import type { StyleId } from '../render/style';
 
 export interface Quality {
   /** 「高」の描画倍率に掛ける値。renderer の大きさに反映するので、描く側は見なくてよい */
@@ -35,23 +36,39 @@ const STEPS: Quality[] = [
   QUALITY.low,
 ];
 
+/** 段ごとの、画素の処理にかかる時間の見積もり (高を 1 とする) */
+const COSTS = [1, 0.77, 0.58, 0.4, 0.3];
+
 /** 開始や段の切り替えの直後は、フレームの間隔が乱れる */
-const START_SETTLE = 5;
+const START_SETTLE = 3;
 const SETTLE = 1;
 const WINDOW = 2;
-/** これより長いフレームは、描画の重さではなく停止とみなす */
+/** これより長いフレームは、続かなければ描画の重さではなく停止 (コンパイルやタブ復帰) とみなす */
 const STALL = 0.25;
-const TOO_SLOW = 0.022;
-const FAST_ENOUGH = 0.018;
+const STALLS_IN_A_ROW = 3;
+/** 下げる境目と、上げてよいとみなす境目 (秒)。写実は 30fps、ほかは 60fps を目標にする */
+const limitsOf = (style: StyleId) =>
+  style === 'realistic' ? { slow: 0.036, fast: 0.025 } : { slow: 0.022, fast: 0.018 };
+const KEY = 'whales.quality.steps';
+
+function loadSteps(storage: GetStorage): Partial<Record<StyleId, number>> {
+  try {
+    const parsed: unknown = JSON.parse(storage().getItem(KEY) ?? '{}');
+    return typeof parsed === 'object' && parsed ? (parsed as Partial<Record<StyleId, number>>) : {};
+  } catch {
+    return {};
+  }
+}
 const FIRST_PATIENCE = 10;
 const MAX_PATIENCE = 160;
 /** 上げてからこの秒数のうちに下げたら、上げすぎだったとみなす */
 const REGRET = 15;
 
-const createAuto = () => ({
-  step: 0,
+const createAuto = (step = 0) => ({
+  step: STEPS[step] ? step : 0,
   settle: START_SETTLE,
   frames: [] as number[],
+  stalls: 0,
   seconds: 0,
   fast: 0,
   /** 段を上げるまでに、速いフレームが続く必要のある秒数 */
@@ -60,12 +77,19 @@ const createAuto = () => ({
 });
 
 /** 段を動かしたら true */
-function stepAuto(auto: ReturnType<typeof createAuto>, seconds: number, busy: boolean): boolean {
-  if (busy || seconds > STALL) {
-    auto.frames.length = auto.seconds = 0;
-    if (busy) auto.settle = Math.max(auto.settle, SETTLE);
+function stepAuto(
+  auto: ReturnType<typeof createAuto>,
+  { slow, fast }: ReturnType<typeof limitsOf>,
+  seconds: number,
+  busy: boolean,
+): boolean {
+  if (busy) {
+    auto.frames.length = auto.seconds = auto.stalls = 0;
+    auto.settle = Math.max(auto.settle, SETTLE);
     return false;
   }
+  if (seconds <= STALL) auto.stalls = 0;
+  else if (++auto.stalls < STALLS_IN_A_ROW) return false;
   if (auto.settle > 0) {
     auto.settle -= seconds;
     return false;
@@ -78,13 +102,16 @@ function stepAuto(auto: ReturnType<typeof createAuto>, seconds: number, busy: bo
   const median = auto.frames.sort((a, b) => a - b)[auto.frames.length >> 1]!;
   auto.frames.length = auto.seconds = 0;
   const before = auto.step;
-  if (median > TOO_SLOW) {
+  if (median > slow) {
     auto.fast = 0;
     if (auto.step < STEPS.length - 1) {
-      auto.step++;
+      // 大きく遅いときは、目標に届きそうな段まで一気に下げる
+      const affordable = (COSTS[auto.step]! * slow) / median;
+      const fits = COSTS.findIndex((cost, i) => i > auto.step && cost <= affordable);
+      auto.step = fits < 0 ? STEPS.length - 1 : fits;
       if (auto.sinceRaise < REGRET) auto.patience = Math.min(auto.patience * 2, MAX_PATIENCE);
     }
-  } else if (median < FAST_ENOUGH) {
+  } else if (median < fast) {
     auto.fast += span;
     if (auto.fast >= auto.patience && auto.step > 0) {
       auto.step--;
@@ -96,10 +123,19 @@ function stepAuto(auto: ReturnType<typeof createAuto>, seconds: number, busy: bo
   return true;
 }
 
-export function createQualityControl() {
+/** 自動の段は画風ごとに保存し、次はその段から始める */
+export function createQualityControl(storage: GetStorage) {
   let choice: QualityChoice = 'high';
-  let auto = createAuto();
+  let style: StyleId = 'pictureBook';
+  const steps = loadSteps(storage);
+  const restart = () => createAuto(steps[style]);
+  let auto = restart();
   const current = () => (choice === 'auto' ? STEPS[auto.step]! : QUALITY[choice]);
+  const changing = (change: () => void) => {
+    const before = current();
+    change();
+    return current() !== before;
+  };
   return {
     get current() {
       return current();
@@ -107,18 +143,27 @@ export function createQualityControl() {
     /** 描く値が変わったら true */
     choose(next: QualityChoice) {
       if (next === choice) return false;
-      const before = current();
-      choice = next;
-      auto = createAuto();
-      return current() !== before;
+      return changing(() => {
+        choice = next;
+        auto = restart();
+      });
+    },
+    /** 今の画風を知らせる。描く値が変わったら true */
+    style(next: StyleId) {
+      if (next === style) return false;
+      return changing(() => {
+        style = next;
+        auto = restart();
+      });
     },
     /** 世界を動かして描いたフレームの間隔を渡す。busy は描画の用意の間。描く値が変わったら true */
     frame(seconds: number, busy: boolean) {
-      return choice === 'auto' && stepAuto(auto, seconds, busy);
+      if (choice !== 'auto' || !stepAuto(auto, limitsOf(style), seconds, busy)) return false;
+      steps[style] = auto.step;
+      try {
+        storage().setItem(KEY, JSON.stringify(steps));
+      } catch {}
+      return true;
     },
   };
 }
-
-/** 指で操作する端末は自動から始める */
-export const settingsFor = (coarse: boolean) =>
-  SETTINGS.map((d) => (d.key === 'quality' && coarse ? { ...d, initial: 'auto' as const } : d)) as unknown as typeof SETTINGS;

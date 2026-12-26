@@ -20,7 +20,7 @@ import { cameraScaleFor, createCamera, stepCamera } from './sim/camera';
 import { MAX_DT } from './sim/flight';
 import { createDrawPace, frameTimes } from './sim/pace';
 import { createHerd, createSurroundings, observe, stepHerd } from './sim/herd';
-import { createQualityControl, settingsFor } from './settings/quality';
+import { createQualityControl } from './settings/quality';
 import { createSettings } from './settings/settings';
 import { applyPlayerInput, IDLE_INPUT, tuneInput } from './sim/input';
 import { wrapAngle } from './sim/math';
@@ -207,8 +207,9 @@ const dispatch = (event: ScreenEvent) => {
   debugPanel?.sync();
 };
 
-const settings = createSettings(storage, settingsFor(matchMedia('(pointer: coarse)').matches));
-const quality = createQualityControl();
+const settings = createSettings(storage);
+const quality = createQualityControl(storage);
+quality.style(style);
 settings.subscribe((values) => {
   chooseWeather(world.weather, values.weather);
   audio.setVolumes(values);
@@ -370,6 +371,7 @@ function start() {
     onEvent(event) {
       if (event === 'open') audio.playEffect('riftOpen');
       if (event === 'enter') audio.playEffect('riftPass');
+      if (event === 'switch' && quality.style(rifts.rift.style)) resize();
       if (query.has('debug')) document.body.dataset.rift = `${rifts.rift.phase} ${rifts.rift.style}`;
     },
     onChange: () => (needsRender = true),

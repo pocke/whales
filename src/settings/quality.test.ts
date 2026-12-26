@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createQualityControl, QUALITY, settingsFor } from './quality';
-import { SETTINGS } from './settings';
+import { createQualityControl, QUALITY } from './quality';
 
 const FAST = 1 / 60;
 const SLOW = 1 / 30;
@@ -11,15 +10,24 @@ function run(control: ReturnType<typeof createQualityControl>, seconds: number, 
   return changes;
 }
 
-const auto = () => {
-  const control = createQualityControl();
+function createStorage() {
+  const saved = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => void saved.set(key, value),
+  };
+  return () => storage as Storage;
+}
+
+const auto = (storage = createStorage()) => {
+  const control = createQualityControl(storage);
   control.choose('auto');
   return control;
 };
 
 describe('a chosen level', () => {
   it('starts high, and reports only real changes', () => {
-    const control = createQualityControl();
+    const control = createQualityControl(createStorage());
     expect(control.current).toEqual(QUALITY.high);
     expect(control.choose('high')).toBe(false);
     expect(control.choose('low')).toBe(true);
@@ -27,7 +35,7 @@ describe('a chosen level', () => {
   });
 
   it('does not move with slow frames', () => {
-    const control = createQualityControl();
+    const control = createQualityControl(createStorage());
     control.choose('medium');
     expect(run(control, 60, SLOW)).toBe(0);
     expect(control.current).toEqual(QUALITY.medium);
@@ -37,12 +45,12 @@ describe('a chosen level', () => {
 describe('automatic quality', () => {
   it('ignores the slowness right after the start', () => {
     const control = auto();
-    expect(run(control, 5, SLOW)).toBe(0);
+    expect(run(control, 3, SLOW)).toBe(0);
   });
 
   it('lowers the resolution first while frames stay slow, down to the low level', () => {
     const control = auto();
-    run(control, 9, SLOW);
+    run(control, 6, SLOW);
     expect(control.current.scale).toBeLessThan(1);
     expect(control.current.seabed).toBe(1);
     run(control, 60, SLOW);
@@ -56,6 +64,29 @@ describe('automatic quality', () => {
     expect(run(control, 1, SLOW)).toBe(0);
   });
 
+  it.each([6, 2])('drops to the low level within a few seconds at %i fps', (fps) => {
+    const control = auto();
+    run(control, 9, 1 / fps);
+    expect(control.current).toEqual(QUALITY.low);
+  });
+
+  it('jumps as far as the frame time asks', () => {
+    const control = auto();
+    run(control, 8, 1 / 30);
+    expect(control.current.scale).toBe(0.76);
+  });
+
+  it('ignores a couple of long stalls in a row', () => {
+    const control = auto();
+    run(control, 8, FAST);
+    for (let i = 0; i < 3; i++) {
+      control.frame(1.5, false);
+      control.frame(1.5, false);
+      expect(run(control, 3, FAST)).toBe(0);
+    }
+    expect(control.current).toEqual(QUALITY.high);
+  });
+
   it('ignores a single long stall', () => {
     const control = auto();
     run(control, 8, FAST);
@@ -66,11 +97,11 @@ describe('automatic quality', () => {
 
   it('raises the level again only after a long stretch of fast frames', () => {
     const control = auto();
-    run(control, 9, SLOW);
+    run(control, 6, SLOW);
     const lowered = control.current.scale;
     run(control, 6, FAST);
     expect(control.current.scale).toBe(lowered);
-    run(control, 20, FAST);
+    run(control, 30, FAST);
     expect(control.current).toEqual(QUALITY.high);
   });
 
@@ -91,21 +122,54 @@ describe('automatic quality', () => {
     expect(late).toBeLessThan(early / 2);
   });
 
-  it('starts from high again when chosen anew', () => {
+  it('returns to the level it had chosen when chosen anew', () => {
     const control = auto();
     run(control, 60, SLOW);
     control.choose('high');
-    control.choose('auto');
     expect(control.current).toEqual(QUALITY.high);
+    control.choose('auto');
+    expect(control.current).toEqual(QUALITY.low);
   });
 });
 
-describe('settingsFor', () => {
-  const initial = (coarse: boolean) => settingsFor(coarse).find((d) => d.key === 'quality')?.initial;
+describe('automatic quality for each style', () => {
+  it('lets the realistic style run at 30 frames a second', () => {
+    const control = auto();
+    control.style('realistic');
+    expect(run(control, 30, 1 / 30)).toBe(0);
+    run(control, 10, 1 / 20);
+    expect(control.current.scale).toBeLessThan(1);
+  });
 
-  it('starts in automatic quality on touch devices, and high elsewhere', () => {
-    expect(initial(true)).toBe('auto');
-    expect(initial(false)).toBe('high');
-    expect(settingsFor(false)).toHaveLength(SETTINGS.length);
+  it('keeps a level for each style', () => {
+    const control = auto();
+    run(control, 30, 1 / 10);
+    expect(control.style('realistic')).toBe(true);
+    expect(control.current).toEqual(QUALITY.high);
+    expect(control.style('pictureBook')).toBe(true);
+    expect(control.current).toEqual(QUALITY.low);
+  });
+
+  it('starts at the level it chose last time', () => {
+    const storage = createStorage();
+    run(auto(storage), 30, 1 / 10);
+    expect(auto(storage).current).toEqual(QUALITY.low);
+  });
+
+  it('leaves a chosen level as it is when the style changes', () => {
+    const control = auto();
+    control.choose('medium');
+    expect(control.style('realistic')).toBe(false);
+    expect(control.current).toEqual(QUALITY.medium);
+  });
+
+  it('starts high when nothing can be read or saved', () => {
+    const control = createQualityControl(() => {
+      throw new Error('blocked');
+    });
+    control.choose('auto');
+    expect(control.current).toEqual(QUALITY.high);
+    run(control, 30, 1 / 10);
+    expect(control.current).toEqual(QUALITY.low);
   });
 });
