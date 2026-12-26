@@ -1,0 +1,520 @@
+import * as THREE from 'three';
+import {
+  farthestFirst,
+  PUFF,
+  PUFF_MIST,
+  PUFF_STRIDE,
+  PUFF_WATER,
+  splashShape,
+  writeCollarPuffs,
+  writeSplashPuffs,
+} from '../sim/spray';
+import { sprayNoise } from '../sim/sprayNoise';
+import { waveHeight } from '../sim/terrainWaves';
+import type { Splash, WaterFx } from '../sim/waterFx';
+import { COMMON } from './glsl';
+import { shader, type Lighting } from './material';
+import { RIFT_CLIP_PARS } from './riftClip';
+import { instances, particleGeometry, ringGrid } from './splashGeometry';
+import { styleDefines, type StyleId } from './style';
+
+/** detail 1 のときの 1 回の着水の滴の数 */
+const DROPLETS = 4200;
+const DRIPS = 40;
+const MAX_PUFFS = 2000;
+/** 滴と膜を同時に描く着水と飛び出しの数。古いものから諦める */
+const MAX_BURSTS = 6;
+const NOISE_SIZE = 256;
+const KINDS = { enter: 0, exit: 1, drip: 2 };
+
+let noise: THREE.DataTexture | null = null;
+
+/** 画風をまたいで 1 枚を使い回す */
+function noiseTexture() {
+  if (noise) return noise;
+  const texture = new THREE.DataTexture(sprayNoise(NOISE_SIZE), NOISE_SIZE, NOISE_SIZE);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return (noise = texture);
+}
+
+/** 白い水の明るさ。塊、膜、滴で揃える */
+const SPRAY_PARS = /* glsl */ `
+uniform float sunVeil;
+uniform sampler2D sprayNoise;
+/** 雲の影と、雲に隠れた太陽を引いた直射光 */
+vec3 spraySun(vec3 p) { return sunColor * (1. - cloudShadow(p)) * (1. - .85 * sunVeil); }
+/** 太陽に向かって見ると、細かい水は縁が光る */
+float forwardScatter(vec3 view) {
+  float c = max(dot(view, sunDir), 0.);
+  float c2 = c * c, c8 = c2 * c2 * c2 * c2;
+  return c8 * (.35 + .65 * c8);
+}
+`;
+
+const puffVertex = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+${COMMON}
+${SPRAY_PARS}
+in vec4 iPlace; // xyz: 中心, w: 半径
+in vec4 iLook; // x: 濃さ, y: 崩れ具合, z: 回転, w: 乱数
+in vec4 iShade; // xyz: しぶき全体の中心からのずれ, w: 種類
+in vec4 iMotion; // xyz: 速度, w: 真下の波の高さ
+out vec3 vWorld, vSunView, vOffset, vSunLight;
+out vec2 vUv;
+flat out vec4 vLook;
+flat out float vKind, vSea, vRadius;
+
+void main() {
+  float radius = iPlace.w;
+  vec3 toEye = cameraPosition - iPlace.xyz;
+  float distance_ = length(toEye);
+  // カメラがしぶきの中に入ったとき、画面を覆う板を薄くする
+  float alpha = iLook.x * smoothstep(radius * .7, radius * 2.6, distance_);
+  vec3 ahead = toEye / max(distance_, 1e-3);
+  vec3 right = normalize(cross(vec3(0., 1., 0.), ahead) + vec3(1e-4, 0., 0.));
+  vec3 up = cross(ahead, right);
+  // 霧は横に長い
+  float wide = iShade.w > .5 && iShade.w < 1.5 ? 1.4 : 1.;
+  // 勢いよく飛んでいる塊は、動きの向きに引き伸ばして筋にする
+  vec2 motion = vec2(dot(iMotion.xyz, right), dot(iMotion.xyz, up));
+  float speed = length(motion);
+  // 止まりかけた塊も、水が落ちる向きに少し縦長にする
+  float stretch = (iShade.w < .5 ? 1.3 : 1.) + min(speed * .11, 1.5);
+  vec2 axis = speed > .5 ? motion / speed : vec2(0., 1.);
+  vec2 across = vec2(axis.y, -axis.x);
+  vec2 corner = (across * position.x * wide / sqrt(stretch) + axis * position.y * sqrt(stretch)) * radius;
+  vWorld = iPlace.xyz + right * corner.x + up * corner.y;
+  vUv = position.xy;
+  vLook = vec4(alpha, iLook.yzw);
+  vKind = iShade.w;
+  vOffset = iShade.xyz;
+  vSea = iMotion.w;
+  vRadius = radius;
+  vec2 sunScreen = vec2(dot(sunDir, right), dot(sunDir, up));
+  vSunView = vec3(dot(sunScreen, across), dot(sunScreen, axis), dot(sunDir, ahead));
+  vSunLight = spraySun(iPlace.xyz);
+  gl_Position = alpha > .004 ? projectionMatrix * viewMatrix * vec4(vWorld, 1.) : vec4(2., 2., 2., 1.);
+  #include <logdepthbuf_vertex>
+}`;
+
+const puffFragment = /* glsl */ `
+#include <logdepthbuf_pars_fragment>
+${COMMON}
+${RIFT_CLIP_PARS}
+${SPRAY_PARS}
+in vec3 vWorld, vSunView, vOffset, vSunLight;
+in vec2 vUv;
+flat in vec4 vLook; // x: 濃さ, y: 崩れ具合, z: 回転, w: 乱数
+flat in float vKind, vSea, vRadius;
+out vec4 outColor;
+
+void main() {
+  #include <logdepthbuf_fragment>
+  float round_ = 1. - dot(vUv, vUv);
+  if (round_ <= 0.) discard;
+  float c = cos(vLook.z), s = sin(vLook.z);
+  mat2 spin = mat2(c, s, -s, c);
+  vec2 q = spin * vUv;
+  vec2 at = vec2(vLook.w * 7.31, vLook.w * 3.17);
+  vec4 clump = texture(sprayNoise, q * .34 + at);
+  float fine = texture(sprayNoise, q * .9 + at.yx).a;
+  vec3 view = normalize(vWorld - cameraPosition);
+  float alpha;
+  vec3 color;
+  if (vKind > 1.5) {
+    // 水の中の泡の雲。大きな濃淡の中を、細かい泡で埋める
+    vec4 fine2 = texture(sprayNoise, q * 1.9 + at);
+    float d = round_ * (.1 + 1.8 * clump.r) - .25 - vLook.y * .55;
+    float body_ = smoothstep(0., .8, d);
+    float bubbles = max(fine, fine2.a) * smoothstep(-.3, .3, d) * smoothstep(0., .3, round_);
+    alpha = min(body_ * (.14 + .3 * fine2.r) + bubbles * .7, 1.);
+    float lit = clamp(.45 + .35 * vOffset.y + .5 * (clump.r - .5) + bubbles * .5, 0., 1.);
+    color = mix(waterMid * waterLight() * 1.6, waterBright * waterLight() * 1.3 + vSunLight * .14, lit);
+  } else {
+    float d = round_ * (.15 + 1.75 * clump.r) - .2 - vLook.y * .85;
+    vec2 slope = (clump.gb - .5) * spin;
+    vec3 n = normalize(vec3(vUv * .8 - slope * 1.7, sqrt(max(round_, .08))));
+    float diffuse = clamp(dot(n, vSunView) * .55 + .45, 0., 1.);
+    // しぶき全体の太陽の側は明るく、内側と裏は暗い
+    float side = clamp(.62 + .55 * dot(vOffset, sunDir), .18, 1.);
+    float height = clamp(.5 + .45 * vOffset.y + .3 * n.y, 0., 1.);
+    float body_, speck;
+    if (vKind > .5) {
+      body_ = smoothstep(-.1, .9, d) * round_;
+      speck = fine * round_ * .35;
+      alpha = min(body_ * .8 + speck, 1.);
+    } else {
+      body_ = smoothstep(0., .6, d);
+      // 縁は面で薄れるのではなく、粒にちぎれる
+      speck = smoothstep(.12, .55, fine) * smoothstep(-.38, .12, d) * smoothstep(0., .25, round_);
+      alpha = min(body_ * (.6 + .4 * fine) + speck * .9 * (1. - body_), 1.);
+    }
+    float crease = .74 + .26 * smoothstep(.15, .75, clump.r);
+    color = vSunLight * diffuse * diffuse * side * .7 * crease
+      + ambientColor * mix(vec3(.52, .66, .82), vec3(.92, .95, 1.), height) * (.62 + .2 * crease)
+      + vSunLight * forwardScatter(view) * (1. - .75 * body_) * 1.3
+      + vSunLight * speck * diffuse * .12;
+  }
+  alpha *= vLook.x;
+  if (vKind < 1.5) {
+    // 波との境目を直線にしない
+    alpha *= smoothstep(vSea, vSea + .3 + vRadius * .7, vWorld.y + (clump.r - .5) * vRadius * .8);
+    if (underwaterPixel(vWorld)) discard;
+  }
+  if (alpha < .006 || riftKept(vWorld) < 0.) discard;
+  outColor = vec4(applyFog(color, vWorld), alpha);
+}`;
+
+const dropletVertex = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+${COMMON}
+${SPRAY_PARS}
+/** 1 回の着水の滴の数 */
+uniform float droplets, pixelAngle;
+in vec2 corner;
+in float particle;
+in vec4 iPlace; // xyz: 起きた場所, w: 経った秒数
+in vec4 iForm; // x: 体長, y: 強さ, z: 種類, w: 乱数の種
+in vec4 iShape; // x: 届く高さ, y: 根元の半径, z: 届くまでの秒, w: 体の向き
+out vec3 vWorld, vSunLight;
+out vec2 vUv;
+out float vAlpha, vGlint;
+flat out float vBubble;
+
+void main() {
+  int i = int(particle), seed = int(iForm.w);
+  float h1 = hash2(ivec2(i, seed)), h2 = hash2(ivec2(i + 101, seed)), h3 = hash2(ivec2(i + 211, seed)), h4 = hash2(ivec2(i + 307, seed)), h5 = hash2(ivec2(i + 409, seed));
+  float size = iForm.x, power = .45 + .55 * iForm.y, kind = iForm.z, age = iPlace.w;
+  float height = iShape.x, spread = iShape.y, rise = iShape.z;
+  vec2 forward = vec2(cos(iShape.w), sin(iShape.w)), side = vec2(-forward.y, forward.x);
+  float turn = h1 * 6.2832;
+  vec3 center = iPlace.xyz, velocity = vec3(0.);
+  float radius = .016 + .06 * h5 * h5 * h5 * (.6 + .4 * power);
+  float alpha = 0.;
+  vBubble = 0.;
+  if (kind > 1.5) {
+    // 尾びれから落ちる滴の筋
+    float l = age - h3 * .35;
+    center.xz += vec2(cos(turn), sin(turn)) * size * .3 * sqrt(h2);
+    center.y -= size * .06 * h4 + 4.9 * max(l, 0.) * max(l, 0.);
+    velocity = vec3(0., -9.8 * max(l, 0.) - .5, 0.);
+    alpha = step(0., l) * (1. - smoothstep(.9, 1.6, l));
+  } else {
+    float role = particle / droplets;
+    if (role > .92) {
+      // 水の中の泡
+      float sink = smoothstep(0., .45, age);
+      float depth = size * (kind < .5 ? .42 : .16) * power * h2;
+      vec2 around = vec2(cos(turn), sin(turn)) * spread * (.1 + .9 * h3 * h3) * (1. + .25 * age);
+      center.xz += forward * around.x + side * around.y * .7;
+      center.y = min(-depth * sink + (.6 + 2.2 * h4) * age, -.9) + sin(age * 5. + turn) * .08;
+      radius = .025 + .11 * h5 * h5 * h5;
+      alpha = 1. - smoothstep(1.2 + 2. * h4, 2.6 + 2.6 * h4, age);
+      vBubble = 1.;
+    } else {
+      // 同じ向きと勢いの滴をまとめて、筋のある王冠にする
+      float jet = floor(h1 * 26.);
+      float j1 = hash2(ivec2(int(jet) + 7, seed)), j2 = hash2(ivec2(int(jet) + 61, seed));
+      turn = (jet + .5 + (h4 - .5) * 1.6) / 26. * 6.2832 + float(seed);
+      bool column = role > .62 && role < .8 && kind < .5;
+      float delay = column ? rise * (.3 + .35 * h3) : rise * .35 * h3 * h3;
+      float l = age - delay;
+      float k = .55 + .7 * h2;
+      float up = sqrt(19.6 * height * (column ? .3 + 1.2 * h2 : (.08 + .95 * j1) * (.35 + .65 * h2))) * 1.12;
+      float out_ = spread / rise * (column ? .25 * h4 : (.35 + 1.5 * j2) * (.45 + .55 * h4) * (kind < .5 ? 1.35 : .7));
+      if (role > .8) { up *= .45; out_ *= 1.8; }
+      vec2 dir = vec2(cos(turn), sin(turn));
+      vec2 flat_ = forward * dir.x * 1.3 + side * dir.y * .85;
+      float t = max(l, 0.);
+      float fade_ = exp(-k * t);
+      float travel = (1. - fade_) / k;
+      float base_ = spread * (column ? .15 * h4 : .25 + .4 * h3);
+      center.xz += flat_ * (base_ + out_ * travel);
+      center.y += (up + 9.8 / k) * travel - 9.8 / k * t + .1;
+      velocity = vec3(flat_.x * out_ * fade_, (up + 9.8 / k) * fade_ - 9.8 / k, flat_.y * out_ * fade_);
+      alpha = step(0., l) * (1. - smoothstep(1.6 + 1.2 * h4, 2.6 + 1.6 * h4, t / max(rise, .5))) * smoothstep(-.3, .3, center.y);
+      radius *= 1. - .35 * smoothstep(.5, 2.5, t);
+    }
+  }
+  float distance_ = length(center - cameraPosition);
+  // 1 画素より細い滴は太らせて、そのぶん薄くする
+  float thin = max(radius, distance_ * pixelAngle * .75);
+  alpha *= radius / thin * .5 + .5 * min(radius * radius / (thin * thin) * 3., 1.);
+  alpha *= smoothstep(2., 7., distance_);
+  vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+  vec3 top = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  vec2 motion = vec2(dot(velocity, right), dot(velocity, top));
+  float speed = length(motion);
+  vec2 axis = speed > .3 ? motion / speed : vec2(0., 1.);
+  // 写真の露出の間に動く長さ
+  float stretch = vBubble > .5 ? 0. : min(speed / 90., .5);
+  vec2 offset = axis * corner.x * (thin + stretch) + vec2(-axis.y, axis.x) * corner.y * thin;
+  vec3 world = center + right * offset.x + top * offset.y;
+  alpha *= thin / (thin + stretch * .5);
+  vUv = corner;
+  vAlpha = alpha;
+  vWorld = world;
+  vSunLight = spraySun(center);
+  vGlint = step(.9, h2) * (.5 + .5 * sin(age * 23. + h3 * 40.));
+  gl_Position = alpha > .004 ? projectionMatrix * viewMatrix * vec4(world, 1.) : vec4(2., 2., 2., 1.);
+  #include <logdepthbuf_vertex>
+}`;
+
+const dropletFragment = /* glsl */ `
+#include <logdepthbuf_pars_fragment>
+${COMMON}
+${RIFT_CLIP_PARS}
+${SPRAY_PARS}
+in vec3 vWorld, vSunLight;
+in vec2 vUv;
+in float vAlpha, vGlint;
+flat in float vBubble;
+out vec4 outColor;
+
+void main() {
+  #include <logdepthbuf_fragment>
+  float d = length(vUv);
+  float alpha = (1. - smoothstep(.35, 1., d)) * vAlpha;
+  vec3 view = normalize(vWorld - cameraPosition);
+  vec3 color = vSunLight * (.34 + 2.2 * forwardScatter(view) + 1.3 * vGlint) + ambientColor * .9;
+  if (vBubble > .5) {
+    color = waterBright * waterLight() * 1.7 + vSunLight * .16;
+    alpha *= .35 + .55 * smoothstep(.2, .7, d);
+  } else if (underwaterPixel(vWorld)) {
+    discard;
+  }
+  if (alpha < .006 || riftKept(vWorld) < 0.) discard;
+  outColor = vec4(applyFog(color, vWorld), alpha);
+}`;
+
+const sheetVertex = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+${COMMON}
+${SPRAY_PARS}
+/** x: 一周の中の位置、y: 根元 0 から先端 1、z: 0 は外の膜、1 は内の膜 */
+in vec3 grid;
+in vec4 iPlace, iForm, iShape;
+out vec3 vWorld, vSunLight;
+out vec2 vGrid;
+out float vAge, vAlpha, vSeed;
+
+void main() {
+  float kind = iForm.z, seed = iForm.w;
+  float height = iShape.x, spread = iShape.y, rise = iShape.z;
+  float inner = grid.z;
+  float l = max(iPlace.w - inner * rise * .15, 0.);
+  float v = grid.y;
+  float a = grid.x * 6.2832;
+  vec2 dir = vec2(cos(a), sin(a));
+  // 指のように伸びる所と、低い所
+  float finger = noise3(vec3(dir * 2.6, seed * 1.7 + inner * 5.));
+  finger = finger * finger * 1.5 + noise3(vec3(dir * 8., seed * 3.1)) * .45;
+  float up = sqrt(19.6 * height * (inner > .5 ? .42 : .22) * (.15 + finger));
+  float top = max(up * l - 4.9 * l * l, 0.);
+  float out_ = 1. - exp(-l / rise * 1.6);
+  float base_ = spread * (inner > .5 ? .3 : .5) * (.55 + .9 * noise3(vec3(dir * 3.3, seed * 7.))) * (.8 + (kind < .5 ? 1. : .35) * out_);
+  float flare = v * v * spread * (kind < .5 ? .45 : .12) * min(l / rise, 1.1) * (.6 + .7 * finger);
+  float wobble = (noise3(vec3(dir * 4.5, v * 3. - l * 2. + seed)) - .5) * spread * .3 * v;
+  float radius = base_ + flare + wobble;
+  vec2 forward = vec2(cos(iShape.w), sin(iShape.w)), side = vec2(-forward.y, forward.x);
+  vec2 flat_ = forward * dir.x * 1.35 + side * dir.y * (kind < .5 ? .85 : .6);
+  float ground = .1;
+  vec3 world = iPlace.xyz + vec3(flat_.x * radius, ground + v * top, flat_.y * radius);
+  vWorld = world;
+  vGrid = vec2(grid.x, v);
+  vAge = l / rise;
+  vSeed = seed + inner * 3.7;
+  // 頂点ごとに画面外へ飛ばすと、残る頂点との間に細長い三角形ができる。膜ごとまとめて消す
+  vAlpha = step(.001, l) * (1. - smoothstep(.75, 1.5, l / rise));
+  vSunLight = spraySun(world);
+  gl_Position = vAlpha > 0. ? projectionMatrix * viewMatrix * vec4(world, 1.) : vec4(2., 2., 2., 1.);
+  #include <logdepthbuf_vertex>
+}`;
+
+const sheetFragment = /* glsl */ `
+#include <logdepthbuf_pars_fragment>
+${COMMON}
+${RIFT_CLIP_PARS}
+${SPRAY_PARS}
+in vec3 vWorld, vSunLight;
+in vec2 vGrid;
+in float vAge, vAlpha, vSeed;
+out vec4 outColor;
+
+void main() {
+  #include <logdepthbuf_fragment>
+  float u = vGrid.x, v = vGrid.y;
+  // 模様の周期の整数倍で読んで、一周の継ぎ目を消す
+  float web = texture(sprayNoise, vec2(u * 7., v * .55 - vAge * .35) + vSeed * .31).r;
+  float streak = texture(sprayNoise, vec2(u * 19. + vSeed, v * .28 - vAge * .5)).r;
+  float grain = texture(sprayNoise, vec2(u * 23., v * 1.7 - vAge * 1.1) + vSeed * .57).a;
+  float n = web * .6 + streak * .4;
+  // 先と、時間が経った所から穴があく
+  float hole = .16 + .46 * v + .42 * smoothstep(.1, 1., vAge);
+  float water = smoothstep(hole, hole + .09, n);
+  // 穴の縁には水が集まって白く見える
+  float rim = water * (1. - smoothstep(.03, .2, n - hole));
+  float spray = grain * smoothstep(hole - .2, hole + .05, n);
+  vec3 view = normalize(vWorld - cameraPosition);
+  vec3 normal = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+  if (dot(normal, view) > 0.) normal = -normal;
+  float fresnel = .03 + .97 * pow(1. - max(dot(normal, -view), 0.), 4.);
+  vec3 mirrored = skyColor(reflect(view, normal) * vec3(1., sign(reflect(view, normal).y + 1e-4), 1.));
+  float foam = clamp(rim * .85 + spray * .8 + smoothstep(.55, 1., v) * .45 , 0., 1.);
+  vec3 white = vSunLight * (.34 + .22 * streak + 1.4 * forwardScatter(view)) + ambientColor * .75;
+  // 透ける所は、海の色を薄く引いて、空を映す
+  vec3 clear_ = mix(waterBright * waterLight() * .9 + ambientColor * .22, mirrored, clamp(fresnel + .2, 0., 1.));
+  clear_ += vSunLight * pow(max(dot(reflect(view, normal), sunDir), 0.), 80.) * 3.;
+  vec3 color = mix(clear_, white, foam);
+  float alpha = max(water * (.26 + .45 * fresnel + .6 * foam), spray * .75);
+  alpha *= vAlpha * .85 * (1. - smoothstep(.7, 1., v - (grain + web - .8) * .35)) * smoothstep(0., .25, v + (web - .5) * .3) * smoothstep(2., 8., length(vWorld - cameraPosition));
+  if (alpha < .008 || underwaterPixel(vWorld) || riftKept(vWorld) < 0.) discard;
+  outColor = vec4(applyFog(color, vWorld), min(alpha, 1.));
+}`;
+
+/** 写実の水しぶき。白い水の塊と霧と泡の雲、水の膜、滴。detail は粒の数の割合で、見た目の大きさは変えない */
+export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: WaterFx, detail = 1) {
+  const droplets = Math.round(DROPLETS * detail);
+  const uniforms = {
+    ...lighting,
+    sprayNoise: { value: noiseTexture() },
+    droplets: { value: droplets },
+    pixelAngle: { value: 0.001 },
+  };
+  const material = (vertexShader: string, fragmentShader: string) =>
+    shader({
+      defines: styleDefines(style),
+      uniforms,
+      vertexShader,
+      fragmentShader,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+  const puffGeometry = new THREE.InstancedBufferGeometry();
+  puffGeometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
+  puffGeometry.setIndex([0, 1, 2, 0, 2, 3]);
+  const puffs = instances(puffGeometry, ['iPlace', 'iLook', 'iShade', 'iMotion'], MAX_PUFFS);
+  const written = new Float32Array(MAX_PUFFS * PUFF_STRIDE);
+
+  const names = ['iPlace', 'iForm', 'iShape'];
+  const sheet = ringGrid(96, 14, 2);
+  const sheets = instances(sheet, names, MAX_BURSTS);
+  const spray = particleGeometry(droplets);
+  const sprays = instances(spray, names, MAX_BURSTS);
+  const drip = particleGeometry(DRIPS);
+  const drips = instances(drip, names, fx.splashes.length);
+  const dropletMaterial = material(dropletVertex, dropletFragment);
+
+  const meshes = [
+    new THREE.Mesh(sheet, material(sheetVertex, sheetFragment)),
+    new THREE.Mesh(puffGeometry, material(puffVertex, puffFragment)),
+    new THREE.Mesh(spray, dropletMaterial),
+    new THREE.Mesh(drip, dropletMaterial),
+  ];
+  const drawingSize = new THREE.Vector2();
+  meshes.forEach((mesh, i) => {
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    // 雲の層 (clouds.ts の 1 と 2) より後に描く
+    mesh.renderOrder = [4, 3, 5, 5][i]!;
+    mesh.onBeforeRender = (renderer, _scene, camera) => {
+      const height = renderer.getRenderTarget()?.height ?? renderer.getDrawingBufferSize(drawingSize).y;
+      uniforms.pixelAngle.value = 2 / (camera.projectionMatrix.elements[5]! * height);
+    };
+  });
+  const object = new THREE.Group().add(...meshes);
+
+  const put = (array: Float32Array, index: number, splash: Splash, origin: { x: number; z: number }) => {
+    const { height, radius, rise } = splashShape(splash);
+    array.set(
+      [
+        splash.x - origin.x,
+        splash.y,
+        splash.z - origin.z,
+        fx.time - splash.start,
+        splash.size,
+        splash.strength,
+        KINDS[splash.kind],
+        splash.seed,
+        height,
+        radius,
+        rise,
+        splash.yaw,
+      ],
+      index * 12,
+    );
+  };
+
+  const show = (mesh: THREE.Mesh, geometry: THREE.InstancedBufferGeometry, buffer: THREE.InstancedInterleavedBuffer, count: number) => {
+    geometry.instanceCount = count;
+    mesh.visible = count > 0;
+    if (count > 0) buffer.needsUpdate = true;
+  };
+
+  const bursts: Splash[] = [];
+
+  return {
+    object,
+    warmUpTargets() {
+      return meshes.map((mesh) => {
+        const sample = mesh.geometry.clone() as THREE.InstancedBufferGeometry;
+        sample.instanceCount = 1;
+        const target = new THREE.Mesh(sample, mesh.material);
+        target.frustumCulled = false;
+        return target;
+      });
+    },
+    draw(origin: { x: number; z: number }, time: number, eye: { x: number; y: number; z: number }) {
+      bursts.length = 0;
+      let dripCount = 0;
+      for (const splash of fx.splashes) {
+        if (splash.start < 0) continue;
+        if (splash.kind === 'drip') put(drips.array, dripCount++, splash, origin);
+        else bursts.push(splash);
+      }
+      // 枠が足りないときは新しい方を残す
+      bursts.sort((a, b) => b.start - a.start);
+
+      let count = 0;
+      for (const collar of fx.collars) count = writeCollarPuffs(written, count, collar, time, detail);
+      for (const splash of bursts) count = writeSplashPuffs(written, count, splash, fx.time - splash.start, detail);
+      for (let i = 0; i < count; i++) {
+        const o = i * PUFF_STRIDE;
+        written[o + PUFF.x] = written[o + PUFF.x]! - origin.x;
+        written[o + PUFF.z] = written[o + PUFF.z]! - origin.z;
+      }
+      const order = farthestFirst(written, count, eye);
+      for (let i = 0; i < count; i++) {
+        const from = order[i]! * PUFF_STRIDE;
+        const to = i * PUFF_STRIDE;
+        for (let k = 0; k < PUFF_STRIDE; k++) puffs.array[to + k] = written[from + k]!;
+        const kind = written[from + PUFF.kind];
+        const sea =
+          kind === PUFF_WATER ? 0 : waveHeight(written[from + PUFF.x]! + origin.x, written[from + PUFF.z]! + origin.z, time);
+        // 霧は波に乗らない
+        if (kind !== PUFF_MIST) puffs.array[to + PUFF.y] = puffs.array[to + PUFF.y]! + sea;
+        puffs.array[to + PUFF_STRIDE - 1] = sea;
+      }
+      show(meshes[1], puffGeometry, puffs.buffer, count);
+
+      const shown = Math.min(bursts.length, MAX_BURSTS);
+      // 新しい着水を後に描く
+      for (let i = 0; i < shown; i++) {
+        put(sheets.array, i, bursts[shown - 1 - i]!, origin);
+        put(sprays.array, i, bursts[shown - 1 - i]!, origin);
+      }
+      show(meshes[0], sheet, sheets.buffer, shown);
+      show(meshes[2], spray, sprays.buffer, shown);
+      show(meshes[3], drip, drips.buffer, dripCount);
+    },
+  };
+}

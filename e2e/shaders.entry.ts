@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createLighting } from '../src/render/material';
 import { createMotes } from '../src/render/motes';
+import { createRealisticSplash } from '../src/render/realisticSplash';
 import { createRenderer } from '../src/render/renderer';
 import { createSplash } from '../src/render/splash';
 import { createRings } from '../src/render/rings';
@@ -56,8 +57,8 @@ for (const style of STYLES) {
   view.draw(whales, { x: 0, y: 0, z: 40 });
   const spouts = createSpouts(lighting, style);
   spouts.draw(blows, 1, { x: 0, z: 0 });
-  const splash = createSplash(lighting, style, fx);
-  splash.draw({ x: 0, z: 0 }, 0);
+  const splash = (style === 'realistic' ? createRealisticSplash : createSplash)(lighting, style, fx);
+  splash.draw({ x: 0, z: 0 }, 0, { x: 0, y: 0, z: 40 });
   const underwater = createUnderwater(lighting, style, createSeabed(() => -30));
   underwater.update(createWorld(), diver);
   const rings = createRings(lighting, style);
