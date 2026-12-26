@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { cameraScaleFor, createCamera, stepCamera, type CameraState } from './camera';
-import { NO_CONTROLS, type FloorHeight } from './flight';
+import { bodyPitch, CRUISE_SPEED, DASH_SPEED, MAX_DT, MIN_SPEED, NO_CONTROLS, type Controls, type FloorHeight } from './flight';
 import {
   cancelRift,
   createRift,
   driveWhale,
   holdsControls,
   isDrawn,
+  OPEN_SECONDS,
   requestStyle,
   riftDistance,
   riftOpenness,
@@ -16,7 +17,7 @@ import {
   type RiftInput,
 } from './rift';
 import { riftCracks, riftOutline } from './riftShape';
-import { SPECIES, SPECIES_IDS } from '../whale/species';
+import { SPECIES, SPECIES_IDS, type SpeciesId } from '../whale/species';
 import { createTerrain, SEA_LEVEL } from './terrain';
 import { createWorld, stepWorld, type World } from './world';
 
@@ -30,6 +31,7 @@ interface Sim {
   length: number;
   floor: FloorHeight;
   events: RiftEvent[];
+  dashHeld?: number;
 }
 
 function createSim(floor: FloorHeight = sea, altitude = 120): Sim {
@@ -52,7 +54,7 @@ function inputOf({ world, camera, length, floor }: Sim, ready = true): RiftInput
 
 function step(sim: Sim, dt = 1 / 60, ready = true): RiftEvent[] {
   const { rift, world, camera, floor } = sim;
-  const controls = driveWhale(rift, world.whale, world.origin, dt) ?? NO_CONTROLS;
+  const controls = driveWhale(rift, world.whale, world.origin, sim.dashHeld ?? 0) ?? NO_CONTROLS;
   const origin = { ...world.origin };
   stepWorld(world, controls, dt, floor);
   camera.position.x -= world.origin.x - origin.x;
@@ -132,7 +134,7 @@ describe('stepRift', () => {
     expect(sim.rift.phase).toBe('opening');
   });
 
-  it('opens a little ahead of the whale, facing along its course', () => {
+  it('opens ahead of the whale, far enough to build up speed, facing along its course', () => {
     const sim = createSim();
     sim.world.whale.yaw = sim.world.whale.targetYaw = Math.PI / 2;
     requestStyle(sim.rift, 'lowPoly');
@@ -141,8 +143,8 @@ describe('stepRift', () => {
     const { x, z } = sim.world.whale.position;
     expect(pose.yaw).toBeCloseTo(Math.PI / 2);
     expect(pose.x).toBeCloseTo(x, 0);
-    expect(pose.z - z).toBeGreaterThan(LENGTH / 2 + 15);
-    expect(pose.z - z).toBeLessThan(LENGTH / 2 + 50);
+    expect(pose.z - z).toBeGreaterThan(LENGTH / 2 + 30);
+    expect(pose.z - z).toBeLessThan(LENGTH / 2 + 70);
   });
 
   it('goes through open, enter, switch and close in that order within a few seconds', () => {
@@ -150,7 +152,7 @@ describe('stepRift', () => {
     requestStyle(sim.rift, 'lowPoly');
     const seconds = runUntil(sim, idle(sim));
     expect(sim.events).toEqual(['open', 'enter', 'switch', 'close']);
-    expect(seconds).toBeGreaterThan(2);
+    expect(seconds).toBeGreaterThan(1.2);
     expect(seconds).toBeLessThan(6);
   });
 
@@ -232,9 +234,9 @@ describe('driveWhale', () => {
   it('leaves the controls to the player while idle and while preparing', () => {
     const sim = createSim();
     const before = { ...sim.world.whale };
-    expect(driveWhale(sim.rift, sim.world.whale, sim.world.origin, 0.1)).toBeNull();
+    expect(driveWhale(sim.rift, sim.world.whale, sim.world.origin, 0)).toBeNull();
     requestStyle(sim.rift, 'lowPoly');
-    expect(driveWhale(sim.rift, sim.world.whale, sim.world.origin, 0.1)).toBeNull();
+    expect(driveWhale(sim.rift, sim.world.whale, sim.world.origin, 0)).toBeNull();
     expect(sim.world.whale).toEqual(before);
   });
 });
@@ -448,4 +450,136 @@ describe('a rift opened in low flight', () => {
       expect(y + bottom * halfHeight).toBeGreaterThan(0);
     },
   );
+});
+
+describe('diving in with a dash', () => {
+  const PLACES = [['air', 120, 0], ['sea', -40, -200]] as const;
+  const STARTS = [['cruising', CRUISE_SPEED], ['slow', MIN_SPEED], ['dashing', DASH_SPEED], ['just after a dash', 55], ['still fast', 65]] as const;
+  const cases = SPECIES_IDS.flatMap((species) =>
+    PLACES.flatMap(([place, y, ground]) => STARTS.map(([start, speed]) => [species, place, start, y, ground, speed] as const)),
+  );
+
+  function createSwimmer(species: SpeciesId, altitude = 120, floor: FloorHeight = sea, speed = CRUISE_SPEED) {
+    const sim = createSim(floor, altitude);
+    const { whale } = sim.world;
+    const { length, swim } = SPECIES[species];
+    Object.assign(whale, { bodyLength: length, tempo: swim.tempo, speed });
+    if (speed === DASH_SPEED) {
+      // 押し続けてダッシュしている状態
+      whale.dash = 1;
+      whale.kick.held = true;
+    }
+    sim.length = length;
+    sim.camera = createCamera(whale, cameraScaleFor(length));
+    return sim;
+  }
+
+  /** 裂け目が開いてから、頭が入るまでと、切り替わるまでの秒数 */
+  function dive(sim: Sim, dt = 1 / 60) {
+    requestStyle(sim.rift, 'lowPoly');
+    step(sim, dt);
+    const enter = runUntil(sim, () => sim.events.includes('enter'), dt);
+    const speed = sim.world.whale.speed;
+    const rest = runUntil(sim, () => sim.events.includes('switch'), dt);
+    return { enter, switched: enter + rest, speed };
+  }
+
+  it.each(cases)('puts the head in at speed, after the rift has opened, for the %s whale in the %s, %s', (species, place, _, y, ground, speed) => {
+    const sim = createSwimmer(species, y, () => ground, speed);
+    const { enter, switched, speed: at } = dive(sim);
+    expect(enter).toBeGreaterThanOrEqual(OPEN_SECONDS - 0.02);
+    expect(enter).toBeLessThan(1.25);
+    expect(switched).toBeLessThan(place === 'air' ? 2.2 : 2.6);
+    expect(at).toBeGreaterThan(65);
+  });
+
+  it.each(SPECIES_IDS)('beats the tail of the %s whale before the head goes in', (species) => {
+    const sim = createSwimmer(species);
+    requestStyle(sim.rift, 'lowPoly');
+    step(sim);
+    let strongest = 0;
+    const phase = sim.world.whale.swimPhase;
+    runUntil(sim, () => {
+      strongest = Math.max(strongest, sim.world.whale.kick.amount);
+      return sim.events.includes('enter');
+    });
+    expect(strongest).toBeGreaterThan(0.6);
+    expect((sim.world.whale.swimPhase - phase) * sim.world.whale.tempo).toBeGreaterThan(1.5 * 2 * Math.PI);
+  });
+
+  it.each(SPECIES_IDS)('takes the same seconds for the %s whale with large time steps, inside the opening', (species) => {
+    const quick = dive(createSwimmer(species));
+    const slow = createSwimmer(species);
+    const taken = dive(slow, MAX_DT);
+    expect(Math.abs(taken.switched - quick.switched)).toBeLessThan(0.2);
+    const pose = slow.rift.pose!;
+    const { camera } = inputOf(slow);
+    expect(Math.abs(camera.position.y - pose.y)).toBeLessThan(0.65 * pose.halfHeight);
+  });
+
+  function handBack(sim: Sim, held: boolean) {
+    requestStyle(sim.rift, 'lowPoly');
+    runUntil(sim, () => sim.events.includes('switch'));
+    sim.dashHeld = held ? 1 : 0;
+    runUntil(sim, () => sim.events.includes('close'));
+    const { whale } = sim.world;
+    const controls: Controls = { turn: 0, climb: 0, throttle: 0, dash: held ? 1 : 0 };
+    const sample = () => ({ speed: whale.speed, pitch: bodyPitch(whale), dash: whale.dash, kick: whale.kick.left });
+    const samples = [sample()];
+    for (let t = 0; t < 3; t += 1 / 60) {
+      stepWorld(sim.world, controls, 1 / 60, sim.floor);
+      samples.push(sample());
+    }
+    return samples;
+  }
+
+  it('eases out of the dash by the time the controls come back, and slows down smoothly from there', () => {
+    const samples = handBack(createSwimmer('humpback'), false);
+    expect(samples[0].speed).toBeLessThan(50);
+    expect(samples[0].speed).toBeGreaterThan(CRUISE_SPEED);
+    samples.slice(1).forEach((now, i) => {
+      const before = samples[i];
+      expect(now.speed).toBeLessThanOrEqual(before.speed);
+      expect(before.speed - now.speed).toBeLessThan(2.5);
+      expect(Math.abs(now.pitch - before.pitch)).toBeLessThan(0.02);
+      expect(Math.abs(now.dash - before.dash)).toBeLessThan(0.05);
+    });
+    expect(samples.at(-1)!.speed).toBeLessThan(20);
+  });
+
+  it('keeps dashing without a second kick while the player holds the button', () => {
+    const samples = handBack(createSwimmer('humpback'), true);
+    expect(Math.min(...samples.map((sample) => sample.speed))).toBeGreaterThan(70);
+    expect(Math.max(...samples.map((sample) => sample.kick))).toBe(0);
+  });
+
+  it('dives again with a fresh kick when the next style takes a while to get ready', () => {
+    const sim = createSwimmer('humpback');
+    requestStyle(sim.rift, 'lowPoly');
+    step(sim);
+    requestStyle(sim.rift, 'realistic');
+    runUntil(sim, () => sim.events.includes('close'));
+    expect(sim.world.whale.speed).toBeLessThan(50);
+    for (let t = 0; t < 1; t += 1 / 60) step(sim, 1 / 60, false);
+    sim.events.length = 0;
+    step(sim);
+    let strongest = 0;
+    runUntil(sim, () => {
+      strongest = Math.max(strongest, sim.world.whale.kick.amount);
+      return sim.events.includes('enter');
+    });
+    expect(strongest).toBeGreaterThan(0.6);
+    expect(sim.world.whale.speed).toBeGreaterThan(65);
+  });
+
+  it.each(SPECIES_IDS)('lets the %s whale through when it was climbing to the surface', (species) => {
+    const sim = createSwimmer(species, -8, () => -60, DASH_SPEED);
+    sim.world.whale.pitch = sim.world.whale.targetPitch = 0.6;
+    requestStyle(sim.rift, 'lowPoly');
+    const offset = (y: number) => Math.abs(y - sim.rift.pose!.y) / sim.rift.pose!.halfHeight;
+    runUntil(sim, () => sim.rift.pose !== null && riftDistance(sim.rift.pose, inputOf(sim).whale.position) >= 0);
+    expect(offset(sim.world.whale.position.y)).toBeLessThan(0.75);
+    runUntil(sim, () => sim.events.includes('switch'));
+    expect(offset(inputOf(sim).camera.position.y)).toBeLessThan(0.75);
+  });
 });

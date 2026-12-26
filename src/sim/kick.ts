@@ -56,6 +56,9 @@ const beatsFor = (tempo: number, length: number) => 3 * tempo ** 0.25 * sizeFact
 /** 強さ 1 のときの 1 秒あたりの往復 */
 const beatsPerSecond = (tempo: number, length: number) => 2.4 * tempo ** 0.5 * sizeFactor(length);
 
+/** 蹴り出しで尾を打つ秒数 */
+export const kickSeconds = (tempo: number, length: number) => beatsFor(tempo, length) / beatsPerSecond(tempo, length);
+
 function stepStrength(kick: Kick, { held, shortfall, tempo, length }: Beat, dt: number) {
   if (held && !kick.held) {
     const power = shortfall < DEADZONE ? 0 : clamp(shortfall, 0, 1);

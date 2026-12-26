@@ -552,7 +552,7 @@ function start() {
       const played = rifts.busy || held ? IDLE_INPUT : cruise.drive(name, read, dt);
       applyPlayerInput(world.whale, camera, played);
       // 波と天気は止めずに、クジラと時計だけを止める
-      stepWorld(world, rifts.drive(world, dt) ?? played, held ? 0 : dt, seabed);
+      stepWorld(world, rifts.drive(world, read.dash ?? 0) ?? played, held ? 0 : dt, seabed);
       if (held) {
         world.time += dt;
         stepSkies(world, dt, seabed);
