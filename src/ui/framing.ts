@@ -18,3 +18,9 @@ export function previewFraming(
 export function photoFraming(width: number, height: number, panel: { top: number } | null, zoom: number): Framing {
   return { offsetX: 0, offsetY: panel && width <= height ? (height - panel.top) / 2 : 0, zoom };
 }
+
+/** 被写体の位置から、左右の画面の端やパネルの縁までの見込み角の tan。fov は縦の画角 (度) */
+export function sideHalfTan(fov: number, width: number, height: number, framing: Framing | null) {
+  const { offsetX = 0, zoom = 1 } = framing ?? {};
+  return ((width / 2 - Math.abs(offsetX)) / (height / 2)) * (Math.tan((fov * Math.PI) / 360) / zoom);
+}

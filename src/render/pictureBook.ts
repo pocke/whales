@@ -15,6 +15,7 @@ import { createForest, type Body } from './forest';
 import { createGouache } from './gouache';
 import { createRestingWhales } from './restingWhales';
 import { createSleep, type Sleep } from '../sim/sleep';
+import type { SwapMember } from '../sim/swap';
 import { createLighting } from './material';
 import { createRings, ringsWithoutPlayer } from './rings';
 import { createRiftClip } from './riftClip';
@@ -30,7 +31,7 @@ import { createWildlife, type Wildlife } from '../sim/wildlife';
 import { createWatercolor } from './watercolor';
 import { createWildlifeView } from './wildlife';
 import { QUALITY, type CurrentQuality } from '../settings/quality';
-import { createInstance, createWhaleView, writeNpc, writePlayer, type WhaleInstance } from './whale';
+import { createInstance, createWhaleView, writeNpc, writePlayer, writeSwimmer, type WhaleInstance } from './whale';
 
 export function createPictureBook(
   player: () => Individual,
@@ -44,6 +45,8 @@ export function createPictureBook(
   sleep: Sleep = createSleep(),
   wildlife: Wildlife = createWildlife(0),
   quality: CurrentQuality = () => QUALITY.high,
+  /** 選択画面で出入りするクジラ。null でなければ、自分のクジラの代わりに描く */
+  swimmers: () => readonly SwapMember[] | null = () => null,
 ) {
   const scene = new THREE.Scene();
   const gouache = style === 'pictureBook' ? createGouache(quality) : null;
@@ -71,7 +74,7 @@ export function createPictureBook(
   const watercolor = style === 'watercolor' ? createWatercolor(quality) : null;
   const own = createInstance(player());
   const rest = createRestingWhales(sleep);
-  const instances = new WeakMap<Npc, WhaleInstance>();
+  const instances = new WeakMap<Npc | SwapMember, WhaleInstance>();
   const list: WhaleInstance[] = [];
   const bodies: Body[] = [];
   return {
@@ -115,7 +118,14 @@ export function createPictureBook(
     update(state: World, herd: Herd, camera: THREE.Camera) {
       own.individual = player();
       let count = 0;
-      if (!hidesPlayer()) {
+      const cast = swimmers();
+      for (const member of cast ?? []) {
+        let instance = instances.get(member);
+        if (!instance) instances.set(member, (instance = createInstance(member.individual)));
+        list[count++] = writeSwimmer(instance, member, state.whale);
+      }
+      // 選択画面では特技の時間が止まっていて、fx.pose が roll を毎フレーム足し込むので、当てない
+      if (!cast && !hidesPlayer()) {
         list[count++] = writePlayer(own, state.whale);
         fx.pose(PLAYER_BODY, own, herd.time);
       }
