@@ -80,6 +80,7 @@ void main() {
   #include <logdepthbuf_fragment>
 #ifdef OVERLAY
   hideBehindScene();
+  if (underwaterPixel(vWorld)) discard;
 #endif
   vec3 light = sunColor * .55 + ambientColor;
   float ends = 1. - abs(vUv.y);
@@ -146,6 +147,7 @@ void main() {
   #include <logdepthbuf_fragment>
 #ifdef OVERLAY
   hideBehindScene();
+  if (underwaterPixel(vWorld)) discard;
 #endif
   float streak = noise3(vec3(vUv.x * 7. + vSeed * 40., vUv.y * .8, vSeed * 9.));
   float fine = noise3(vec3(vUv.x * 23., vUv.y * 2.5, vSeed * 17.));

@@ -112,6 +112,53 @@ test('changes only the whale when chosen from the menu', async ({ page }) => {
   expect(await position()).toEqual(before);
 });
 
+test('closes the menu by pressing outside of its panel', async ({ page }) => {
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await page.keyboard.press('Escape');
+  await shown(page, 'menu');
+  await page.waitForTimeout(400);
+
+  await page.locator('#menu-heading').click();
+  await shown(page, 'menu');
+
+  const heading = (await page.locator('#menu-heading').boundingBox())!;
+  await page.mouse.move(heading.x + 5, heading.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(8, 8);
+  await page.mouse.up();
+  await shown(page, 'menu');
+
+  await page.mouse.click(8, 8);
+  await shown(page, 'playing');
+});
+
+test('closes the menu from outside even when the browser refuses the pointer lock', async ({ page }) => {
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await page.keyboard.press('Escape');
+  await shown(page, 'menu');
+  await page.evaluate(() => {
+    Element.prototype.requestPointerLock = () => Promise.reject(new DOMException('denied', 'NotAllowedError'));
+  });
+  await page.waitForTimeout(400);
+  await page.mouse.click(8, 8);
+  await shown(page, 'playing');
+});
+
+test('keeps the menu open when its button is pressed twice', async ({ page }) => {
+  await page.addInitScript(() => Object.assign(Element.prototype, { requestPointerLock: undefined }));
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  const button = (await page.locator('#open-menu').boundingBox())!;
+  await page.mouse.dblclick(button.x + button.width / 2, button.y + button.height / 2);
+  await page.waitForTimeout(500);
+  await shown(page, 'menu');
+});
+
 test('goes through every screen with the keyboard alone', async ({ page }) => {
   await open(page);
   const press = (key: string) => page.keyboard.press(key);
@@ -358,7 +405,7 @@ test('shows only the basic controls while swimming, and all of them in the menu'
   await open(page);
   await page.locator('#start').click();
   await shown(page, 'playing');
-  await expect(page.locator('#hud .controls dt')).toHaveText(['W / S', 'A / D', 'マウス', 'Space / Shift', 'E', 'Esc']);
+  await expect(page.locator('#hud .controls dt')).toHaveText(['W / S', 'A / D', 'マウス', 'Q / Shift', 'Space', 'E', 'Esc']);
   await page.keyboard.press('Escape');
   await expect(page.locator('#menu .controls')).toContainText('カメラの距離');
 });

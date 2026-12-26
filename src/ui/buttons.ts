@@ -35,6 +35,7 @@ export const SPEED_BUTTONS: ButtonSpec[] = [
 export const LIFT_BUTTONS: ButtonSpec[] = [
   { id: 'rise', label: 'rise', icon: 'M12 19V5M6 11l6-6 6 6', control: 'climb', direction: 1 },
   { id: 'sink', label: 'sink', icon: 'M12 5v14M6 13l6 6 6-6', control: 'climb', direction: -1 },
+  { id: 'dash', label: 'dash', icon: 'M13 3L5 13h6l-1 8 8-10h-6z', control: 'dash', direction: 1 },
 ];
 
 const SVG = 'http://www.w3.org/2000/svg';

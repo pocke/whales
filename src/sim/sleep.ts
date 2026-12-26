@@ -101,6 +101,7 @@ export function restWorld(
   whale.targetYaw = whale.yaw;
   whale.yawRate = whale.lift = whale.avoid = 0;
   whale.leap = null;
+  whale.dash = approach(whale.dash, 0, dt, 0.5);
   const reach = Math.max(length * 3, whale.speed * 3);
   const blocked =
     floor(x + Math.cos(whale.yaw) * reach, z + Math.sin(whale.yaw) * reach) >= whale.position.y - length * 0.6;

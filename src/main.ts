@@ -12,12 +12,13 @@ import { createTouchInput, mergeInputs } from './input/touch';
 import { cloudBaker } from './render/cloudBaker';
 import { createPictureBook } from './render/pictureBook';
 import { callOut, createChorus, hush, muteChorus, passSong, stepChorus } from './sim/chorus';
+import { dashWidening } from './render/fov';
 import { createRenderer } from './render/renderer';
 import { STYLES, type StyleId } from './render/style';
 import { createStyleStage } from './render/styleStage';
 import { createTerrainSource } from './render/terrainSource';
 import { cameraScaleFor, createCamera, stepCamera } from './sim/camera';
-import { MAX_DT } from './sim/flight';
+import { MAX_DT, MAX_SPEED } from './sim/flight';
 import { createDrawPace, frameTimes } from './sim/pace';
 import { createHerd, createSurroundings, observe, stepHerd } from './sim/herd';
 import { createQualityControl } from './settings/quality';
@@ -47,7 +48,7 @@ import { createSharing } from './ui/sharing';
 import { createRiftHint } from './ui/riftHint';
 import { loadStyle, saveStyle, styleOfKey } from './styleChoice';
 import { createDebugPanel } from './ui/debug';
-import { loadDrawInterval, parseOptions } from './ui/debugOptions';
+import { loadDrawInterval, loadShaderCheck, parseOptions } from './ui/debugOptions';
 import { INITIAL_SCREEN, isMuffled, nextScreen, type ScreenEvent } from './ui/screen';
 import { createUi } from './ui/ui';
 import { createSelector, loadChoice, pickOwn, saveChoice, type Choice } from './whale/choice';
@@ -57,6 +58,7 @@ import { SPECIES } from './whale/species';
 
 const query = new URLSearchParams(location.search);
 const canvas = document.getElementById('view') as HTMLCanvasElement;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const storage = () => window.localStorage;
 const shared = decodeScene(query.get(PARAM));
 const terrainSeed = loadWorld(storage, query, shared?.world ?? null);
@@ -196,6 +198,11 @@ function closePhoto() {
   if (mode.current !== 'touch' && !playingUnlocked && input.canLockPointer) void input.requestLock();
 }
 
+function showCurrentPlace() {
+  starting.visit(world.whale.position.y < SEA_LEVEL ? 'sea' : 'sky');
+  ui.showStartPlace(starting.place);
+}
+
 /** 群れの時間が止まる画面に移った時刻 (ミリ秒) */
 let pausedAt: number | null = null;
 
@@ -212,7 +219,8 @@ const dispatch = (event: ScreenEvent) => {
     preview = { camera: createCamera(world.whale, camera.scale), seconds: 0 };
     preview.camera.lookYaw = -2.3;
   }
-  if (previous === 'select' && screen.name !== 'select') starting.closed();
+  if (event === 'toTitle' || (screen.name === 'select' && screen.from === 'menu')) showCurrentPlace();
+  if (previous === 'select' && screen.name !== 'select') starting.settle();
   if (screen.name === 'photo' && previous !== 'photo') photo.enter(camera, world.clock, world.whale, player.length);
   if (previous === 'photo' && screen.name !== 'photo') photo.exit();
   needsRender = true;
@@ -281,6 +289,7 @@ canvas.addEventListener('pointerdown', (event) => {
 
 const ui = createUi({
   requestPlay,
+  closeMenu,
   playUnlocked() {
     audio.unlock();
     playingUnlocked = true;
@@ -308,8 +317,14 @@ const ui = createUi({
   back: () => dispatch('back'),
   chooseWhale,
   chooseStartPlace(place) {
+    if (screen.name === 'title') showCurrentPlace();
+    if (place !== starting.place) {
+      leaveSharedView();
+      held = false;
+    }
     starting.choose(place);
     ui.showStartPlace(place);
+    if (screen.name === 'title') starting.settle();
   },
   chooseStyle(next) {
     requestStyle(next);
@@ -333,10 +348,22 @@ const input = createDesktopInput(canvas, {
     }
     ui.lockChanged();
   },
-  lockFailed: () => dispatch('refused'),
+  lockFailed: () => dispatch(closingMenu ? 'granted' : 'refused'),
 });
 
+/** 固定を断られても、メニューに戻さずに泳ぐ */
+let closingMenu = false;
+
+function closeMenu() {
+  // ダブルタップの 2 回目は、開いたメニューの外に当たる
+  if (performance.now() - menuOpened < 300) return;
+  if (playingUnlocked) return dispatch('back');
+  requestPlay();
+  closingMenu = true;
+}
+
 function requestPlay() {
+  closingMenu = false;
   audio.unlock();
   if (screen.pending) return;
   playingUnlocked = false;
@@ -357,11 +384,12 @@ ui.setLanguage(loadLanguage(storage, navigator.language));
 ui.setInputMode(mode.current);
 ui.showChoice(choice, player);
 ui.showStyle(style);
-ui.showStartPlace(starting.place);
+if (shared) showCurrentPlace();
+else ui.showStartPlace(starting.place);
 ui.show(screen);
 
 function start() {
-  const renderer = createRenderer(canvas);
+  const renderer = createRenderer(canvas, import.meta.env.DEV || options.debug || loadShaderCheck(storage));
   document.body.dataset.depth = renderer.depthMode;
   audio.prepare();
   const terrainSource = createTerrainSource(terrain, renderer.maxTextureLayers);
@@ -414,7 +442,9 @@ function start() {
     const { whale } = world;
     // 選択画面ではクジラと時計を止めたまま、泳ぐ動きと雨や波だけを進める
     const viewed = name === 'photo' ? photo.camera(whale, photoFloor) : name === 'select' ? preview.camera : camera;
-    const swimming = { ...whale, swimPhase: whale.swimPhase + preview.seconds * 1.2, roll: 0, yawRate: 0 };
+    const swimming = { ...whale, swimPhase: whale.swimPhase + preview.seconds * 1.2, roll: 0, yawRate: 0, speed: Math.min(whale.speed, MAX_SPEED), dash: 0 };
+    // 選択画面と写真は、止めた画を落ち着いて見る
+    renderer.widen(name === 'select' || name === 'photo' ? 0 : dashWidening(whale.dash, reducedMotion.matches));
     renderer.setFraming(name === 'photo' ? photo.framing() : ui.framing());
     const { view, pass } = rifts.update(name === 'select' ? { ...world, whale: swimming } : world, herd, renderer.aim(viewed));
     renderer.render(view, viewed, pass);
@@ -514,7 +544,7 @@ function start() {
       // 雨や波は world.time の経過秒で動く
       world.time += dt;
       preview.camera.lookYaw = wrapAngle(preview.camera.lookYaw + dt * 0.35);
-      stepCamera(preview.camera, world.whale, { freeLook: true, title: false }, dt, cameraFloor);
+      stepCamera(preview.camera, { ...world.whale, dash: 0 }, { freeLook: true, title: false }, dt, cameraFloor);
       needsRender = true;
     }
     riftHint(rifts.rift.phase, screen.name !== 'photo' && screen.name !== 'select');

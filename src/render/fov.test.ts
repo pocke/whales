@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { verticalFov } from './fov';
+import { dashWidening, verticalFov } from './fov';
 
 const halfWidth = (aspect: number) => Math.tan((verticalFov(aspect) * Math.PI) / 360) * aspect;
 
@@ -15,5 +15,17 @@ describe('verticalFov', () => {
 
   it('stops widening before the picture distorts', () => {
     expect(verticalFov(0.3)).toBe(75);
+  });
+});
+
+describe('dashWidening', () => {
+  it('widens the view by a few degrees as the dash takes hold', () => {
+    expect(dashWidening(0, false)).toBe(0);
+    expect(dashWidening(1, false)).toBeGreaterThan(4);
+    expect(dashWidening(1, false)).toBeLessThanOrEqual(10);
+  });
+
+  it('leaves the view as it is for players who ask for less motion', () => {
+    expect(dashWidening(1, true)).toBe(0);
   });
 });
