@@ -1,5 +1,5 @@
 // 描画で使う、雲の配置を格子に焼いたデータ
-import { cloudsNear, placedPuff, PUFF_SQUASH, type CloudField } from './clouds';
+import { cloudsNear, placedPuff, puffScale, PUFF_SQUASH, type CloudField } from './clouds';
 import { clamp, smoothstep } from './math';
 
 /** カメラから水平に start より遠い雲は薄れ、end で見えなくなる */
@@ -22,8 +22,11 @@ export const decodeDistance = (byte: number) => (byte / 255) * span + DISTANCE_R
 /** 中心からこれより遠い雲は、描く範囲に入らないので焼かない */
 const VOLUME_RADIUS = 16_000;
 
-/** クジラが足した雲の細い輪は、ノイズで削れて消えるので、この長さ (m) だけ太く焼く */
-const ADDED_SWELL = 20;
+/**
+ * クジラが足した雲の輪は、ノイズで削れて消えるので、この長さ (m) だけ太く焼く。
+ * 球がこれより小さい雲 (吐いた細い雲) は、細く見せるものなので太らせない
+ */
+const RING = { minPuff: 8, swell: 20 };
 
 /** (centerX, centerZ) の周りの、雲の表面までの距離。並びは x, 高さ, z の順に速く変わる */
 export function distanceVolume(field: CloudField, centerX: number, centerZ: number): Uint8Array<ArrayBuffer> {
@@ -35,9 +38,10 @@ export function distanceVolume(field: CloudField, centerX: number, centerZ: numb
   const distances = new Float32Array(columns * layers * columns).fill(DISTANCE_RANGE.max);
   const reach = DISTANCE_RANGE.max;
   const puffs = cloudsNear(field, centerX, centerZ, VOLUME_RADIUS).flatMap(({ cloud, strength }) => {
-    const swell = field.added.includes(cloud) ? ADDED_SWELL : 0;
+    const added = field.added.includes(cloud);
     return cloud.puffs.map((puff) => {
       const placed = placedPuff(cloud, puff, strength);
+      const swell = added && puff.radius >= RING.minPuff ? RING.swell * puffScale(strength) : 0;
       return { ...placed, radius: placed.radius + swell, base: cloud.base };
     });
   });

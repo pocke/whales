@@ -14,14 +14,30 @@ const column = (x: number, center: number, size: number, count: number) =>
   Math.floor(((x - center) / size + 0.5) * count);
 
 describe('cloud maps', () => {
-  it('bakes the clouds a whale added thicker, so that noise does not wear thin rings away', () => {
+  // 半径 puff の球 1 つだけの足した雲を、テクセルの中心に置いて、そこの距離を読む
+  function addedAt(puff: number, strength = 1) {
     const field = createCloudField();
     field.amount = 0;
-    addCloud(field, { x: 0, z: 0, base: 900, puffs: [{ x: 0, y: 1000, z: 0, radius: 8 }] });
+    // 消えかけの雲は底へ寄るので、縮んだ後の高さが 1000m になる所に置く
+    const y = 900 + 100 / Math.sqrt(strength);
+    const id = addCloud(field, { x: 0, z: 0, base: 900, puffs: [{ x: 0, y, z: 0, radius: puff }] });
+    setCloudStrength(field, id, strength);
     const data = distanceVolume(field, -VOLUME.size / VOLUME.columns / 2, -VOLUME.size / VOLUME.columns / 2);
     const middle = VOLUME.columns / 2;
     const layer = Math.floor(((1000 - VOLUME.bottom) / (VOLUME.top - VOLUME.bottom)) * VOLUME.layers);
-    expect(decodeDistance(data[(middle * VOLUME.layers + layer) * VOLUME.columns + middle]!)).toBeLessThan(-10);
+    return decodeDistance(data[(middle * VOLUME.layers + layer) * VOLUME.columns + middle]!);
+  }
+
+  it('bakes the ring a whale added thicker, so that noise does not wear it away', () => {
+    expect(addedAt(8)).toBeLessThan(-10);
+  });
+
+  it('keeps the thin clouds a whale breathes out thin', () => {
+    expect(addedAt(5, 0.45)).toBeGreaterThan(0);
+  });
+
+  it('thins the thickening of a ring while it fades away', () => {
+    expect(addedAt(8, 0.25)).toBeGreaterThan(addedAt(8) + 8);
   });
 
   it('stores the distance to the cloud surface around a center', () => {
@@ -140,6 +156,14 @@ describe('how big the cloud at each point is', () => {
   it('is in proportion to the largest puff of a small cloud', () => {
     const data = bulkVolume(rainy(), 0, 0);
     expect(bulk(data, small.x, small.y, small.z)).toBeCloseTo(small.radius / FULL_PUFF, 1);
+  });
+
+  it('tells a small cloud apart from the big one below it', () => {
+    const field = createCloudField(6);
+    setCloudAmount(field, 1.6);
+    const data = bulkVolume(field, 0, 0);
+    expect(bulk(data, 2149, 1663, -2841)).toBeCloseTo(40 / FULL_PUFF, 1);
+    expect(bulk(data, 2149, 800, -2841)).toBe(1);
   });
 
   it('shrinks while a cloud is fading away', () => {
