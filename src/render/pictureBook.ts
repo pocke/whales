@@ -6,10 +6,12 @@ import { PLAYER_BODY } from '../sim/gesture';
 import type { Herd, Npc } from '../sim/herd';
 import type { World } from '../sim/world';
 import type { Individual } from '../whale/individual';
+import { SPECIES } from '../whale/species';
 import type { WhaleMeshes } from '../whale/loadMesh';
 import { createAbilityFx } from './abilityFx';
 import { createStreaks } from './streaks';
 import { createClouds } from './clouds';
+import { createForest, type Body } from './forest';
 import { createGouache } from './gouache';
 import { createRestingWhales } from './restingWhales';
 import { createSleep, type Sleep } from '../sim/sleep';
@@ -52,6 +54,7 @@ export function createPictureBook(
   const rings = createRings(lighting, style);
   const fx = createAbilityFx(lighting, style, abilities);
   const terrain = createTerrainView(lighting, style, terrainSource, quality);
+  const forest = createForest(lighting, style, terrainSource, quality);
   const sky = createSky(lighting, style);
   const clouds = createClouds(lighting, style, sky.overlay);
   const underwater = createUnderwater(lighting, style, water.items, () => quality().seabed, () => quality().light);
@@ -63,13 +66,14 @@ export function createPictureBook(
   const streaks = createStreaks(lighting, style);
   /** 裂け目の面で切って描く物。裂け目の奥にある分は、窓の外からも見える */
   const clipped = new THREE.Group().add(whales.object, spouts.object, splash.object, rings.object, fx.object, creatures.object, streaks.object);
-  scene.add(sky.object, terrain.object, underwater.object, clouds.object, clipped);
+  scene.add(sky.object, terrain.object, forest.object, underwater.object, clouds.object, clipped);
 
   const watercolor = style === 'watercolor' ? createWatercolor(quality) : null;
   const own = createInstance(player());
   const rest = createRestingWhales(sleep);
   const instances = new WeakMap<Npc, WhaleInstance>();
   const list: WhaleInstance[] = [];
+  const bodies: Body[] = [];
   return {
     scene,
     clip,
@@ -105,6 +109,7 @@ export function createPictureBook(
           ...underwater.warmUpTargets(),
           ...sky.warmUpTargets(),
           ...terrain.warmUpTargets(),
+          ...forest.warmUpTargets(),
         ),
     preload: () => whales.preload(),
     update(state: World, herd: Herd, camera: THREE.Camera) {
@@ -134,6 +139,13 @@ export function createPictureBook(
       creatures.draw(state.origin, state.time);
       underwater.update(state, camera);
       rings.draw(hidesPlayer() ? ringsWithoutPlayer(chorus.rings) : chorus.rings, herd.time, state.origin, camera.position);
+      bodies.length = list.length;
+      list.forEach((whale, i) => {
+        const body = (bodies[i] ??= { position: whale.position, length: 0 });
+        body.position = whale.position;
+        body.length = SPECIES[whale.individual.species].length;
+      });
+      forest.update(state, camera, bodies);
       sky.update(state, herd);
       clouds.update(state);
       watercolor?.update(state, list, own);

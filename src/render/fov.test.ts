@@ -25,6 +25,12 @@ describe('dashWidening', () => {
     expect(dashWidening(1, false)).toBeLessThanOrEqual(10);
   });
 
+  it('opens a little further on a push of the tail', () => {
+    expect(dashWidening(0, false, 1)).toBeGreaterThan(0.5);
+    expect(dashWidening(0, false, 1)).toBeLessThanOrEqual(2);
+    expect(dashWidening(0, true, 1)).toBe(0);
+  });
+
   it('leaves the view as it is for players who ask for less motion', () => {
     expect(dashWidening(1, true)).toBe(0);
   });

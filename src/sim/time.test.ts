@@ -3,10 +3,12 @@ import {
   createClock,
   DAY_SECONDS,
   formatHour,
+  HOUR_SECONDS,
   MAX_SPEED,
   setSpeed,
   parseHour,
   setHour,
+  hurrySkip,
   skipHours,
   START_HOUR,
   stepClock,
@@ -104,5 +106,38 @@ describe('clock edge cases', () => {
     expect(clock.speed).toBe(0);
     setSpeed(clock, Number.NaN);
     expect(clock.speed).toBe(0);
+  });
+});
+
+describe('hurrying a skip', () => {
+  const DT = 1 / 60;
+
+  it.each([0.5, 3, 7, 11, 13])('carries on from the speed it had after %f seconds, and never turns back', (seconds) => {
+    const clock = createClock(0);
+    skipHours(clock, 23, 14);
+    const steps: number[] = [];
+    const step = () => {
+      const before = clock.hour;
+      stepClock(clock, DT);
+      steps.push(clock.hour - before);
+    };
+    for (let i = 0; i < seconds * 60; i++) step();
+    const [last] = steps.slice(-1);
+    const wind = clock.weatherSeconds - clock.hour * HOUR_SECONDS;
+    hurrySkip(clock, 2);
+    steps.length = 0;
+    while (clock.skip && steps.length < 120) step();
+    expect(steps[0]).toBeGreaterThan(last * 0.8);
+    expect(steps[0]).toBeLessThan(last + 0.03);
+    expect(Math.min(...steps)).toBeGreaterThanOrEqual(0);
+    expect(clock.skip).toBeNull();
+    expect(clock.hour).toBeCloseTo(23, 6);
+    expect(clock.weatherSeconds - clock.hour * HOUR_SECONDS).toBeCloseTo(wind, 6);
+  });
+
+  it('leaves a clock which is not skipping alone', () => {
+    const clock = createClock(5);
+    hurrySkip(clock, 2);
+    expect(clock.skip).toBeNull();
   });
 });

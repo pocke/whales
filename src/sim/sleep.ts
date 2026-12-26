@@ -1,15 +1,18 @@
 import type { Individual } from '../whale/individual';
 import type { SpeciesId } from '../whale/species';
 import { CLOUD_TOP } from './clouds';
-import { MIN_SPEED, type FloorHeight } from './flight';
+import { cutLeap, MIN_SPEED, type FloorHeight } from './flight';
+import { stepTailBeat } from './kick';
 import { approach, clamp, smoothstep } from './math';
-import { skipHours, stepClock, type Clock } from './time';
+import { hurrySkip, skipHours, stepClock, type Clock } from './time';
 import { rebase, stepSkies, type World } from './world';
 
 /** 眠る長さによらず、この秒数で時刻を早送りする */
 export const SLEEP_SECONDS = 14;
 /** 眠る姿勢に移る秒数と、起きる秒数 */
 const SETTLE_SECONDS = 2.5;
+/** 途中で起こされたときに、残りの時刻を早送りする秒数 */
+const HURRY_SECONDS = 2;
 export const MAX_HOURS = 24;
 export const MORNING = 6;
 export const EVENING = 17.5;
@@ -33,10 +36,10 @@ export function startSleep(sleep: Sleep, clock: Clock, hours: number): void {
   skipHours(clock, clamp(hours, 1 / 60, MAX_HOURS), SLEEP_SECONDS);
 }
 
-/** 早送りを今の時刻で止めて、起き始める */
+/** 起きる時刻まで急いで早送りしながら、起き始める */
 export function wake(sleep: Sleep, clock: Clock): void {
   if (sleep.phase !== 'sleeping') return;
-  clock.skip = null;
+  hurrySkip(clock, HURRY_SECONDS);
   sleep.phase = 'waking';
 }
 
@@ -46,7 +49,7 @@ export function stepSleep(sleep: Sleep, clock: Clock, dt: number): void {
   if (sleep.phase === 'sleeping' && !clock.skip) sleep.phase = 'waking';
   const change = dt / SETTLE_SECONDS;
   sleep.settled = clamp(sleep.settled + (sleep.phase === 'sleeping' ? change : -change), 0, 1);
-  if (sleep.phase === 'waking' && sleep.settled === 0) sleep.phase = 'awake';
+  if (sleep.phase === 'waking' && sleep.settled === 0 && !clock.skip) sleep.phase = 'awake';
 }
 
 export const sleepWeight = (sleep: Sleep) => smoothstep(sleep.settled);
@@ -86,6 +89,7 @@ export function restWorld(
       ground = Math.max(ground, floor(x + Math.cos(angle) * radius, z + Math.sin(angle) * radius));
     }
   }
+  cutLeap(whale);
   const { y } = whale.position;
   const clear = ground + length * 0.6 + 8;
   // 海の中で眠ったら、海面へは出ない
@@ -100,7 +104,6 @@ export function restWorld(
   whale.roll = approach(whale.roll, 0, dt, 0.8);
   whale.targetYaw = whale.yaw;
   whale.yawRate = whale.lift = whale.avoid = 0;
-  whale.leap = null;
   whale.dash = approach(whale.dash, 0, dt, 0.5);
   const reach = Math.max(length * 3, whale.speed * 3);
   const blocked =
@@ -110,9 +113,13 @@ export function restWorld(
   whale.speed = approach(whale.speed, speed, dt, blocked ? 0.3 : 1.5);
   whale.position.x += Math.cos(whale.yaw) * whale.speed * dt;
   whale.position.z += Math.sin(whale.yaw) * whale.speed * dt;
-  whale.swimPhase += 2 * restingPose(species, 0, 0).swimStrength * dt;
+  const usual = 2 * restingPose(species, 0, 0).swimStrength;
+  stepTailBeat(whale, { held: false, shortfall: 0, tempo: whale.tempo, length, usual }, dt);
   world.time += dt;
+  const { hour, skip } = world.clock;
   stepClock(world.clock, dt);
+  // 時間の速さを上げていると、起き上がる間に選んだ時刻を過ぎる
+  if (waking && !skip) world.clock.hour = hour;
   stepSkies(world, dt, floor);
   rebase(world);
 }
