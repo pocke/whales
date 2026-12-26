@@ -94,9 +94,12 @@ describe('体を囲む形', () => {
 
 describe('画面に入るかを調べる球', () => {
   it.each(everyVariant)('$species $variant の体を囲む形は、createAnchor が画面に入るかを調べる球に収まる', ({ species, variant }) => {
-    for (let seed = 1; seed <= 20; seed++) {
-      const individual = { ...individualOf(species, seed), variant };
-      expect(bodyHull(individual, true, true).radius / individual.length).toBeLessThanOrEqual(cullRadius(individual) / individual.length);
+    const individuals = Array.from({ length: 500 }, (_, seed) => individualOf(species, seed + 1))
+      .filter((individual) => individual.variant === variant)
+      .slice(0, 20);
+    expect(individuals.length).toBeGreaterThan(0);
+    for (const individual of individuals) {
+      expect(bodyHull(individual, true, true).radius * individual.scale).toBeLessThanOrEqual(cullRadius(individual));
     }
   });
 });
