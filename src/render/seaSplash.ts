@@ -50,7 +50,7 @@ float splashHeight(float r, float R, float strength, float age) {
   float length_ = R * 1.1, front = R + sqrt(9.8 * length_ / 6.2831853) * age;
   float ring = depth * .26 * splashBump((r - front + length_ * .4) / (length_ * .7)) * cos((r - front) / length_ * 6.2831853)
     * sqrt(R / max(r, R)) * smoothstep(0., rise, age) * exp(-age / 9.);
-  return (crater + mound + ring) * smoothstep(0., 10., ${f(FOOTPRINT_LIFE)} - age);
+  return (crater + mound + ring) * smoothstep(0., ${f(FOAM_FADE)}, ${f(FOOTPRINT_LIFE)} - age);
 }
 
 /** slope は海面の傾き、foam は泡の濃さ (0〜1)、air は水に混じった泡の濃さ。footprint は 1 画素が覆う長さ */

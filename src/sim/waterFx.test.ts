@@ -120,6 +120,33 @@ describe('using the marks of the sea again', () => {
     expect(left).toContain(20);
   });
 
+  it('starts to fade the farthest of the marks about as thin as the thinnest one, not a much thicker one', () => {
+    const fx = createWaterFx();
+    const player: Body = { ...body(-50), id: -9, x: 0, speed: 0 };
+    for (let id = 0; id < 6; id++) {
+      stepWaterFx(fx, [player, { ...body(1, -10), id, x: 20 + id * 10 }], 0.5);
+      stepWaterFx(fx, [player, { ...body(-1, -10), id, x: 20 + id * 10 }], 0.5);
+    }
+    expect(fx.footprints.filter((f) => f.wave && f.retired !== Infinity).map((f) => f.x)).toEqual([30]);
+  });
+
+  it('gives up the farther one of two equally thick marks', () => {
+    const fx = createWaterFx();
+    const player: Body = { ...body(-50), id: -9, x: 0, speed: 0 };
+    const bodies = (y: number) => [player, ...[60, 20, 90, 30, 40, 50].map((x, id) => ({ ...body(y, -10), id, x }))];
+    stepWaterFx(fx, bodies(1), 0.1);
+    stepWaterFx(fx, bodies(-1), 0.1);
+    expect(fx.footprints.filter((f) => f.wave && f.retired !== Infinity).map((f) => f.x)).toEqual([90]);
+  });
+
+  it('leaves no mark for a splash too far to be seen', () => {
+    const fx = createWaterFx();
+    const player: Body = { ...body(-50), id: -9, x: 0, speed: 0 };
+    stepWaterFx(fx, [player, { ...body(1, -10), x: 900 }], 0.1);
+    stepWaterFx(fx, [player, { ...body(-1, -10), x: 900 }], 0.1);
+    expect(fx.footprints.filter((f) => f.start >= 0 && f.wave)).toEqual([]);
+  });
+
   it('does not let a far splash take the place of a mark which still shows near the player', () => {
     const fx = createWaterFx();
     const player: Body = { ...body(-50), id: -9, x: 0, speed: 0 };
@@ -175,6 +202,31 @@ describe('the water on a body which jumped out', () => {
     expect(fx.wet[0]!.show).toBeLessThan(1);
     for (let i = 0; i < 3; i++) stepWaterFx(fx, [body(-3, -12)], 0.1);
     expect(fx.wet).toEqual([]);
+  });
+
+  it('lets a third body wait until one of the two places for running water is free', () => {
+    const fx = createWaterFx();
+    const bodies = (ys: number[]) => ys.map((y, id) => ({ ...body(y, 12), id }));
+    stepWaterFx(fx, bodies([-1, -1, -1]), 0.1);
+    for (let i = 1; i <= 5; i++) stepWaterFx(fx, bodies([i, i, i]), 0.1);
+    expect(fx.wet).toHaveLength(2);
+    for (let i = 0; i < 3; i++) stepWaterFx(fx, bodies([-3, 8, 8]), 0.1);
+    expect(fx.wet).toHaveLength(2);
+    expect(Math.min(...fx.wet.map((w) => w.show))).toBeLessThan(1);
+  });
+
+  it('counts anew from a second strong jump', () => {
+    const fx = jump(1);
+    stepWaterFx(fx, [body(-1, -12)], 0.1);
+    stepWaterFx(fx, [body(1, 12)], 0.8);
+    expect(fx.tracks.get(0)!.leftAt).toBe(fx.time);
+  });
+
+  it('keeps counting from the jump when a weak one follows while the water fades', () => {
+    const fx = jump(1);
+    stepWaterFx(fx, [body(-1, -12)], 0.1);
+    stepWaterFx(fx, [body(1, 1)], 0.8);
+    expect(fx.tracks.get(0)!.leftAt).toBeCloseTo(0.2);
   });
 
   it('keeps the velocity when a frame takes no time', () => {

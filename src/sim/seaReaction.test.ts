@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FOOTPRINT_LIFE, foamAmount, seaHeight, type Footprint } from './seaReaction';
+import { FOOTPRINT_LIFE, seaHeight, visibility, type Footprint } from './seaReaction';
 
 const print = (over: Partial<Footprint> = {}): Footprint => ({ x: 10, z: -4, yaw: 0, radius: 6, strength: 0.8, start: 0, wave: true, retired: Infinity, ...over });
 const at = (f: Footprint, distance: number, age: number) => seaHeight(f, f.x, f.z + distance, age);
@@ -31,19 +31,14 @@ describe('seaHeight', () => {
   });
 });
 
-describe('foamAmount', () => {
-  const amount = (age: number, over: Partial<Footprint> = {}) => foamAmount(print(over), age);
+describe('visibility', () => {
+  const amount = (age: number, over: Partial<Footprint> = {}) => visibility(print(over), print(over).start + age);
 
   it('leaves foam which stays for tens of seconds and thins out', () => {
     expect(amount(1)).toBeGreaterThan(0.7);
     expect(amount(12)).toBeGreaterThan(0.2);
     expect(amount(12)).toBeLessThan(amount(4));
     expect(amount(FOOTPRINT_LIFE)).toBe(0);
-  });
-
-  it('wells up instead of appearing at once', () => {
-    expect(amount(0)).toBe(0);
-    expect(amount(0.07)).toBeLessThan(amount(0.3));
   });
 
   it('is gone much sooner behind a swimming body', () => {

@@ -80,6 +80,8 @@ const DRIP_INTERVAL = 0.25;
 /** 体の水が現れる秒数と、水に沈んで消える秒数 */
 const WET_RISE = 0.25;
 const WET_SINK = 0.25;
+/** 同時に水を流せる体の数 */
+export const WET_BODIES = 2;
 /** 体の太さの半径。体長との比 */
 const GIRTH = 0.1;
 const LEVEL_SLOPE = 0.1;
@@ -200,11 +202,9 @@ function mark(fx: WaterFx, from: number, count: number, print: Omit<Footprint, '
   }
   Object.assign(slot, print, { retired: Infinity });
   if (slots.some((f) => f.start < 0 || f.retired !== Infinity)) return;
-  const thinner = (a: Footprint, b: Footprint) => {
-    const difference = visibility(a, fx.time) - visibility(b, fx.time);
-    return Math.abs(difference) > 0.05 ? difference < 0 : far(a) > far(b);
-  };
-  slots.filter((f) => f !== slot).reduce((a, b) => (thinner(b, a) ? b : a)).retired = fx.time;
+  const others = slots.filter((f) => f !== slot);
+  const thinnest = Math.min(...others.map((f) => visibility(f, fx.time)));
+  others.filter((f) => visibility(f, fx.time) <= thinnest + 0.05).reduce((a, b) => (far(b) > far(a) ? b : a)).retired = fx.time;
 }
 
 function wake(fx: WaterFx, track: Track, body: Body, crossing: Crossing) {
@@ -240,7 +240,22 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
     if (crossing) fx.collars.push(crossing);
     let track = fx.tracks.get(body.id);
     if (!track) {
-      fx.tracks.set(body.id, (track = { y: body.y, lastSplash: -Infinity, dripUntil: 0, nextDrip: 0, seen: 0, x: body.x, z: body.z, wakeX: Infinity, wakeZ: Infinity, velocity: { vx: 0, vy: 0, vz: 0 }, leftAt: 0, amount: 0, show: 0 }));
+      track = {
+        y: body.y,
+        lastSplash: -Infinity,
+        dripUntil: 0,
+        nextDrip: 0,
+        seen: 0,
+        x: body.x,
+        z: body.z,
+        wakeX: Infinity,
+        wakeZ: Infinity,
+        velocity: { vx: 0, vy: 0, vz: 0 },
+        leftAt: 0,
+        amount: 0,
+        show: 0,
+      };
+      fx.tracks.set(body.id, track);
     }
     if (crossing) wake(fx, track, body, crossing);
     const kind = track.y >= 0 && body.y < 0 ? 'enter' : track.y < 0 && body.y >= 0 ? 'exit' : null;
@@ -256,7 +271,7 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
       events.push({ id: body.id, kind, strength, x: body.x, z: body.z });
       track.dripUntil = kind === 'exit' && strength > 0.2 ? fx.time + DRIP_SECONDS : 0;
       track.nextDrip = fx.time + DRIP_INTERVAL;
-      if (kind === 'exit') track.leftAt = fx.time;
+      if (track.dripUntil > 0) track.leftAt = fx.time;
     }
     if (fx.time < track.dripUntil && fx.time >= track.nextDrip && body.y > 0) {
       track.nextDrip = fx.time + DRIP_INTERVAL;
@@ -264,7 +279,9 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
     }
     const wet = fx.time < track.dripUntil && body.y > 0;
     if (wet) track.amount = (track.dripUntil - fx.time) / DRIP_SECONDS;
-    track.show = clamp(track.show + (wet ? dt / WET_RISE : -dt / WET_SINK), 0, 1);
+    // 空きを待つ体は現れないでいて、空いてから徐々に現れる
+    const room = track.show > 0 || [...fx.tracks.values()].filter((t) => t.show > 0).length < WET_BODIES;
+    track.show = clamp(track.show + (!wet ? -dt / WET_SINK : room ? dt / WET_RISE : 0), 0, 1);
     if (track.show > 0) {
       const { x, y, z, yaw, pitch, length } = body;
       fx.wet.push({ x, y, z, yaw, pitch, length, ...track.velocity, amount: track.amount, show: track.show, since: fx.time - track.leftAt });

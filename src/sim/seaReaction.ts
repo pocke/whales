@@ -64,9 +64,6 @@ export function seaHeight(f: Footprint, x: number, z: number, age: number) {
 const foamBase = (f: Footprint, age: number) =>
   (0.5 + 0.5 * f.strength) * Math.exp(-age / (f.wave ? SPLASH_FOAM_SECONDS : WAKE_FOAM_SECONDS)) * fade(age);
 
-/** 模様と縁を掛ける前の泡の量。GPU の式は render/seaSplash.ts */
-export const foamAmount = (f: Footprint, age: number) => (age < 0 ? 0 : foamBase(f, age) * smoothstep(clamp(age / FOAM_RISE, 0, 1)));
-
 /** 枠を空けるために消している跡の、残りの濃さ */
 export const retireOpacity = (f: Footprint, time: number) => clamp(1 - (time - f.retired) / RETIRE_SECONDS, 0, 1);
 
