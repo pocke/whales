@@ -197,6 +197,9 @@ function climbNeeded(whale: WhaleState, yaw: number, speed: number, floor: Floor
   return needed;
 }
 
+/** 高さ y を泳ぐ体の進む速さの、空中に対する割合。dash は 0〜1 */
+export const dragAt = (y: number, dash: number) => 1 - (1 - (WATER_DRAG + (DASH_WATER_DRAG - WATER_DRAG) * dash)) * immersion(y);
+
 export function stepWhale(whale: WhaleState, controls: Controls, frameTime: number, floor: FloorHeight): void {
   const dt = Math.min(frameTime, MAX_DT);
   if (dt <= 0) return;
@@ -220,7 +223,7 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
     return;
   }
   const wet = immersion(whale.position.y);
-  const drag = 1 - (1 - (WATER_DRAG + (DASH_WATER_DRAG - WATER_DRAG) * whale.dash)) * wet;
+  const drag = dragAt(whale.position.y, whale.dash);
 
   // 目標が等速で動く間の追従を解析解で求める。終点の目標に向かって指数減衰させると dt で結果が変わる
   const turnRate = controls.turn * TURN_RATE * (1 - 0.35 * wet);
@@ -307,10 +310,12 @@ function arcHitsLand(whale: WhaleState, { x, y, z }: Vec3, controls: Controls, f
 }
 
 /** 体が長いほど高く跳ぶ */
+export const leapSpeed = (vertical: number, bodyLength: number) =>
+  (5 + 1.2 * Math.min(vertical, LEAP_VERTICAL_LIMIT)) * Math.sqrt(clamp(bodyLength / 14, 0.5, 1.8));
+
 function launch(whale: WhaleState, controls: Controls, floor: FloorHeight) {
-  const size = Math.sqrt(clamp(whale.bodyLength / 14, 0.5, 1.8));
   const forward = whale.speed * Math.cos(whale.pitch);
-  const up = (5 + 1.2 * Math.min(whale.verticalSpeed, LEAP_VERTICAL_LIMIT)) * size;
+  const up = leapSpeed(whale.verticalSpeed, whale.bodyLength);
   const leap = { x: Math.cos(whale.yaw) * forward, y: up, z: Math.sin(whale.yaw) * forward, launch: up };
   if (arcHitsLand(whale, leap, controls, floor)) return;
   // 弧の間は体の傾きが pitch だけになるので、上昇の操作などで起こしていた分を引き継ぐ

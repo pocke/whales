@@ -15,8 +15,8 @@ const meshes = (splash: ReturnType<typeof make>) => splash.object.children as TH
 function enter(fx: WaterFx, times: number) {
   for (let id = 0; id < times; id++) {
     const body = (y: number): Body => ({ id, x: 1100 + id, y, z: -2000, vy: -12, length: 14, yaw: 0, pitch: -0.8, speed: 8 });
+    stepWaterFx(fx, [body(8)], 0.2);
     stepWaterFx(fx, [body(1)], 0.2);
-    stepWaterFx(fx, [body(-1)], 0.2);
   }
 }
 

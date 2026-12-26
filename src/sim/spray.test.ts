@@ -3,7 +3,7 @@ import { farthestFirst, PUFF, PUFF_AIR, PUFF_COLLAR, PUFF_STRIDE, PUFF_WATER, sp
 import type { Crossing, Splash } from './waterFx';
 
 const splash = (over: Partial<Splash> = {}): Splash => ({
-  kind: 'enter', x: 100, y: 0, z: 50, yaw: 0, size: 14, strength: 0.8, start: 0, seed: 3, ...over,
+  kind: 'enter', x: 100, y: 0, z: 50, yaw: 0, size: 14, strength: 0.8, start: 0, seed: 3, span: 0, dx: 0, dz: 0, headFirst: true, stop: 100, ...over,
 });
 
 function puffs(s: Splash, age: number) {
@@ -83,7 +83,7 @@ describe('writeSplashPuffs', () => {
   });
 
   it('thins the foam around a body billow by billow', () => {
-    const crossing: Crossing = { id: 1, x: 0, z: 0, yaw: 0, long: 4, wide: 1.4, churn: 1, opacity: 1 };
+    const crossing: Crossing = { id: 1, x: 0, z: 0, yaw: 0, long: 4, wide: 1.4, churn: 1, opacity: 1, lift: 0 };
     const alphaAt = (share: number) => {
       const out = new Float32Array(200 * PUFF_STRIDE);
       const count = writeCollarPuffs(out, 0, crossing, 3, share);
@@ -110,7 +110,7 @@ describe('writeSplashPuffs', () => {
 });
 
 describe('writeCollarPuffs', () => {
-  const crossing: Crossing = { id: 1, x: 0, z: 0, yaw: 0, long: 4, wide: 1.4, churn: 0.8, opacity: 1 };
+  const crossing: Crossing = { id: 1, x: 0, z: 0, yaw: 0, long: 4, wide: 1.4, churn: 0.8, opacity: 1, lift: 0 };
   it('puts foaming water around the body where it cuts the surface', () => {
     const out = new Float32Array(200 * PUFF_STRIDE);
     const count = writeCollarPuffs(out, 0, crossing, 2, 1);
@@ -125,7 +125,7 @@ describe('writeCollarPuffs', () => {
 describe('the puffs in a reused buffer', () => {
   it('does not keep the velocity of a splash in the foam around a body', () => {
     const out = new Float32Array(200 * PUFF_STRIDE).fill(9);
-    const crossing: Crossing = { id: 1, x: 0, z: 0, yaw: 0, long: 4, wide: 1.4, churn: 0.8, opacity: 1 };
+    const crossing: Crossing = { id: 1, x: 0, z: 0, yaw: 0, long: 4, wide: 1.4, churn: 0.8, opacity: 1, lift: 0 };
     const count = writeCollarPuffs(out, 0, crossing, 2, 1);
     for (let i = 0; i < count; i++) {
       const o = i * PUFF_STRIDE;
@@ -140,5 +140,132 @@ describe('farthestFirst', () => {
     [5, 30, 12].forEach((x, i) => (out[i * PUFF_STRIDE + PUFF.x] = x));
     const order = farthestFirst(out, 3, { x: 0, y: 0, z: 0 });
     expect(Array.from(order)).toEqual([1, 2, 0]);
+  });
+});
+
+describe('the water of a body passing through the surface', () => {
+  /** 通り道は x 方向に 12 m、1 秒 */
+  const long = (over: Partial<Splash> = {}) => splash({ span: 1, dx: -12, ...over });
+  const seen = (s: Splash, age: number) => above(s, age).filter((p) => p.alpha > 0.05);
+  const xs = (s: Splash, age: number) => seen(s, age).map((p) => p.x);
+
+  for (const kind of ['exit', 'enter'] as const) {
+    it(`starts where the body first cuts the surface and follows it to the other end (${kind})`, () => {
+      // 先に通る端は x = 106、後の端は x = 94
+      expect(Math.min(...xs(long({ kind }), 0.12))).toBeGreaterThan(100);
+      expect(Math.min(...xs(long({ kind }), 0.95))).toBeLessThan(98);
+    });
+  }
+
+  it('keeps throwing water up while the body is going through', () => {
+    const fresh = (age: number) => seen(long({ kind: 'exit' }), age).filter((p) => p.y < 2).length;
+    expect(fresh(0.9)).toBeGreaterThan(20);
+  });
+
+  it('gives a last flick where the tail comes out', () => {
+    const near = (age: number) => seen(long({ kind: 'exit' }), age).filter((p) => p.x < 96 && p.y > 1).length;
+    expect(near(1.35)).toBeGreaterThan(near(0.9) + 5);
+  });
+
+  it('lets the water thrown up on the way out fall instead of hanging in the same shape', () => {
+    const aloft = (age: number) => puffs(long({ kind: 'exit' }), age).filter((p) => p.kind === PUFF_AIR && p.alpha > 0.2 && p.y > 1.5).length;
+    expect(aloft(2.4)).toBeLessThan(aloft(1.2) * 0.15);
+  });
+
+  it('brings the water thrown up on the way out down as fast as it rose', () => {
+    const high = (age: number) => puffs(long({ kind: 'exit' }), age).filter((p) => p.kind === PUFF_AIR && p.y > 1.5).length;
+    expect(high(2.2)).toBeLessThan(high(1.2) * 0.3);
+  });
+
+  it('raises the middle column only after the body has sunk', () => {
+    const column = (age: number) => {
+      const s = long({ dx: 0 });
+      return puffs(s, age).filter((p) => p.kind === PUFF_AIR && p.y > splashShape(s).height * 0.8).length;
+    };
+    expect(column(1)).toBe(0);
+    expect(column(1 + splashShape(long()).rise * 1.4)).toBeGreaterThan(5);
+  });
+
+  it('throws nothing which would be born after the body turned back', () => {
+    const late = (s: Splash) => seen(s, 1.8).filter((p) => p.x < 97).length;
+    for (const kind of ['exit', 'enter'] as const) {
+      expect(late(long({ kind, stop: 0.3 }))).toBe(0);
+      expect(late(long({ kind }))).toBeGreaterThan(0);
+    }
+  });
+
+  it('bursts bubbles round the head, which the camera under the water sees', () => {
+    const bubbles = puffs(long({ kind: 'exit' }), 0.2).filter((p) => p.kind === PUFF_WATER && p.alpha > 0.3 && p.x > 102);
+    expect(bubbles.length).toBeGreaterThan(20);
+  });
+
+  it('does not make many more billows than a splash at one spot did', () => {
+    for (const kind of ['exit', 'enter'] as const) {
+      const out = new Float32Array(2000 * PUFF_STRIDE);
+      let most = 0;
+      for (let age = 0; age < 6; age += 0.1) most = Math.max(most, writeSplashPuffs(out, 0, long({ kind }), age));
+      expect(most).toBeLessThanOrEqual(380);
+    }
+  });
+});
+
+describe('the column of water lifted by a body coming out', () => {
+  const exit = (size: number, strength: number, span: number) => splash({ kind: 'exit', size, strength, span, dx: -size / 2 });
+  /** 濃い塊のうち、上から 10 番目の高さ */
+  const column = (s: Splash, age: number) =>
+    puffs(s, age).filter((p) => p.kind === PUFF_AIR && p.alpha > 0.3).map((p) => p.y).sort((a, b) => b - a)[9] ?? 0;
+  const ages = Array.from({ length: 360 }, (_, i) => i / 60);
+  const peak = (s: Splash) => Math.max(...ages.map((age) => column(s, age)));
+
+  for (const size of [14, 25]) {
+    it(`stands higher after a dash than after an ordinary leap (${size} m)`, () => {
+      expect(peak(exit(size, 1, 0.25))).toBeGreaterThan(peak(exit(size, 0.56, 1.2)) * 1.2);
+    });
+  }
+
+  for (const [size, strength, span] of [[14, 0.56, 1.2], [14, 1, 0.25], [25, 0.56, 2]] as const) {
+    it(`comes down through the heights between and is gone, without standing still (${size} m, span ${span})`, () => {
+      const s = exit(size, strength, span);
+      const top = peak(s);
+      const high = ages.filter((age) => column(s, age) > top * 0.8);
+      expect(high.at(-1)! - high[0]!).toBeLessThan(0.4 * Math.sqrt(size));
+      const falling = ages.filter((age) => age > high.at(-1)! && column(s, age) < top * 0.6 && column(s, age) > top * 0.25);
+      expect(falling.length).toBeGreaterThan(8);
+      expect(column(s, high.at(-1)! + 0.4 * Math.sqrt(size))).toBeLessThan(top * 0.1);
+    });
+  }
+
+  it('is seen coming down, rather than fading away at the top', () => {
+    const s = exit(14, 0.56, 1.2);
+    const out = new Float32Array(1000 * PUFF_STRIDE);
+    const seen = new Map<number, { highest: number; last: number }>();
+    for (const age of ages) {
+      const count = writeSplashPuffs(out, 0, s, age);
+      for (let i = 0; i < count; i++) {
+        const o = i * PUFF_STRIDE;
+        if (out[o + PUFF.kind] !== PUFF_AIR || out[o + PUFF.alpha]! < 0.1) continue;
+        const y = out[o + PUFF.y]!;
+        const puff = seen.get(out[o + PUFF.seed]!) ?? { highest: 0, last: 0 };
+        seen.set(out[o + PUFF.seed]!, { highest: Math.max(puff.highest, y), last: y });
+      }
+    }
+    const top = peak(s);
+    const high = [...seen.values()].filter((p) => p.highest > top * 0.6);
+    expect(high.length).toBeGreaterThan(20);
+    expect(high.filter((p) => p.last < p.highest * 0.6).length).toBeGreaterThan(high.length * 0.9);
+  });
+
+  it('does not fall much faster than a free fall', () => {
+    for (const size of [8, 25]) {
+      const s = exit(size, 1, 0.3);
+      const out = new Float32Array(1000 * PUFF_STRIDE);
+      const free = Math.sqrt(2 * 9.8 * splashShape(s).height);
+      let fastest = 0;
+      for (const age of ages) {
+        const count = writeSplashPuffs(out, 0, s, age);
+        for (let i = 0; i < count; i++) fastest = Math.min(fastest, out[i * PUFF_STRIDE + PUFF.vy]!);
+      }
+      expect(fastest).toBeGreaterThan(-1.35 * free);
+    }
   });
 });

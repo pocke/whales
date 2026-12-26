@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createSplashShares, followDetail, stepSplashShares } from './splashShare';
 import type { Splash } from './waterFx';
 
-const splash = (over: Partial<Splash> = {}): Splash => ({ kind: 'enter', x: 0, y: 0, z: 0, yaw: 0, size: 14, strength: 0.8, start: 0, seed: 1, ...over });
+const splash = (over: Partial<Splash> = {}): Splash => ({ kind: 'enter', x: 0, y: 0, z: 0, yaw: 0, size: 14, strength: 0.8, start: 0, seed: 1, span: 0, dx: 0, dz: 0, headFirst: true, stop: 100, ...over });
 const eye = { x: 0, y: 4, z: 30 };
 /** time まで、1/60 秒ずつ進める */
 function run(state: ReturnType<typeof createSplashShares>, splashes: Splash[], from: number, to: number) {
