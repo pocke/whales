@@ -288,11 +288,11 @@ void main() {
     float sheet = clamp(floor(depth), 0., 5.);
     vec3 air = skyColor(normalize(vec3(vWorld.x - cameraPosition.x, .03 * dist, vWorld.z - cameraPosition.z)));
     // 手前から若草、桃、藤の紙を重ね、奥ほど空の色で淡くする
-    vec3 layer = mix(lin(vec3(.66, .80, .42)), lin(vec3(.97, .68, .56)), clamp(sheet - 1., 0., 1.));
+    vec3 layer = mix(lin(vec3(.66, .80, .48)), lin(vec3(.95, .80, .72)), clamp(sheet - 1., 0., 1.));
     layer = mix(layer, lin(vec3(.78, .66, .86)), clamp(sheet - 2., 0., 1.));
     layer = mix(layer, dot(layer, vec3(.3, .6, .1)) * vec3(.45, .62, 1.7), seaDarkness * .8);
     layer *= ambientColor + sunColor * (.45 + .25 * l);
-    layer = mix(layer, air, smoothstep(1., 6., sheet) * .5);
+    layer = mix(layer, air, .2 + .65 * smoothstep(0., 4., sheet));
     float clear = (1. - cameraCloud) * (mist.x > 0. ? 1. - mistAmount(cameraPosition, normalize(vWorld - cameraPosition), dist) : 1.);
     hazy = mix(hazy, layer, smoothstep(.5, 2.5, depth) * .85 * clear);
     // 近い層の縁は飛ぶと山肌を滑って見えるので、遠い層にだけ残す
