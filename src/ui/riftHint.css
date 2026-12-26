@@ -1,4 +1,7 @@
 .rift-hint {
+  /* 輪の要素の高さ。縁はこの 1 / 1.6 の高さになるので、用意の始めに画面の 1 割、終わりに 3 割ほどになる */
+  --height: min(48vh, 90vw);
+  --size: calc(0.333 + 0.667 * var(--progress, 0));
   position: fixed;
   left: 50%;
   top: 38%;
@@ -9,92 +12,155 @@
   display: none;
 }
 
-/* 裂け目が開くのに合わせて、横に広がりながら消える */
-.rift-hint.leaving {
-  animation: rift-leave 0.3s ease-in forwards;
+.rift-hint .spot {
+  animation: rift-open 0.2s ease-out both;
+}
+
+.rift-hint.quick .spot {
+  animation-delay: 0.3s;
+}
+
+/* 本物の窓が同じ形から広がるので、光だけを短く薄れさせる */
+.rift-hint.leaving .spot {
+  animation: rift-leave 0.3s ease-out forwards;
+}
+
+/* 用意の進み具合まで大きくなる。進み具合が止まっている間は、creep が少しずつ広げる */
+.rift-hint .ring {
+  position: absolute;
+  left: calc(var(--height) * -0.7);
+  top: calc(var(--height) * -0.5);
+  width: calc(var(--height) * 1.4);
+  height: var(--height);
+  scale: var(--size);
+  transition: scale 1.2s ease-out;
+}
+
+.rift-hint .creep,
+.rift-hint i,
+.rift-hint b {
+  position: absolute;
+  inset: 0;
+}
+
+.rift-hint .creep {
+  animation: rift-creep 12s ease-out forwards;
+}
+
+.rift-hint b {
+  background-size: 100% 100%;
+  animation: rift-pulse 0.45s ease-in-out infinite alternate;
+}
+
+.rift-hint i {
+  overflow: hidden;
+  --inner: #ffd9a0;
+  --middle: #ff9fb2;
+  --outer: #9fd8ff;
+}
+
+.rift-hint[data-style='lowPoly'] i {
+  --inner: #f6e27a;
+  --middle: #7fe0c0;
+  --outer: #2fa8d8;
+}
+
+.rift-hint[data-style='watercolor'] i {
+  --inner: #f3c4e6;
+  --middle: #b9c8ff;
+  --outer: #9ee6e0;
+}
+
+.rift-hint[data-style='realistic'] i {
+  --inner: #bcd9f5;
+  --middle: #3f7fc4;
+  --outer: #0d2b57;
+}
+
+/* 回しても角が窓の中に入らないように、窓より大きく取る */
+.rift-hint s {
+  position: absolute;
+  left: -10%;
+  top: -35%;
+  width: 120%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(closest-side, #fff 0%, #fff0 35%),
+    conic-gradient(var(--inner), var(--middle), var(--outer), var(--inner), var(--middle), var(--outer), var(--inner));
+  animation: rift-swirl 1.6s linear infinite;
+}
+
+.rift-hint span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  /* 縁の上の端より上に置く */
+  translate: -50% calc(var(--height) * var(--size) * -0.35 - 100%);
+  transition: translate 1.2s ease-out;
+  white-space: nowrap;
+  font-size: 1.15rem;
+  font-weight: bold;
+  color: #fff;
+  -webkit-text-stroke: 4px #14205a;
+  paint-order: stroke fill;
+  text-shadow: 0 1px 8px #14205a;
+}
+
+@keyframes rift-open {
+  from {
+    scale: 0;
+    opacity: 0;
+  }
 }
 
 @keyframes rift-leave {
   to {
-    transform: scaleX(6);
+    scale: 1.2;
     opacity: 0;
   }
 }
 
-/* ひび。filter や mask は合成のたびに GPU で計算されるので、にじみは画像に描いておく */
-.rift-hint i {
-  position: absolute;
-  left: -12px;
-  top: -14vh;
-  width: 24px;
-  height: 28vh;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-2 0 24 100' preserveAspectRatio='none'%3E%3Cpath d='M9 0L12 17L8 31L15 48L10 63L14 82L11 100L8 80L8 64L4 47L8 30L6 16Z' fill='%238ad4ff' fill-opacity='.3' stroke='%238ad4ff' stroke-opacity='.3' stroke-width='5'/%3E%3Cpath d='M9 0L12 17L8 31L15 48L10 63L14 82L11 100L8 80L8 64L4 47L8 30L6 16Z' fill='%23fff' stroke='%23bfe9ff' stroke-opacity='.8' stroke-width='1.2'/%3E%3C/svg%3E") center / 100% 100%;
-  animation:
-    rift-crack 0.25s ease-out both,
-    rift-grow 10s 0.25s ease-out forwards,
-    rift-pulse 0.6s 0.25s ease-in-out infinite alternate;
-}
-
-@keyframes rift-grow {
+@keyframes rift-creep {
   to {
-    scale: 1.3 1.45;
+    scale: 1.1;
   }
 }
 
+/* 縁の揺れ */
 @keyframes rift-pulse {
   to {
-    opacity: 0.55;
+    scale: 1.06 0.95;
+    opacity: 0.75;
   }
 }
 
-/* きらめき */
-.rift-hint b {
-  position: absolute;
-  left: -12vh;
-  top: -12vh;
-  width: 24vh;
-  height: 24vh;
-  background:
-    radial-gradient(closest-side, #fff, #cdeeff66 22%, transparent),
-    linear-gradient(90deg, transparent, #fff, transparent) center / 100% 1px no-repeat,
-    linear-gradient(transparent, #fff, transparent) center / 1px 100% no-repeat;
-  animation: rift-glint 0.7s ease-out both;
-}
-
-@keyframes rift-crack {
-  from {
-    transform: scaleY(0);
-    opacity: 0;
-  }
-}
-
-@keyframes rift-glint {
-  from {
-    transform: scale(0.1) rotate(-45deg);
-    opacity: 0;
-  }
-
-  25% {
-    opacity: 1;
-  }
-
+@keyframes rift-swirl {
   to {
-    transform: scale(1) rotate(0deg);
-    opacity: 0;
+    rotate: 1turn;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rift-hint i {
+  .rift-hint span,
+  .rift-hint .ring {
+    transition: none;
+  }
+
+  .rift-hint .spot,
+  .rift-hint .creep,
+  .rift-hint b,
+  .rift-hint s {
     animation: none;
   }
 
-  .rift-hint b {
-    display: none;
+  /* 0.3 秒の間は隠しておく */
+  .rift-hint.quick .spot {
+    animation: rift-open 1ms 0.3s both;
   }
 
   /* animationend で隠すので、消さずに一瞬にする */
-  .rift-hint.leaving {
-    animation-duration: 1ms;
+  .rift-hint.leaving .spot {
+    animation: rift-leave 1ms forwards;
   }
 }
