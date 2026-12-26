@@ -7,6 +7,7 @@ import { farShape, grassShape, treeShape } from './forestShapes';
 import { forestSource, GRASS_RADIUS } from './forestSource';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
+import { LATTICE_NOISE, noiseLattice } from './noiseLattice';
 import { warmUpSamples } from './splashGeometry';
 import { styleDefines, type StyleId } from './style';
 import type { TerrainSource } from './terrainSource';
@@ -194,6 +195,7 @@ void main() {
 const fragmentShader = /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 ${COMMON}
+${LATTICE_NOISE}
 uniform float seaDarkness;
 uniform sampler2D canopyMap;
 uniform vec3 canopyFrame;
@@ -236,17 +238,17 @@ void main() {
       ? max(abs(at.x) - (1. - at.y) * .34, -.7 - at.y)
       : min(length((at - vec2(0., vSeed > 1.5 && vSeed < 2.5 ? -.5 : .2)) * vec2(1.25, 1.2)) - .8, max(abs(at.x) - .09, at.y));
     float shape = mix(side, length(at) - (vSeed < .5 ? .5 : .75), above);
-    if (shape + (noise3(vec3(at * 4., vSeed * 7.)) - .5) * (STYLE == 0 ? 0. : .3) > 0.) discard;
+    if (shape + (latticeNoise(vec3(at * 4., vSeed * 7.)) - .5) * (STYLE == 0 ? 0. : .3) > 0.) discard;
     round = length(at - vec2(0., .2 * (1. - above))) * 1.1;
     n = vec3(0., 1., 0.);
 #else
 #if STYLE == 0
     if (round > 1.) discard;
 #elif STYLE == 2
-    if (round + (noise3(vec3(at * 2.2, vSeed)) - .5) * .8 > .93) discard;
+    if (round + (latticeNoise(vec3(at * 2.2, vSeed)) - .5) * .8 > .93) discard;
 #else
     // 葉の房の形で抜く
-    float leaves = noise3(vec3(at * 4.3, vSeed)) * .65 + noise3(vec3(at * 10., vSeed)) * .35;
+    float leaves = latticeNoise(vec3(at * 4.3, vSeed)) * .65 + latticeNoise(vec3(at * 10., vSeed)) * .35;
     if (round + (leaves - .5) * 2. > .86) discard;
 #endif
 #endif
@@ -256,7 +258,7 @@ void main() {
     rim = min(round, 1.);
   } else if (vPuff.x > 0. && dist < 400.) {
     // 針葉樹の下の縁を削って、枝先にする
-    if (vPuff.x + (noise3(vObject * 22.) - .5) * 1.5 > .93) discard;
+    if (vPuff.x + (latticeNoise(vObject * 22.) - .5) * 1.5 > .93) discard;
     rim = vPuff.x;
   }
 #endif
@@ -273,10 +275,10 @@ void main() {
   l = max(l, 0.);
   shade = mix(.8, 1.08, vUp);
 #elif STYLE == 2
-  float bleed = noise3(vWorld * .23);
+  float bleed = latticeNoise(vWorld * .23);
   color = mix(color, lin(vec3(.80, .60, .25)), smoothstep(.55, .8, bleed) * .6);
   color = mix(color, lin(vec3(.18, .28, .62)), (1. - smoothstep(.2, .45, bleed)) * .55);
-  l = smoothstep(.1, .3, l + (noise3(vWorld * .9) - .5) * .7) * .8;
+  l = smoothstep(.1, .3, l + (latticeNoise(vWorld * .9) - .5) * .7) * .8;
 #ifndef GRASS
   // 欠けた縁の内側に絵の具が溜まる
   color *= 1. - .3 * smoothstep(.55, .85, rim);
@@ -284,10 +286,10 @@ void main() {
 #else
 #ifndef GRASS
   // 葉ごとの明るさと黄色みの違い。近くだけ
-  float speck = noise3(vWorld * 1.1) * .6 + noise3(vWorld * 2.9) * .4;
+  float speck = latticeNoise(vWorld * 1.1) * .6 + latticeNoise(vWorld * 2.9) * .4;
   float close = 1. - smoothstep(150., 400., dist);
   color *= mix(1., .35 + 1.3 * speck, close);
-  color *= mix(vec3(1.), vec3(1.2, 1.06, .72), smoothstep(.55, .75, noise3(vWorld * .45)) * close);
+  color *= mix(vec3(1.), vec3(1.2, 1.06, .72), smoothstep(.55, .75, latticeNoise(vWorld * .45)) * close);
 #endif
   l = clamp(l * .65 + .25, 0., 1.);
 #endif
@@ -398,6 +400,7 @@ export function createForest(lighting: Lighting, style: StyleId, terrain: Terrai
     forestTime: { value: 0 },
     density: { value: 1 },
     groundColor: { value: GROUND[style] },
+    noiseLattice: { value: noiseLattice() },
     ...source.canopy,
   };
   const object = new THREE.Group();

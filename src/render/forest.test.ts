@@ -6,6 +6,7 @@ import type { World } from '../sim/world';
 import { createForest } from './forest';
 import type { ForestRequest } from './forestWorker';
 import { createLighting } from './material';
+import { noiseLattice } from './noiseLattice';
 import { createRiftClip } from './riftClip';
 import type { TerrainSource } from './terrainSource';
 
@@ -95,6 +96,13 @@ function setup({ perSide = 2, rank = 0.1, detail = 1 } = {}) {
 }
 
 describe('createForest', () => {
+  it('reads the leaf patterns from a texture instead of hashing them per pixel', () => {
+    for (const mesh of setup().meshes) {
+      expect(mesh.material.uniforms.noiseLattice!.value).toBe(noiseLattice());
+      expect(mesh.material.fragmentShader.split('void main')[1]).not.toContain('noise3(');
+    }
+  });
+
   // 裂け目の面は無限に広いので、陸の物まで切ると窓の外で面の奥にある木が消える。地形と同じく切らない
   it('does not cut trees and grass by the rift plane', () => {
     for (const mesh of setup().meshes) expect(mesh.material.fragmentShader).not.toContain('riftKept(vWorld)');
