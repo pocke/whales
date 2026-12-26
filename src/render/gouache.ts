@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WAVES } from '../sim/terrainWaves';
 import { createRandom } from '../sim/math';
 import type { World } from '../sim/world';
 import { ANCHORED, createAnchor } from './anchored';
@@ -7,6 +8,8 @@ import { noiseTexture } from './noiseTexture';
 import type { WhaleInstance } from './whale';
 
 const SIZE = 256;
+/** 海面の高さが収まる幅 (m)。遠い海面は粗い格子で補間するので、その場の波の式とは合わないが、振幅の和は超えない */
+const WATER_BAND = WAVES.reduce((sum, { amplitude }) => sum + amplitude, 0.05);
 
 /**
  * 端がつながる RGBA の模様。R と G は向きの違う筆の跡、B は大きな色むら、A は紙の目。
@@ -103,6 +106,24 @@ vec2 frayNoise(Surface s, float screen) {
   return noise;
 }
 
+vec3 rayThrough(ivec2 p, vec2 size) {
+  return mat3(cameraMatrix) * vec3(((vec2(p) + .5) / size * 2. - 1. + lens.zw) / lens.xy, -1.);
+}
+
+float heightAt(ivec2 p, vec2 size) {
+  return cameraMatrix[3].y + rayThrough(p, size).y / max(nearness(p), 1e-7);
+}
+
+/** この画素の視線が近クリップ面 (renderer.ts の 2 m) を抜ける高さ */
+float nearPlaneHeight(ivec2 p, vec2 size) {
+  return cameraMatrix[3].y + rayThrough(p, size).y * 2.;
+}
+
+/** 近クリップ面がこの画素で水面を切ることがあるか。水面の切れ目は波の高さにできる */
+bool nearWater(ivec2 p, vec2 size) { return nearPlaneHeight(p, size) < ${WATER_BAND.toFixed(2)}; }
+
+bool inWaterBand(ivec2 p, vec2 size) { return abs(heightAt(p, size)) < ${WATER_BAND.toFixed(2)}; }
+
 void main() {
   vec2 size = vec2(textureSize(colorMap, 0));
   // 模様と縁の太さは、画面の高さ 720 画素を基準にする
@@ -154,13 +175,24 @@ void main() {
   float shaded = smoothstep(.12, .3, crease) * step(here, above);
   // 手前の紙の縁は、かすれた濃い線で締める
   float rim = smoothstep(.25, .6, -bend);
-  // 水中では海面の裏と海底が遠くで合わさり、その折れ目も面の切れ目に見える。水に溶けて見えない距離には影も縁も付けない
-  float depth = waterLevel - cameraMatrix[3].y;
-  // 水面が画面を横切る浅さでは、水上に見える雲や山の縁を残す。深い所でも残すと、海面の裏の端と海底の間に細く見える空が線になる
-  float overWater = smoothstep(2., 4., surface.p.y - waterLevel) * (1. - smoothstep(2., 3., depth));
-  float submerged = smoothstep(-.1, .3, depth) * (1. - overWater);
-  shaded *= 1. - submerged * smoothstep(100., 200., 1. / above);
-  rim *= 1. - submerged * smoothstep(100., 200., 1. / here);
+  // 海面は紙ではない。海面の裏と海底が水平線で合わさる所、波が波に重なる所、画面を横切る水面の切れ目を
+  // 段差とみなすと、横一線の影と縁になる。カメラが高いと水面は画面を横切らないので、そのまま紙として描く
+  bool wet = nearPlaneHeight(p, size) < waterLevel;
+  // 影は右下の紙との差からも出るので、水を通して見える海面が右下にある所にも付けない
+  ivec2 front = p + ivec2(-drop, drop), back = p + ivec2(drop, -drop);
+  if (shaded > 0. && cameraMatrix[3].y < 3.
+    && (inWaterBand(front, size) || (nearWater(back, size) && inWaterBand(back, size)))) shaded = 0.;
+  // 水の上から見た水平線の縁は残す。水を通して見た海面と、水中の物に接する海面の縁を消す
+  if (rim > 0. && inWaterBand(p, size)) {
+    float below = -${WATER_BAND.toFixed(2)};
+    if (nearWater(p, size) || heightAt(p + ivec2(near, 0), size) < below || heightAt(p - ivec2(near, 0), size) < below
+      || heightAt(p + ivec2(0, near), size) < below || heightAt(p - ivec2(0, near), size) < below) rim = 0.;
+  }
+  // 水に溶けて見えない距離には、影も縁も付けない
+  if (wet) {
+    shaded *= 1. - smoothstep(100., 200., 1. / above);
+    rim *= 1. - smoothstep(100., 200., 1. / here);
+  }
 
   color *= mix(vec3(1.), vec3(.66, .66, .82), shaded);
 
