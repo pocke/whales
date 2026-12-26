@@ -366,8 +366,9 @@ export function createSky(lighting: Lighting, style: StyleId) {
       fragmentShader,
     }),
   );
-  // 不透明な物の後に最も奥の深度で描いて、隠れる画素の計算を省く
-  sky.renderOrder = 100;
+  // 地形と海の後に最も奥の深度で描いて、隠れる画素の計算を省く
+  // 不透明な雲 (renderOrder 1 以上) は alpha を大きい方で残すので、空が先に alpha を 1 にしておく
+  sky.renderOrder = 0.5;
   const meteors = createMeteors(style);
   const rain = createRain(lighting, style);
   const object = new THREE.Group().add(sky, meteors.object);

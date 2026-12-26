@@ -425,8 +425,8 @@ export function createUnderwater(
       for (const item of items) {
         const index = KINDS.indexOf(item.kind);
         const n = counts[index];
-        // tint は 0〜1 に一様に散るので、間引く物の選び分けにも使う
-        if (n >= MAX_ITEMS || item.tint > drawn.density) continue;
+        // tint は 0〜1 に一様に散るので、間引く物の選び分けにも使う。そのまま比べると色が片側に偏る
+        if (n >= MAX_ITEMS || (item.tint * 7.31) % 1 > drawn.density) continue;
         counts[index]++;
         const { place, form } = decor[index];
         place.setXYZW(n, item.x - origin.x, item.y - 0.15, item.z - origin.z, item.size);

@@ -43,12 +43,16 @@ const COSTS = [1, 0.77, 0.58, 0.4, 0.3];
 const START_SETTLE = 3;
 const SETTLE = 1;
 const WINDOW = 2;
+/** 長いフレームが数回あっただけで決めないように、この回数は見る */
+const MIN_FRAMES = 4;
+/** 上げすぎがこの回数あったら、その段より上へは戻さない */
+const MAX_FAILURES = 2;
 /** これより長いフレームは、続かなければ描画の重さではなく停止 (コンパイルやタブ復帰) とみなす */
 const STALL = 0.25;
 const STALLS_IN_A_ROW = 3;
 /** 下げる境目と、上げてよいとみなす境目 (秒)。写実は 30fps、ほかは 60fps を目標にする */
 const limitsOf = (style: StyleId) =>
-  style === 'realistic' ? { slow: 0.036, fast: 0.025 } : { slow: 0.022, fast: 0.018 };
+  style === 'realistic' ? { slow: 0.035, fast: 0.025 } : { slow: 0.02, fast: 0.0175 };
 const KEY = 'whales.quality.steps';
 
 function loadSteps(storage: GetStorage): Partial<Record<StyleId, number>> {
@@ -65,7 +69,10 @@ const MAX_PATIENCE = 160;
 const REGRET = 15;
 
 const createAuto = (step = 0) => ({
-  step: STEPS[step] ? step : 0,
+  step: Number.isInteger(step) && step >= 0 && step < STEPS.length ? step : 0,
+  /** これより上の段には戻さない */
+  ceiling: 0,
+  failures: 0,
   settle: START_SETTLE,
   frames: [] as number[],
   stalls: 0,
@@ -97,23 +104,33 @@ function stepAuto(
   auto.frames.push(seconds);
   auto.seconds += seconds;
   auto.sinceRaise += seconds;
-  if (auto.seconds < WINDOW) return false;
+  if (auto.seconds < WINDOW || auto.frames.length < MIN_FRAMES) return false;
   const span = auto.seconds;
+  // vsync では 2 種類の間隔が混ざるので、中央値でなく平均で見る。飛び抜けて長いフレームは除く
   const median = auto.frames.sort((a, b) => a - b)[auto.frames.length >> 1]!;
+  const usual = auto.frames.filter((f) => f <= median * 3);
+  const mean = usual.reduce((sum, f) => sum + f, 0) / usual.length;
   auto.frames.length = auto.seconds = 0;
   const before = auto.step;
-  if (median > slow) {
+  if (mean > slow) {
     auto.fast = 0;
     if (auto.step < STEPS.length - 1) {
-      // 大きく遅いときは、目標に届きそうな段まで一気に下げる
-      const affordable = (COSTS[auto.step]! * slow) / median;
-      const fits = COSTS.findIndex((cost, i) => i > auto.step && cost <= affordable);
-      auto.step = fits < 0 ? STEPS.length - 1 : fits;
-      if (auto.sinceRaise < REGRET) auto.patience = Math.min(auto.patience * 2, MAX_PATIENCE);
+      if (auto.sinceRaise < REGRET) {
+        // vsync でフレーム時間が倍に見えるので、比から見積もらず、上げる前の段へ戻す
+        auto.step++;
+        auto.patience = Math.min(auto.patience * 2, MAX_PATIENCE);
+        if (++auto.failures >= MAX_FAILURES) auto.ceiling = auto.step;
+        auto.sinceRaise = Infinity;
+      } else {
+        // 大きく遅いときは、目標に届きそうな段まで一気に下げる
+        const affordable = (COSTS[auto.step]! * slow) / mean;
+        const fits = COSTS.findIndex((cost, i) => i > auto.step && cost <= affordable);
+        auto.step = fits < 0 ? STEPS.length - 1 : fits;
+      }
     }
-  } else if (median < fast) {
+  } else if (mean < fast) {
     auto.fast += span;
-    if (auto.fast >= auto.patience && auto.step > 0) {
+    if (auto.fast >= auto.patience && auto.step > auto.ceiling) {
       auto.step--;
       auto.fast = auto.sinceRaise = 0;
     }
@@ -128,7 +145,14 @@ export function createQualityControl(storage: GetStorage) {
   let choice: QualityChoice = 'high';
   let style: StyleId = 'pictureBook';
   const steps = loadSteps(storage);
-  const restart = () => createAuto(steps[style]);
+  /** 上げすぎの記録は、画風を切り替えて戻っても残す */
+  const autos = new Map<StyleId, ReturnType<typeof createAuto>>();
+  const restart = () => {
+    let found = autos.get(style);
+    if (!found) autos.set(style, (found = createAuto(steps[style])));
+    else Object.assign(found, { settle: START_SETTLE, frames: [], seconds: 0, stalls: 0, fast: 0, sinceRaise: Infinity });
+    return found;
+  };
   let auto = restart();
   const current = () => (choice === 'auto' ? STEPS[auto.step]! : QUALITY[choice]);
   const changing = (change: () => void) => {

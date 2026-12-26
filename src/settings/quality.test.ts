@@ -76,6 +76,19 @@ describe('automatic quality', () => {
     expect(control.current.scale).toBe(0.76);
   });
 
+  it('does not decide from only a few long frames', () => {
+    const control = auto();
+    run(control, 8, FAST);
+    for (let i = 0; i < 5; i++) control.frame(1.5, false);
+    expect(control.current).toEqual(QUALITY.high);
+  });
+
+  it.each(['"length"', '"map"', '1.5', '-1', '9', 'null'])('starts high when the saved step is %s', (step) => {
+    const storage = createStorage();
+    storage().setItem('whales.quality.steps', `{"pictureBook":${step}}`);
+    expect(auto(storage).current).toEqual(QUALITY.high);
+  });
+
   it('ignores a couple of long stalls in a row', () => {
     const control = auto();
     run(control, 8, FAST);
@@ -129,6 +142,60 @@ describe('automatic quality', () => {
     expect(control.current).toEqual(QUALITY.high);
     control.choose('auto');
     expect(control.current).toEqual(QUALITY.low);
+  });
+});
+
+describe('automatic quality on a 60 Hz screen', () => {
+  /** 高では work 秒かかり、vsync で 1/60 の倍数に切り上がる機械 */
+  function swim(control: ReturnType<typeof createQualityControl>, work: number, seconds: number) {
+    let changes = 0;
+    for (let t = 0; t < seconds; ) {
+      const frame = Math.ceil(work * control.current.scale ** 2 * 60 - 1e-9) / 60;
+      if (control.frame(frame, false)) changes++;
+      t += frame;
+    }
+    return changes;
+  }
+
+  it.each([0.018, 0.02, 0.025, 0.035])('stops moving between steps when high takes %f s', (work) => {
+    const control = auto();
+    swim(control, work, 300);
+    expect(swim(control, work, 900)).toBe(0);
+  });
+
+  /** 1 フレームが平均 work 秒で、間隔が 1/60 と 1/30 に混ざる機械 */
+  function mixed(control: ReturnType<typeof createQualityControl>, work: number, seconds: number, hitch = 0) {
+    let owed = 0;
+    for (let t = 0, i = 0; t < seconds; i++) {
+      owed += work;
+      let frame = Math.max(1, Math.floor(owed * 60 + 1e-9)) / 60;
+      owed -= frame;
+      if (hitch && i % 100 === 99) frame = hitch;
+      control.frame(frame, false);
+      t += frame;
+    }
+  }
+
+  it.each([0.022, 0.024])('lowers when vsync mixes 60 and 30 fps at %f s a frame', (work) => {
+    const control = auto();
+    mixed(control, work, 10);
+    expect(control.current.scale).toBeLessThan(1);
+  });
+
+  it('is not misled by a hitch now and then', () => {
+    const control = auto();
+    mixed(control, 1 / 60, 60, 0.2);
+    expect(control.current).toEqual(QUALITY.high);
+  });
+
+  it('remembers what was too much across a change of style', () => {
+    const control = auto();
+    swim(control, 0.02, 300);
+    const scale = control.current.scale;
+    control.style('realistic');
+    control.style('pictureBook');
+    expect(swim(control, 0.02, 600)).toBe(0);
+    expect(control.current.scale).toBe(scale);
   });
 });
 

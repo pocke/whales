@@ -523,10 +523,11 @@ function start() {
     const split = screen.name !== 'sleeping' || rifts.rift.phase !== 'idle';
     const { from, times } = split ? frameTimes(last, now, rifts.rift.phase) : { from: last, times: [now] };
     last = from;
-    times.forEach((time, i) => frame(time, i === times.length - 1));
     // 刻む前の間隔が描画の重さを表す。描画を間引く設定のときは当てにならない
     const swimming = screen.name === 'playing' || screen.name === 'title';
+    // 大きさを変えると画面が消えるので、このフレームで描く前に変える
     if (!drawInterval && swimming && quality.frame(interval, !terrainReady || rifts.rift.phase !== 'idle')) resize();
+    times.forEach((time, i) => frame(time, i === times.length - 1));
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);

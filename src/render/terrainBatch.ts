@@ -103,7 +103,6 @@ export function createBatch(
   const frustum = new THREE.Frustum();
   const matrix = new THREE.Matrix4();
   const box = new THREE.Box3();
-  // 毎フレーム呼ぶので、一時的なオブジェクトを作らない
   mesh.onBeforeRender = (_renderer, _scene, camera) => {
     matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(matrix, camera.coordinateSystem, camera.reversedDepth);
