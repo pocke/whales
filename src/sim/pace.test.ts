@@ -24,9 +24,10 @@ describe('timeSteps', () => {
     expect(total(30)).toBeCloseTo(0.25);
   });
 
-  it('keeps the old pace while the rift is opening, so that the opening is seen', () => {
+  it('keeps up with real time while the rift is opening, but not so far that the opening is skipped', () => {
+    expect(timeSteps(0.2, 'opening').count * timeSteps(0.2, 'opening').dt).toBeCloseTo(0.2);
     const { count, dt } = timeSteps(3, 'opening');
-    expect(count * dt).toBeCloseTo(MAX_DT);
+    expect(count * dt).toBeCloseTo(0.25);
   });
 
   it('keeps up with a much slower machine while the rift is crossing', () => {

@@ -6,11 +6,9 @@ const MAX_CATCH_UP = 0.25;
 /** 裂け目をくぐる間は操作できないので、もっと遅い端末でも実時間で進める */
 const MAX_CROSSING_CATCH_UP = 1;
 
-/** 開く演出は短いので、まとめて進めると見えないうちに終わる */
-const catchUpLimit = (phase: RiftPhase) => {
-  if (phase === 'opening') return MAX_DT;
-  return phase === 'diving' || phase === 'closing' ? MAX_CROSSING_CATCH_UP : MAX_CATCH_UP;
-};
+/** 開く演出は短いので、くぐる間と同じ上限でまとめて進めると見えないうちに終わる */
+const catchUpLimit = (phase: RiftPhase) =>
+  phase === 'diving' || phase === 'closing' ? MAX_CROSSING_CATCH_UP : MAX_CATCH_UP;
 
 /** 経過した実時間を、物理が壊れない刻みに分ける */
 export function timeSteps(elapsed: number, phase: RiftPhase = 'idle') {
