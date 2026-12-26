@@ -10,11 +10,11 @@ export const TREE_CELL = 256;
 /** 木 1 本の値: x, z, 地面の高さ, ローポリの地面の高さ, 木の高さ, 種類, 色の違い, 間引く順 */
 export const TREE_STRIDE = 8;
 export const GRASS_CELL = 32;
-/** 草 1 株の値: x, z, 地面の高さ, ローポリの地面の高さ, 草の高さ, 色の違い */
-export const GRASS_STRIDE = 6;
+/** 草 1 株の値: x, z, 地面の高さ, ローポリの地面の高さ, 草の高さ, 色の違い, 地面の法線の x, z, 森の濃さ */
+export const GRASS_STRIDE = 9;
 
 const TREE_SPACING = 10;
-const GRASS_SPACING = 2.4;
+const GRASS_SPACING = 1.9;
 /** いちばん細かい段の、地形のメッシュの格子の間隔 (m)。terrain.ts の stride 2 × 1 テクセル 8m */
 const MESH = 16;
 /** これより高い所は岩と雪になる */
@@ -61,7 +61,8 @@ function drawnGround(height: Terrain['height'], x: number, z: number) {
   const dx = lower ? east - corner : corner - south;
   const dz = lower ? south - corner : corner - east;
   const y = lower ? corner + dx * u + dz * v : corner - dx * (1 - u) - dz * (1 - v);
-  return { y, up: MESH / Math.hypot(dx, MESH, dz) };
+  const length = Math.hypot(dx, MESH, dz);
+  return { y, up: MESH / length, nx: -dx / length, nz: -dz / length };
 }
 
 /** 地面の色を決めるのと同じ値から、そこが森か、岩かを見る */
@@ -84,7 +85,7 @@ function scatter(
   salt: number,
   i: number,
   j: number,
-  pick: (x: number, z: number, random: (n: number) => number, ground: { y: number; up: number }) => number[] | null,
+  pick: (x: number, z: number, random: (n: number) => number, ground: ReturnType<typeof drawnGround>) => number[] | null,
 ) {
   const height = memo(terrain.height);
   const count = Math.floor(cell / spacing);
@@ -141,12 +142,12 @@ export function growTrees(terrain: Terrain, detail: Uint8Array, i: number, j: nu
 }
 
 export function growGrass(terrain: Terrain, detail: Uint8Array, i: number, j: number): Float32Array<ArrayBuffer> {
-  return scatter(terrain, GRASS_CELL, GRASS_SPACING, 70, i, j, (x, z, random, { y, up }) => {
+  return scatter(terrain, GRASS_CELL, GRASS_SPACING, 70, i, j, (x, z, random, { y, up, nx, nz }) => {
     const { woods, rocky, inland } = soil(terrain, detail, x, z, y, up);
     if (rocky || up < 0.8 || y > 520 || inland < 1) return null;
     // 草むらはまとまって生える
     const patch = cellHash(Math.floor(x / 17), Math.floor(z / 17), 71);
     if (random(2) > (woods > 0.52 ? 0.25 : 0.2 + patch * 0.8)) return null;
-    return [1.2 + 2 * random(3) * patch + 0.5 * random(4), random(5)];
+    return [1.1 + 1.4 * random(3) * patch + 0.4 * random(4), random(5), nx, nz, woods];
   });
 }
