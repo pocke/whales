@@ -109,6 +109,10 @@ describe('stepPilot', () => {
 });
 
 describe('applyTakeover', () => {
+  it('gives the whale back when the player dashes', () => {
+    expect(applyTakeover(createTakeover(), { ...IDLE_INPUT, dash: 1 }, 1 / 60)).toBe(true);
+  });
+
   const nudge = { ...IDLE_INPUT, steerYaw: 0.004, steerPitch: 0.003 };
 
   it('ignores the slight shaking of a mouse, however long it goes on', () => {

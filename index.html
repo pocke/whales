@@ -12,6 +12,11 @@
     <section id="title" aria-labelledby="title-heading">
       <h1 id="title-heading">whales</h1>
       <p data-i18n="tagline"></p>
+      <div class="setting choice" role="group" aria-labelledby="title-place-label">
+        <span id="title-place-label" data-i18n="startPlace"></span>
+        <button type="button" data-start-place="sky" data-i18n="skyPlace"></button>
+        <button type="button" data-start-place="sea" data-i18n="seaPlace"></button>
+      </div>
       <div class="actions">
         <button id="start" type="button" class="primary" data-i18n="start" disabled></button>
         <button id="title-select" type="button" data-i18n="chooseWhale"></button>
@@ -95,6 +100,11 @@
       <div class="status-line">
         <p id="whale-individual"></p>
         <p id="select-status" role="status"></p>
+      </div>
+      <div class="setting choice" role="group" aria-labelledby="start-place-label">
+        <span id="start-place-label" data-i18n="startPlace"></span>
+        <button type="button" data-start-place="sky" data-i18n="skyPlace"></button>
+        <button type="button" data-start-place="sea" data-i18n="seaPlace"></button>
       </div>
       <div class="actions">
         <button id="next-individual" type="button" data-i18n="nextIndividual"></button>

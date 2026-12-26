@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { DASH_SPEED } from './flight';
 import { createHerd, createSurroundings, minimumGap, stepHerd, type Npc } from './herd';
 
 const DT = 1 / 30;
 
 /** 一番近いクジラを全速で追い回すプレイヤー */
-function harass(seed: number) {
+function harass(seed: number, speed = 28) {
   const herd = createHerd(seed);
   const around = createSurroundings(14);
   const { player } = around;
-  player.speed = 28;
+  player.speed = speed;
   const last = new Map<number, { x: number; y: number; z: number }>();
   const distance = ({ position }: Npc) =>
     Math.hypot(position.x - player.x, position.y - player.y, position.z - player.z);
@@ -82,5 +83,14 @@ describe('a player who is suddenly larger than the room between the whales', () 
     }
     expect(jump).toBeLessThanOrEqual(Math.max(8, player.speed) * DT + 1e-9);
     expect(apart()).toBeGreaterThan(gap() * 0.95);
+  });
+});
+
+describe('a player dashing into whales', () => {
+  it.each([1, 2, 3, 4, 5])('does not pass through them or fling them (seed %i)', (seed) => {
+    const { fastest, closest, jolt } = harass(seed, DASH_SPEED);
+    expect(jolt).toBeLessThan(0.08);
+    expect(fastest).toBeLessThan(35);
+    expect(closest).toBeGreaterThan(0.95);
   });
 });

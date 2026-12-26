@@ -16,7 +16,7 @@ function setup() {
   const canvas = element();
   let playing = true;
   const input = createTouchInput(canvas as unknown as HTMLElement, { isPlaying: () => playing });
-  const button = (control: 'climb' | 'throttle', direction: 1 | -1) => {
+  const button = (control: 'climb' | 'throttle' | 'dash', direction: 1 | -1) => {
     const node = element();
     input.hold(node as unknown as HTMLElement, control, direction);
     return node;
@@ -203,6 +203,11 @@ describe('createTouchInput', () => {
 });
 
 describe('mergeInputs', () => {
+  it('dashes while either device does', () => {
+    expect(mergeInputs(IDLE_INPUT, { ...IDLE_INPUT, dash: 1 }).dash).toBe(1);
+    expect(mergeInputs({ ...IDLE_INPUT, dash: 1 }, { ...IDLE_INPUT, dash: 1 }).dash).toBe(1);
+  });
+
   it('adds up both devices, keeping the controls within range', () => {
     const a = { ...IDLE_INPUT, throttle: 1, turn: 1, steerYaw: 0.1, zoom: 0.2 };
     const b = { ...IDLE_INPUT, throttle: 1, climb: -1, steerYaw: 0.2, lookingAround: true, lookPitch: 0.3 };

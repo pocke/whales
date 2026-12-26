@@ -8,6 +8,8 @@ const MAX_DISTANCE = 90;
 export const ELEVATION = 0.24;
 export const AIM_HEIGHT = 2;
 const FLOOR_MARGIN = 6;
+/** ダッシュ中にカメラが離れる割合 */
+const DASH_PULL = 0.25;
 const TITLE_VIEW = { yaw: -2.3, pitch: 0.12, distance: 26 };
 
 /** 上の距離はザトウクジラ (14 m) に合わせた値なので、他の体長ではこの倍率を掛ける */
@@ -34,7 +36,7 @@ function place(camera: CameraState, whale: WhaleState, floor: FloorHeight) {
   const viewPitch = clamp(camera.pitch * 0.6 - ELEVATION + camera.lookPitch, -1.3, 1.2);
   const f = forwardVector(camera.yaw + camera.lookYaw, viewPitch);
   const { x, y, z } = whale.position;
-  const distance = camera.distance * camera.scale;
+  const distance = camera.distance * camera.scale * (1 + DASH_PULL * whale.dash);
   const aim = y + AIM_HEIGHT * camera.scale;
   camera.target = { x, y: aim, z };
   const px = x - f.x * distance;

@@ -111,6 +111,11 @@ select:focus-visible {
   max-width: 26rem;
 }
 
+#menu .panel {
+  max-width: min(30.5rem, calc(100% - 2.5rem));
+  box-sizing: border-box;
+}
+
 h1::after,
 h2::after {
   content: '';
@@ -270,6 +275,11 @@ body[data-input='touch'] #toolbar button {
   direction: rtl;
 }
 
+/* 右手の親指が届く下の段で、上下のボタンより内側に置く */
+#dash {
+  grid-row: 2;
+}
+
 .pad button {
   width: 4.25rem;
   height: 4.25rem;
@@ -305,8 +315,13 @@ body[data-input='touch'] #hud {
 /* 横長の画面では、左右のボタンの間に置く */
 @media (orientation: landscape) {
   body[data-input='touch'] #hud {
+    /* 右はダッシュボタンの分だけ左より広く空ける */
+    left: calc(6rem + env(safe-area-inset-left));
+    right: calc(11rem + env(safe-area-inset-right));
+    translate: none;
+    margin-inline: auto;
     bottom: max(0.6rem, env(safe-area-inset-bottom));
-    max-width: calc(100vw - 2 * (6rem + max(env(safe-area-inset-left), env(safe-area-inset-right))));
+    max-width: calc(100vw - 17rem - env(safe-area-inset-left) - env(safe-area-inset-right));
     font-size: 0.85rem;
   }
 }
@@ -343,6 +358,10 @@ body[data-input='touch'] #hud {
 
   .panel {
     padding: 1.2rem 1.4rem;
+  }
+
+  #menu {
+    padding-block: calc(3rem + env(safe-area-inset-top)) calc(3rem + env(safe-area-inset-bottom));
   }
 }
 
@@ -470,6 +489,39 @@ body[data-input='touch'] #hud {
   margin-top: 0.8rem;
   fill: var(--ink);
   border-bottom: 2px solid rgb(36 71 107 / 0.25);
+}
+
+/* 低い画面では、場所の行が増えても「もどる」までがスクロールせずに見えるように詰める */
+@media (max-height: 700px) {
+  #select {
+    padding-block: 0.8rem;
+  }
+
+  #select h2 {
+    margin-bottom: 0.4rem;
+    font-size: 1.25rem;
+  }
+
+  #select h2::after {
+    display: none;
+  }
+
+  #select h3 {
+    margin-top: 0.5rem;
+  }
+
+  #select .actions {
+    gap: 0.4rem;
+  }
+
+  #select button {
+    padding-block: 0.35rem;
+  }
+
+  #select .setting {
+    min-height: 0;
+    margin-bottom: 0.4rem;
+  }
 }
 
 @media (orientation: portrait) {
@@ -614,6 +666,14 @@ body.auto-quiet[data-screen='playing'] :is(#hud, #play-buttons, #play-buttons *,
 .setting.choice button {
   padding: 0.4rem 0.8rem;
   font-size: 0.9rem;
+}
+
+#title .setting {
+  margin-bottom: 0.6rem;
+}
+
+#title .setting button {
+  min-height: 44px;
 }
 
 .sleep-length {
