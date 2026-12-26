@@ -60,8 +60,49 @@ describe('軽い版', () => {
       light = value;
       composite(renderer, new THREE.PerspectiveCamera(), source);
     }
-    expect(flags).toEqual([false, true, false]);
-    expect(new Set(drawn).size).toBe(1);
+    expect(flags).toEqual([false, false, true, true, false, false]);
+    expect(new Set(drawn).size).toBe(2);
+  });
+});
+
+describe('下地の面', () => {
+  const draw = (width: number, height: number) => {
+    const composite = createGouache();
+    const targets: THREE.WebGLRenderTarget[] = [];
+    const renderer = {
+      setRenderTarget(target: THREE.WebGLRenderTarget) {
+        targets.push(target);
+      },
+      render() {},
+    } as unknown as THREE.WebGLRenderer;
+    const source = new THREE.WebGLRenderTarget(width, height);
+    composite(renderer, new THREE.PerspectiveCamera(), source);
+    return { composite, targets };
+  };
+
+  it('縦横半分の大きさで先に描いてから、元の大きさで仕上げる', () => {
+    const { targets } = draw(1921, 1081);
+    expect(targets.map((t) => [t.width, t.height])).toEqual([[961, 541], [1921, 1081]]);
+  });
+
+  it('画面の大きさが変わると、両方の描画先の大きさを合わせ直す', () => {
+    const { composite, targets } = draw(1920, 1080);
+    const renderer = { setRenderTarget() {}, render() {} } as unknown as THREE.WebGLRenderer;
+    composite(renderer, new THREE.PerspectiveCamera(), new THREE.WebGLRenderTarget(801, 601));
+    expect(targets.map((t) => [t.width, t.height])).toEqual([[401, 301], [801, 601]]);
+  });
+
+  it('画風の切り替えの前に、両方の描画を用意する', () => {
+    const { composite, targets } = draw(8, 8);
+    expect(composite.passes().map((pass) => pass.target)).toEqual(targets);
+  });
+
+  it('使わない間は、両方の描画先を手放す', () => {
+    const { composite, targets } = draw(8, 8);
+    const freed: THREE.WebGLRenderTarget[] = [];
+    for (const target of targets) target.addEventListener('dispose', () => freed.push(target));
+    composite.release();
+    expect(freed).toEqual(targets);
   });
 });
 
