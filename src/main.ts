@@ -144,9 +144,12 @@ let warmed: Promise<unknown> = Promise.resolve();
 let needsRender = true;
 /** 選択画面でクジラの周りを回るカメラ。プレイ中のカメラは動かさずに残す */
 let preview = { camera, seconds: 0 };
+/** 泳いでいてメニューを開いた時刻。Esc の判定に使う */
 let menuOpened = 0;
-/** 今の画面が現れた時刻 */
+/** 続けて押した 2 回目とみなす間隔 (ミリ秒) */
+const DOUBLE_PRESS = 300;
 let screenShown = 0;
+let leftByOutside = -Infinity;
 let terrainReady = false;
 /** 固定せずに泳ぐことを選んでいる間は、クリックでポインタを固定しない */
 let playingUnlocked = false;
@@ -359,9 +362,21 @@ const input = createDesktopInput(canvas, {
 /** 固定を断られても、メニューに戻さずに泳ぐ */
 let closingMenu = false;
 
-function pressOutside() {
-  // ダブルタップの 2 回目は、現れたばかりの画面の外に当たる
-  if (performance.now() - screenShown < 300) return;
+// 外を続けて 2 回押すと、2 回目は戻った先のボタンに当たる。キーで押したボタンは detail が 0
+addEventListener(
+  'click',
+  (event) => {
+    if (event.detail === 0 || event.timeStamp - leftByOutside >= DOUBLE_PRESS) return;
+    event.stopPropagation();
+    event.preventDefault();
+  },
+  true,
+);
+
+function pressOutside(at: number) {
+  // ボタンを続けて 2 回押すと、2 回目は開いた画面の外に当たる。処理が遅れても測れるように、押した時刻で比べる
+  if (at - screenShown < DOUBLE_PRESS) return;
+  if (['select', 'settings', 'bed', 'menu'].includes(screen.name)) leftByOutside = performance.now();
   if (screen.name === 'select' || screen.name === 'settings' || screen.name === 'bed') return dispatch('back');
   if (screen.name === 'menu') closeMenu();
 }

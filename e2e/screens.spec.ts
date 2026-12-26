@@ -182,6 +182,72 @@ test('keeps the screen opened from the menu when its button is pressed twice', a
   await shown(page, 'select');
 });
 
+test('keeps the screen when its button is pressed twice while the page is stuck', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  await page.evaluate(() =>
+    document.getElementById('menu-select')!.addEventListener('click', () =>
+      requestAnimationFrame((start) => {
+        while (performance.now() - start < 700);
+      }),
+    ),
+  );
+  const button = (await page.locator('#menu-select').boundingBox())!;
+  await page.mouse.click(button.x + 20, button.y + 10, { clickCount: 2, delay: 60 });
+  await page.waitForTimeout(500);
+  await shown(page, 'select');
+});
+
+test('does not press what appears under the second press outside of a panel', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await page.keyboard.press('Escape');
+  await shown(page, 'menu');
+  const button = (await page.locator('#to-title').boundingBox())!;
+  await page.locator('#menu-select').click();
+  await shown(page, 'select');
+  await page.waitForTimeout(400);
+  await page.mouse.dblclick(button.x + 10, button.y + button.height / 2);
+  await page.waitForTimeout(500);
+  await shown(page, 'menu');
+  await page.locator('#to-title').click();
+  await shown(page, 'title');
+});
+
+test('closes only the open list of hours, then the screen, by pressing outside', async ({ page }) => {
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await page.keyboard.press('KeyN');
+  await shown(page, 'bed');
+  await page.waitForTimeout(400);
+  await page.locator('#sleep-hours').click();
+  await page.waitForTimeout(300);
+  await page.mouse.click(8, 8);
+  await page.waitForTimeout(300);
+  await shown(page, 'bed');
+  await page.mouse.click(8, 8);
+  await shown(page, 'playing');
+});
+
+test('stays in the photo mode when the picture is pressed', async ({ page }) => {
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await page.keyboard.press('KeyP');
+  await shown(page, 'photo');
+  await page.waitForTimeout(400);
+  await page.mouse.click(8, 300);
+  await page.waitForTimeout(300);
+  await shown(page, 'photo');
+});
+
 test('goes back from the selection to the title by pressing outside of its panel', async ({ page }) => {
   await open(page);
   await page.locator('#title-select').click();

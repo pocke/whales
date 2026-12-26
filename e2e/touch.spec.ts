@@ -221,6 +221,8 @@ test.describe('on a small screen', () => {
     await page.touchscreen.tap(40, 40);
     await expect(body).toHaveAttribute('data-screen', 'menu');
 
+    // 外を押した直後の 300ms は、二度押しの 2 回目とみなす
+    await page.waitForTimeout(400);
     await page.locator('#menu-select').tap();
     await expect(body).toHaveAttribute('data-screen', 'select');
     await page.waitForTimeout(400);
@@ -229,6 +231,17 @@ test.describe('on a small screen', () => {
     await touch('End');
     await page.waitForTimeout(500);
     await expect(body).toHaveAttribute('data-screen', 'select');
+  });
+
+  test('leaves room above the settings to press outside of them', async ({ page, touch: _ }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await start(page);
+    await page.locator('#open-menu').tap();
+    await page.locator('#menu-settings').tap();
+    await expect(page.locator('body')).toHaveAttribute('data-screen', 'settings');
+    await page.waitForTimeout(400);
+    await page.touchscreen.tap(page.viewportSize()!.width / 2, 14);
+    await expect(page.locator('body')).toHaveAttribute('data-screen', 'menu', { timeout: 5000 });
   });
 
   test('starts by touch without asking for the pointer lock', async ({ page, touch: _ }) => {

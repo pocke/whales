@@ -61,8 +61,8 @@ const HELP_SECONDS = 7;
 
 export interface UiActions {
   requestPlay(): void;
-  /** 開いている画面のパネルの外側が押された */
-  pressOutside(): void;
+  /** パネルの外側か、泳いでいる画面などの canvas が押された。at は押した時刻 */
+  pressOutside(at: number): void;
   playUnlocked(): void;
   openMenu(): void;
   call(): void;
@@ -85,7 +85,7 @@ export interface UiActions {
   settings: ReturnType<typeof createSettings>;
 }
 
-/** 押してから離すまでにこれより動いたら、押したのでなく引いたとみなす (CSS px) */
+/** 押した所からこれより離れて離したら、押したのでなく引いたとみなす (CSS px) */
 const TAP_SLOP = 12;
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -161,13 +161,17 @@ export function createUi(actions: UiActions) {
   // クジラを選ぶ画面は背景を覆わないので、外側は canvas になる
   for (const outside of [menu, settings, bed, element('view')]) {
     let pressedAt: { x: number; y: number } | null = null;
+    // select の一覧を閉じるために押した分は、一覧が閉じた後のページにも届く
+    let listOpen = false;
     outside.addEventListener('pointerdown', ({ target, clientX: x, clientY: y }) => {
-      pressedAt = target === outside ? { x, y } : null;
+      pressedAt = target === outside && !listOpen ? { x, y } : null;
+      listOpen = target instanceof HTMLSelectElement;
     });
+    outside.addEventListener('change', () => (listOpen = false));
     // パネルの中から外へドラッグして離しても、click は両方を含む要素に届く
-    outside.addEventListener('click', ({ target, clientX, clientY }) => {
+    outside.addEventListener('click', ({ target, clientX, clientY, timeStamp }) => {
       if (target !== outside || !pressedAt) return;
-      if (Math.hypot(clientX - pressedAt.x, clientY - pressedAt.y) < TAP_SLOP) actions.pressOutside();
+      if (Math.hypot(clientX - pressedAt.x, clientY - pressedAt.y) < TAP_SLOP) actions.pressOutside(timeStamp);
     });
   }
   unlockedButton.addEventListener('click', actions.playUnlocked);
