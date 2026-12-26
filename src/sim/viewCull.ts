@@ -41,7 +41,8 @@ export function createViewCheck() {
 
 /** 中心が (x, y, z) で半径 radius の球が、選び直すまでの間に視界へ入らない */
 export function outOfView({ planes, eye }: CullView, x: number, y: number, z: number, radius: number): boolean {
-  const bound = radius + SLACK_MOVE + Math.hypot(x - eye.x, y - eye.y, z - eye.z) * SLACK_TURN;
+  // Math.hypot は呼ぶたびに確保するので、物の数だけ呼ぶここでは使わない
+  const bound = radius + SLACK_MOVE + Math.sqrt((x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2) * SLACK_TURN;
   for (const p of planes) if (p.x * x + p.y * y + p.z * z + p.w < -bound) return true;
   return false;
 }
@@ -59,8 +60,8 @@ export function cullPlaced(
   for (let i = 0; i < source.count; i++) {
     const at = i * 4;
     if (outOfView(view, place[at]!, place[at + 1]!, place[at + 2]!, place[at + 3]! * reach)) continue;
-    out.place.set(place.subarray(at, at + 4), count * 4);
-    out.form.set(form.subarray(i * 2, i * 2 + 2), count * 2);
+    for (let k = 0; k < 4; k++) out.place[count * 4 + k] = place[at + k]!;
+    for (let k = 0; k < 2; k++) out.form[count * 2 + k] = form[i * 2 + k]!;
     count++;
   }
   return count;

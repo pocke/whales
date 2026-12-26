@@ -16,11 +16,11 @@ export function createPuffCuller(reach: number) {
         const x = matrices[m + 12]!;
         const y = matrices[m + 13]!;
         const z = matrices[m + 14]!;
-        const radius = Math.hypot(matrices[m]!, matrices[m + 2]!);
+        const radius = Math.sqrt(matrices[m]! ** 2 + matrices[m + 2]! ** 2);
         // 雲の底より下の面は底まで持ち上げて描くので、その分も含める
         if (outOfView(view, x, y, z, radius * reach + Math.max(0, clouds[i * 4 + 1]! - y))) continue;
-        out.matrices.set(matrices.subarray(m, m + 16), count * 16);
-        out.clouds.set(clouds.subarray(i * 4, i * 4 + 4), count * 4);
+        for (let k = 0; k < 16; k++) out.matrices[count * 16 + k] = matrices[m + k]!;
+        for (let k = 0; k < 4; k++) out.clouds[count * 4 + k] = clouds[i * 4 + k]!;
         out.heights[count] = heights[i]!;
         count++;
       }
