@@ -5,10 +5,16 @@ import { cameraFloorAt, cameraHeight, immersion } from './water';
 const sea: FloorHeight = () => -200;
 const land: FloorHeight = () => 30;
 
+/** 跳ねたら向きを水平へ戻して、弧を描かせる */
+function level(whale: WhaleState) {
+  if (whale.leap) whale.targetPitch = 0;
+}
+
 function swim(whale: WhaleState, seconds: number, floor: FloorHeight, controls: Controls = NO_CONTROLS) {
   const heights: number[] = [];
   for (let t = 0; t < seconds; t += 1 / 60) {
     stepWhale(whale, controls, 1 / 60, floor);
+    level(whale);
     heights.push(whale.position.y);
   }
   return heights;
@@ -117,6 +123,7 @@ describe('breaching', () => {
     let airborne = 0;
     for (let t = 0; t < 8; t += 1 / 60) {
       stepWhale(whale, NO_CONTROLS, 1 / 60, () => -8);
+      level(whale);
       if (whale.leap) airborne += 1 / 60;
     }
     expect(airborne).toBeGreaterThan(1);
@@ -128,6 +135,7 @@ describe('breaching', () => {
     let previous = whale.roll;
     for (let t = 0; t < 10; t += 1 / 60) {
       stepWhale(whale, NO_CONTROLS, 1 / 60, sea);
+      level(whale);
       fastest = Math.max(fastest, Math.abs(whale.roll - previous) * 60);
       previous = whale.roll;
     }
@@ -163,6 +171,7 @@ describe('breaching', () => {
     const whale = aimed(-30, 0.7, 24);
     const climb = { turn: 0, climb: 1, throttle: 0 };
     while (!whale.leap) stepWhale(whale, climb, 1 / 60, sea);
+    level(whale);
     let arc = 0;
     while (whale.leap) {
       arc = Math.atan2(whale.leap.y, Math.hypot(whale.leap.x, whale.leap.z));
@@ -189,6 +198,7 @@ describe('breaching', () => {
       let deepest = 0;
       for (let t = 0; t < 8; t += 1 / 60) {
         stepWhale(whale, NO_CONTROLS, 1 / 60, cliff);
+        level(whale);
         deepest = Math.max(deepest, cliff(whale.position.x) - whale.position.y);
       }
       expect(deepest, `cliff ${gap}m ahead`).toBeLessThanOrEqual(0);
@@ -209,6 +219,7 @@ describe('breaching', () => {
       let leapt = false;
       for (let t = 0; t < 8; t += 1 / 60) {
         stepWhale(whale, controls, 1 / 60, (x) => (x > edge ? height : -40));
+        level(whale);
         leapt ||= whale.leap !== null;
       }
       expect(leapt, `${height}m land ${gap}m ahead`).toBe(true);

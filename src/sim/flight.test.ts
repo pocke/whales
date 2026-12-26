@@ -330,6 +330,7 @@ describe('dash', () => {
       const dash = whale.position.y < releaseAt ? controls.dash : 0;
       stepWhale(whale, { ...NO_CONTROLS, ...controls, dash }, 1 / 60, deep);
     }
+    whale.targetPitch = 0;
     let highest = -Infinity;
     let jolt = 0;
     for (let i = 0; i < 1200 && whale.leap; i++) {

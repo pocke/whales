@@ -1,6 +1,6 @@
 import { leapSpeed } from './flight';
 import { clamp, smoothstep } from './math';
-import { BREACH_VERTICAL } from './water';
+import { BREACH_PITCH, BREACH_VERTICAL } from './water';
 import type { Body } from './waterFx';
 
 /** 体の太さの半径。体長との比 */
@@ -67,7 +67,7 @@ export function passageOf(body: Body, kind: 'enter' | 'exit', velocity: { vx: nu
   const [leading, trailing] = kind === 'exit' ? [top, bottom] : [bottom, top];
   const speed = Math.max(Math.abs(body.vy), CALM_SPEED);
   // 跳ねるときは中心が水面を越えた所で加速するので (flight.ts の launch)、後ろ半分は速く抜ける
-  const leaps = kind === 'exit' && body.vy >= BREACH_VERTICAL && body.pitch > 0.2;
+  const leaps = kind === 'exit' && body.vy >= BREACH_VERTICAL && body.pitch > BREACH_PITCH;
   const rest = trailing / (leaps ? Math.max(speed, leapSpeed(body.vy, body.length)) : speed);
   const seconds = half ? rest : leading / speed + rest;
   const reach = (headFirst ? 1 : -1) * (body.length / 2) * Math.cos(body.pitch);

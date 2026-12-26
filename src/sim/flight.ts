@@ -1,6 +1,6 @@
 import { createKick, kickPulse, kickSwing, stepTailBeat, type Kick } from './kick';
 import { approach, clamp, smoothstep } from './math';
-import { BREACH_VERTICAL, clearanceOver, immersion, LEAP_GRAVITY, overGround, WATER_DRAG } from './water';
+import { BREACH_PITCH, BREACH_VERTICAL, clearanceOver, immersion, LEAP_GRAVITY, overGround, WATER_DRAG } from './water';
 
 export const MIN_SPEED = 6;
 export const CRUISE_SPEED = 14;
@@ -38,9 +38,11 @@ const DIVING_LOOK_AHEAD = 100;
 const HARD_CLEARANCE = 4;
 /** 跳ねる弧を先に調べる刻み (秒) */
 const ARC_STEP = 0.1;
+/** 粗い刻みで陸に当たると出たときに、調べ直す刻み (秒) */
+const ARC_FINE_STEP = 1 / 60;
 /** 跳ねる弧が陸に潜ってもよい深さ (m) */
 const ARC_GRAZE = 2;
-/** 跳ねている間に上昇を押していると、上向きの速さがこれを下回った所で空へ泳ぎ出す */
+/** 跳ねている間に上を向くか上昇を押していると、上向きの速さがこれを下回った所で空へ泳ぎ出す */
 const SWIM_AWAY_SPEED = 3;
 
 /** 入力機器に依存しない操作量。どれも -1〜1 */
@@ -175,6 +177,24 @@ export function applyLook(whale: WhaleState, dYaw: number, dPitch: number): void
   limitTarget(whale);
 }
 
+/** wet は 0 で空中、1 で水中 */
+function steer({ yaw, targetYaw }: Pick<WhaleState, 'yaw' | 'targetYaw'>, turn: number, dt: number, wet: number) {
+  // 目標が等速で動く間の追従を解析解で求める。終点の目標に向かって指数減衰させると dt で結果が変わる
+  const turnRate = turn * TURN_RATE * (1 - 0.35 * wet);
+  const yawTau = YAW_TAU * (1 + 0.6 * wet);
+  const lag = turnRate * yawTau;
+  const error = lag + (targetYaw - yaw - lag) * Math.exp(-dt / yawTau);
+  const target = targetYaw + turnRate * dt;
+  return { yaw: target - error, targetYaw: target };
+}
+
+/** 跳ねる条件と同じ傾きで見る。これより高くすると、浅い向きのまま跳んだクジラが海へ戻される */
+const aimsUp = (whale: WhaleState, controls: Controls) => controls.climb >= 0 && whale.targetPitch >= BREACH_PITCH;
+
+/** 弧の上向きの速さが rising のときに、空へ泳ぎ出すか */
+const swimsAway = (whale: WhaleState, controls: Controls, rising: number) =>
+  rising < SWIM_AWAY_SPEED && (controls.climb > 0 || aimsUp(whale, controls));
+
 function nextSpeed(whale: WhaleState, controls: Controls, idleBefore: number, dt: number) {
   const { throttle } = controls;
   const { speed, dash } = whale;
@@ -223,19 +243,14 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
   };
   if (leap) {
     stepTailBeat(whale, { ...beat, usual: 1.2 }, dt);
-    stepLeap(whale, leap, controls, dt);
+    stepLeap(whale, leap, controls, dt, floor);
     return;
   }
   const wet = immersion(whale.position.y);
   const drag = dragAt(whale.position.y, whale.dash);
 
-  // 目標が等速で動く間の追従を解析解で求める。終点の目標に向かって指数減衰させると dt で結果が変わる
-  const turnRate = controls.turn * TURN_RATE * (1 - 0.35 * wet);
-  const yawTau = YAW_TAU * (1 + 0.6 * wet);
-  const lag = turnRate * yawTau;
-  const error = lag + (whale.targetYaw - whale.yaw - lag) * Math.exp(-dt / yawTau);
-  whale.targetYaw += turnRate * dt;
-  const yaw = whale.targetYaw - error;
+  const { yaw, targetYaw } = steer(whale, controls.turn, dt, wet);
+  whale.targetYaw = targetYaw;
   whale.yawRate = (yaw - whale.yaw) / dt;
 
   const ground = floor(whale.position.x, whale.position.z);
@@ -291,26 +306,38 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
   whale.landing = approach(whale.landing, 0, dt, LANDING_TAU);
   stepTailBeat(whale, { ...beat, usual: 0.8 + 1.4 * Math.min(1, speedRatio(speed)) + 1.8 * whale.dash }, dt);
   limitTarget(whale);
-  if (beforeY < 0 && whale.position.y >= 0 && vertical >= BREACH_VERTICAL && pitch > 0.2 && ground < 0) launch(whale, controls, floor);
+  if (beforeY < 0 && whale.position.y >= 0 && vertical >= BREACH_VERTICAL && pitch > BREACH_PITCH && ground < 0) launch(whale, controls, floor);
 }
 
-/** 弧の途中は地面を避けられないので、頭か胴が陸に当たる跳び方はしない。endLeap が弧を終える所より先は調べない */
-function arcHitsLand(whale: WhaleState, { x, y, z }: Vec3, controls: Controls, floor: FloorHeight): boolean {
+/**
+ * 弧の途中は地面を避けられないので、頭か胴が陸に当たる跳び方はしない。endLeap が弧を終える所より先は調べない。
+ * 曲がるのはいつやめるか分からないので、leap の向きへまっすぐ跳ぶとして調べる
+ */
+function arcHitsLand(whale: WhaleState, leap: Vec3, controls: Controls, floor: FloorHeight): boolean {
+  // 粗い刻みは、地面に近づいて泳ぎに戻る所を飛び越えて、その先で陸に潜ったと出ることがある
+  return [ARC_STEP, ARC_FINE_STEP].every((step) => samplesHitLand(whale, leap, controls, floor, step));
+}
+
+function samplesHitLand(whale: WhaleState, leap: Vec3, controls: Controls, floor: FloorHeight, step: number): boolean {
   const { position, bodyLength } = whale;
-  const forward = Math.hypot(x, z);
-  for (let t = 0; ; t += ARC_STEP) {
-    const height = position.y + y * t - (LEAP_GRAVITY / 2) * t * t;
-    const rising = y - LEAP_GRAVITY * t;
-    if (height < 0 || (controls.climb > 0 && rising < SWIM_AWAY_SPEED)) return false;
+  const forward = Math.hypot(leap.x, leap.z);
+  // 着水点も必ず調べる。刻みの手前で打ち切ると、着水点の崖が跳んだ後の調べ直しで初めて見つかる
+  const landing = (leap.y + Math.sqrt(Math.max(0, leap.y ** 2 + 2 * LEAP_GRAVITY * position.y))) / LEAP_GRAVITY;
+  for (let i = 0; ; i++) {
+    const t = Math.min(i * step, landing);
+    const height = position.y + leap.y * t - (LEAP_GRAVITY / 2) * t * t;
+    const rising = leap.y - LEAP_GRAVITY * t;
+    if (swimsAway(whale, controls, rising)) return false;
     for (const ahead of [0, bodyLength / 2]) {
       const at = t + ahead / forward;
-      const ground = floor(position.x + x * at, position.z + z * at);
+      const ground = floor(position.x + leap.x * at, position.z + leap.z * at);
       // 着水する間際に頭が低い浜にかかるくらいは跳ぶ
       if (ground > 0 && ground > height + ARC_GRAZE) return true;
     }
     // 下りで地面に近づくと、泳ぎに戻って浮き上がる
-    const under = floor(position.x + x * t, position.z + z * t);
+    const under = floor(position.x + leap.x * t, position.z + leap.z * t);
     if (rising < 0 && height < under + clearanceOver(under, FLOOR_CLEARANCE, bodyLength)) return false;
+    if (t >= landing) return false;
   }
 }
 
@@ -333,35 +360,60 @@ const arcPitch = ({ x, y, z }: Vec3) => clamp(Math.atan2(y, Math.hypot(x, z)), -
 /** 跳ねている間の体のひねり。飛び出しと着水で 0 になるので、着水した後に巻き戻らない */
 export const leapRoll = (vy: number, launch: number) => 1.4 * Math.sin(Math.PI * clamp((1 - vy / launch) / 2, 0, 1));
 
-/** 水に落ちたか地面に近づいていれば弧を終える。上昇の操作をしていれば、頂点の手前でそのまま空を泳ぎ出す */
+/** 水に落ちたか地面に近づいていれば弧を終える。上を向くか上昇を押していれば、そのまま空を泳ぎ出す */
 function endLeap(whale: WhaleState, leap: NonNullable<WhaleState['leap']>, controls: Controls, floor: FloorHeight) {
   const ground = floor(whale.position.x, whale.position.z);
-  const swimAway = controls.climb > 0 && leap.y < SWIM_AWAY_SPEED;
+  const swimAway = swimsAway(whale, controls, leap.y);
   const splashed = whale.position.y < 0 && leap.y < 0;
   // 上りは地面を調べない。浅い海では、水面のすぐ上が地面からの余白の内側になる
   const grounded = leap.y < 0 && whale.position.y < ground + clearanceOver(ground, FLOOR_CLEARANCE, whale.bodyLength);
-  if (!swimAway && !splashed && !grounded) return false;
+  // 上を向いて跳んだ弧は泳ぎ出す所までしか調べていないので、空中で向きを戻したら、その先を改めて調べる
+  const blocked = arcHitsLand(whale, leap, controls, floor);
+  if (!swimAway && !splashed && !grounded && !blocked) return false;
   whale.leap = null;
   // 弧の間は傾きが pitch だけなので、泳ぎの式にすぐ戻すと、浅い海では海底から浮く速さの分だけ頭が跳ねる
   whale.landing = 1;
   const arc = arcPitch(leap);
-  whale.targetPitch = swimAway ? Math.max(0, arc) : arc * 0.6;
+  if (!aimsUp(whale, controls)) whale.targetPitch = swimAway ? Math.max(0, arc) : arc * 0.6;
   limitTarget(whale);
-  whale.lift = whale.avoid = 0;
+  // 向きから決まる上下の速さは弧のものと違うので、差を lift に持たせて少しずつ抜く
+  whale.lift = swimAway || blocked ? leap.y - whale.speed * dragAt(whale.position.y, whale.dash) * Math.sin(whale.pitch) : 0;
+  whale.avoid = 0;
   return true;
 }
 
-function stepLeap(whale: WhaleState, leap: NonNullable<WhaleState['leap']>, controls: Controls, dt: number) {
+function stepLeap(whale: WhaleState, leap: NonNullable<WhaleState['leap']>, controls: Controls, dt: number, floor: FloorHeight) {
   // 弧の間は速さを変えないので、dash も速さに見合う値より下げない。下げると着水後に減速せず、後から戻すと画が跳ぶ
   const usual = controls.throttle > 0 ? MAX_SPEED : CRUISE_SPEED;
   if (whale.speed > MAX_SPEED) whale.dash = Math.max(whale.dash, (whale.speed - usual) / (DASH_SPEED - usual));
+  const yaw = steerLeap(whale, leap, controls, dt, floor);
+  const middle = (whale.yaw + yaw) / 2;
+  const forward = Math.hypot(leap.x, leap.z);
   leap.y -= LEAP_GRAVITY * dt;
-  whale.position.x += leap.x * dt;
+  whale.position.x += Math.cos(middle) * forward * dt;
   whale.position.y += leap.y * dt;
-  whale.position.z += leap.z * dt;
+  whale.position.z += Math.sin(middle) * forward * dt;
+  leap.x = Math.cos(yaw) * forward;
+  leap.z = Math.sin(yaw) * forward;
+  // 胴の曲がりは yawRate をそのまま使うので、曲がるのを断ったコマで一瞬で伸びないように、ならす
+  whale.yawRate = approach(whale.yawRate, (yaw - whale.yaw) / dt, dt, 0.1);
+  whale.yaw = yaw;
+  limitTarget(whale);
   // 水から出る前の向きと弧の向きは、0.3rad ほど違う
   whale.pitch = approach(whale.pitch, arcPitch(leap), dt, LEAP_PITCH_TAU);
   whale.verticalSpeed = leap.y;
   whale.roll = approach(whale.roll, leapRoll(leap.y, leap.launch), dt, 0.3);
-  whale.yawRate = 0;
+}
+
+/** 次の向き。そちらへ跳ぶと陸に当たるときは、今の向きのまま跳ぶ */
+function steerLeap(whale: WhaleState, leap: Vec3, controls: Controls, dt: number, floor: FloorHeight): number {
+  const next = steer(whale, controls.turn, dt, 0);
+  const forward = Math.hypot(leap.x, leap.z);
+  const turned = { x: Math.cos(next.yaw) * forward, y: leap.y, z: Math.sin(next.yaw) * forward };
+  if (next.yaw !== whale.yaw && arcHitsLand(whale, turned, controls, floor)) {
+    whale.targetYaw = whale.yaw;
+    return whale.yaw;
+  }
+  whale.targetYaw = next.targetYaw;
+  return next.yaw;
 }
