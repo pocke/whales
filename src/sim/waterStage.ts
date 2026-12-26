@@ -85,6 +85,7 @@ export function stepWaterStage(
       pitch: bodyPitch(whale),
       speed: whale.speed,
       brow: playerSpecies && BROW[playerSpecies],
+      dash: whale.dash,
     }),
   ];
   dripFlukes(stage, bodies[0], herd.time);

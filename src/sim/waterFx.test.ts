@@ -1,9 +1,9 @@
 import { visibility } from './seaReaction';
 import { describe, expect, it } from 'vitest';
-import { NO_CONTROLS } from './flight';
+import { bodyPitch, CRUISE_SPEED, MIN_SPEED, NO_CONTROLS, stepWhale } from './flight';
 import { createGestures } from './gesture';
 import { createHerd } from './herd';
-import { burstGrowth } from './passage';
+import { bodyExtent, burstGrowth } from './passage';
 import { createWaterFx, SPLASH_LIFE, stepWaterFx, surfaceCrossing, type Body, type WaterFx } from './waterFx';
 import { createWaterStage, stepWaterStage } from './waterStage';
 import { createWorld } from './world';
@@ -699,4 +699,46 @@ describe('a head which stands higher than the rest, going into the water', () =>
       expect(stepWaterFx(fx, [whale(low - 0.2)], 1 / 60).map((e) => e.kind)).toEqual(['enter']);
     }
   });
+});
+
+describe('coming up gently with no control held', () => {
+  /** 浮上して、水から出る音の時刻と、弾けが立った時刻を、鼻先が出た時刻からの秒で返す */
+  function surface(length: number, pitch: number, speed: number, brow: number) {
+    const stage = createWaterStage();
+    const world = createWorld();
+    const herd = createHerd(1);
+    herd.pods.length = 0;
+    const whale = world.whale;
+    Object.assign(whale, { pitch, targetPitch: pitch, speed, bodyLength: length });
+    whale.position.y = -20;
+    let nose = NaN;
+    const sounds: number[] = [];
+    const bursts = new Set<number>();
+    for (let i = 0; i < 60 * 40 && whale.position.y < 10; i++) {
+      whale.idleTime = 0;
+      // 操作しないと巡航の速さへ戻るので、最低速は減速の操作で保つ
+      stepWhale(whale, { ...NO_CONTROLS, throttle: speed === MIN_SPEED ? -1 : 0 }, 1 / 60, () => -300);
+      const top = bodyExtent({ length, pitch: bodyPitch(whale), brow }).top;
+      if (Number.isNaN(nose) && whale.position.y + top >= 0) nose = stage.fx.time + 1 / 60;
+      const heard = stepWaterStage(stage, world, herd, length, 1 / 60, NO_CONTROLS, createGestures(), brow ? 'sperm' : undefined);
+      sounds.push(...heard.filter((s) => s.name === 'breach').map(() => stage.fx.time));
+      for (const s of stage.fx.splashes) if (s.start >= 0 && s.kind === 'exit') bursts.add(s.start);
+    }
+    return { speed: whale.speed, sounds: sounds.map((t) => t - nose), bursts: [...bursts].map((t) => t - nose) };
+  }
+
+  for (const [length, brow] of [[4.5, 0], [8, 0], [14, 0], [16, 0.055], [25, 0]] as const) {
+    it(`is heard and splashes only when the nose comes out (${length} m)`, () => {
+      for (const speed of [CRUISE_SPEED, MIN_SPEED]) {
+        for (const pitch of [0.2, 0.25, 0.3, 0.4, 0.5, 0.8]) {
+          const { sounds, bursts, speed: kept } = surface(length, pitch, speed, brow);
+          const at = `speed ${speed} pitch ${pitch}`;
+          if (speed === MIN_SPEED) expect(kept, at).toBeLessThan(CRUISE_SPEED);
+          expect(sounds, at).toHaveLength(1);
+          expect(bursts.length, at).toBeLessThanOrEqual(1);
+          for (const time of [...sounds, ...bursts]) expect(Math.abs(time), at).toBeLessThan(0.05);
+        }
+      }
+    });
+  }
 });

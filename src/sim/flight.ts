@@ -197,6 +197,9 @@ function climbNeeded(whale: WhaleState, yaw: number, speed: number, floor: Floor
   return needed;
 }
 
+/** 高さ y を泳ぐ体の進む速さの、空中に対する割合。dash は 0〜1 */
+export const dragAt = (y: number, dash: number) => 1 - (1 - (WATER_DRAG + (DASH_WATER_DRAG - WATER_DRAG) * dash)) * immersion(y);
+
 export function stepWhale(whale: WhaleState, controls: Controls, frameTime: number, floor: FloorHeight): void {
   const dt = Math.min(frameTime, MAX_DT);
   if (dt <= 0) return;
@@ -220,7 +223,7 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
     return;
   }
   const wet = immersion(whale.position.y);
-  const drag = 1 - (1 - (WATER_DRAG + (DASH_WATER_DRAG - WATER_DRAG) * whale.dash)) * wet;
+  const drag = dragAt(whale.position.y, whale.dash);
 
   // 目標が等速で動く間の追従を解析解で求める。終点の目標に向かって指数減衰させると dt で結果が変わる
   const turnRate = controls.turn * TURN_RATE * (1 - 0.35 * wet);
