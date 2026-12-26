@@ -32,6 +32,7 @@ import { findStart, overrideStart, placeAt } from './sim/terrainStart';
 import { setHour } from './sim/time';
 import { gatherSleepers } from './sim/sleepCompany';
 import { cameraFloorAt } from './sim/water';
+import { createWildlife, stepWildlife } from './sim/wildlife';
 import { createWaterStage, stepWaterStage } from './sim/waterStage';
 import { waveHeight } from './sim/terrainWaves';
 import { chooseWeather, rainAt } from './sim/weather';
@@ -86,6 +87,7 @@ const cameraFloor = (x: number, z: number) => cameraFloorAt(terrain.height(x + w
 /** 泳ぐ床。海の上では海底まで潜れる */
 const seabed = (x: number, z: number) => terrain.height(x, z);
 const water = createWaterStage(seabed);
+const wildlife = createWildlife(Number(query.get('herd') ?? Date.now()));
 if (options.hour !== null) setHour(world.clock, options.hour);
 if (shared) setHour(world.clock, shared.hour);
 if (options.speed !== null) world.clock.speed = options.speed;
@@ -112,7 +114,7 @@ const ability = createAbilityControls({
   isPlaying: () => screen.name === 'playing',
   voice: () => choice.seed,
 });
-if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, chorus, abilities: ability.abilities, requestStyle, styles: STYLES } });
+if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, chorus, wildlife, abilities: ability.abilities, requestStyle, styles: STYLES } });
 const meshes = createWhaleMeshes();
 /** 初めて描くクジラで止まらないように済ませておく準備 */
 let warmed: Promise<unknown> = Promise.resolve();
@@ -354,7 +356,7 @@ function start() {
   const rifts = (stage = createStyleStage({
     renderer,
     createView: (next) =>
-      createPictureBook(() => player, meshes, terrainSource, next, water, chorus, ability.abilities, () => photo.hidesWhale, bedtime.sleep),
+      createPictureBook(() => player, meshes, terrainSource, next, water, chorus, ability.abilities, () => photo.hidesWhale, bedtime.sleep, wildlife),
     load: (next) => meshes.load(player.species, player.variant, next === 'lowPoly' ? 'lowPoly' : 'near'),
     initial: style,
     floor: seabed,
@@ -420,6 +422,7 @@ function start() {
       wakeHerd(world, herd, floor);
       stepChorus(chorus, herd, surroundings, dt);
       relayVoices(chorus.sounds, dt);
+      stepWildlife(wildlife, world, herd, player.length, dt, floor);
       for (const sound of stepWaterStage(water, world, herd, player.length, dt, null, ability.abilities.gestures)) audio.playEffect(sound.name, sound);
       needsRender = true;
     } else if (name === 'playing' || name === 'title' || name === 'sleeping' || (name === 'settings' && from === 'title')) {
@@ -456,6 +459,7 @@ function start() {
       world.whale.position.y += herd.nudge.y;
       world.whale.position.z += herd.nudge.z;
       rifts.step(world, herd, camera, player.length, dt);
+      stepWildlife(wildlife, world, herd, player.length, dt, floor);
       for (const sound of stepWaterStage(water, world, herd, player.length, dt, rifts.busy || held ? null : played, ability.abilities.gestures)) audio.playEffect(sound.name, sound);
       ui.tick(dt);
       needsRender = true;
