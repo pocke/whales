@@ -138,9 +138,15 @@ void main() {
   float above = nearness(p + ivec2(-drop, drop));
   float crease = (above + nearness(p + ivec2(drop, -drop)) - 2. * here) / max(here, 1e-7);
   float shaded = smoothstep(.12, .3, crease) * step(here, above);
-  color *= mix(vec3(1.), vec3(.66, .66, .82), shaded);
   // 手前の紙の縁は、かすれた濃い線で締める
   float rim = smoothstep(.25, .6, -bend);
+  // 水中では海面の裏と海底が遠くで合わさり、その折れ目も面の切れ目に見える。水に溶けて見えない距離には影も縁も付けない
+  if (cameraMatrix[3].y < 0.) {
+    shaded *= 1. - smoothstep(100., 200., 1. / above);
+    rim *= 1. - smoothstep(100., 200., 1. / here);
+  }
+
+  color *= mix(vec3(1.), vec3(.66, .66, .82), shaded);
 
   if (!light) {
     vec4 paint = anchoredTexture(paintMap, surface, 420. / 720.);
