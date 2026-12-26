@@ -1,4 +1,4 @@
-import { GIRTH, GIRTH_PROFILE } from '../sim/passage';
+import { BURST_START, GIRTH, GIRTH_PROFILE, HEAD_SHARE } from '../sim/passage';
 import type { Splash } from '../sim/waterFx';
 
 const n = (value: number) => value.toFixed(3);
@@ -20,5 +20,6 @@ float passGirth(vec4 pass, float u) { return girthAt(pass.x >= 0. ? u : 1. - u);
 vec2 passAt(vec4 pass, float u) { return pass.yz * (u - .5); }
 /** 通り抜けに時間のかかる体ほど 1 に近い。一度に通る体は、場所で大きさを変えない */
 float passLong(vec4 pass) { return clamp(abs(pass.x) / .4, 0., 1.); }
+float burstGrowth(float age, vec4 pass) { return mix(${n(BURST_START)}, 1., smoothstep(0., 1., age / max(abs(pass.x) * ${n(HEAD_SHARE)}, .01))); }
 const float GIRTH_RATIO = ${n(GIRTH)};
 `;

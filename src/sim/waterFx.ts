@@ -104,7 +104,7 @@ export function surfaceCrossing(body: Body): Crossing | null {
   const radius = body.length * GIRTH;
   const half = body.length / 2;
   const slope = Math.sin(body.pitch);
-  const reach = Math.abs(slope) * half + radius;
+  const reach = bodyExtent(body);
   if (Math.abs(body.y) >= reach) return null;
   // -y / slope は水平の前後で符号ごと跳ぶので、水平に近づくと 0 へ寄せる
   const along = clamp((-body.y * slope) / (slope ** 2 + LEVEL_SLOPE ** 2), -half, half);

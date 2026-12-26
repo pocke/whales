@@ -32,10 +32,10 @@ export function splashShape({ size, strength, kind }: Pick<Splash, 'size' | 'str
 const FALL = 0.3 * GRAVITY;
 
 /** 上る間は自由落下、頂点を過ぎたら砕けて空気抵抗が効くので、ゆっくり落ちる */
-function arc(up: number, t: number) {
+function arc(up: number, t: number, fall: number) {
   const apex = up / GRAVITY;
   if (t < apex) return up * t - 0.5 * GRAVITY * t * t;
-  return (up * up) / (2 * GRAVITY) - FALL * (t - apex) ** 2;
+  return (up * up) / (2 * GRAVITY) - fall * (t - apex) ** 2;
 }
 
 /** share を下げると、乱数 r の順に 1 個ずつ薄れて消える。1 以上ならどれも薄くならない */
@@ -97,10 +97,12 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
   }
   const power = 0.45 + 0.55 * strength;
   /** 速さ up で打ち上げた塊の、いまの高さ、水に落ちて消える割合、上下の速さ */
+  // 出るときの水は体に引きずられた塊なので、砕けて漂わずにそのまま落ちる
+  const fall = leaving ? 0.55 * GRAVITY : FALL;
   const thrown = (up: number, l: number, r: number) => {
-    const y = arc(up, l);
+    const y = arc(up, l, fall);
     // 頂点を過ぎた後の落ちる速さは arc の傾き
-    const vy = l * GRAVITY < up ? up - GRAVITY * l : -2 * FALL * (l - up / GRAVITY);
+    const vy = l * GRAVITY < up ? up - GRAVITY * l : -2 * fall * (l - up / GRAVITY);
     return { y, vy, shown: smoothstep(l / 0.08) * smoothstep(y / (r * 0.8) + 0.9) };
   };
   /** 王冠の高さは向きごとに違えて、同じ高さのドーム形にしない */
@@ -138,7 +140,7 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
       const up = Math.sqrt(2 * GRAVITY * height * g * (0.12 + 0.7 * h(4) ** 1.4) * jet(turn));
       const r = size * (0.018 + 0.046 * h(5) ** 2) * power * (0.45 + 0.55 * g) * (1 + (1.1 * l) / rise);
       const { y, vy, shown } = thrown(up, l, r);
-      const alpha = 0.95 * shown * (1 - smoothstep((l / rise - 0.7) / 1));
+      const alpha = 0.95 * shown * (1 - smoothstep((l / rise - 0.5) / 0.7));
       const speed = out_ * Math.exp(-drag * l);
       put(i, Math.cos(turn) * travel * 1.2, Math.sin(turn) * travel, Math.max(y, r * 0.15), r, alpha, l / (2.4 * rise) + (0.3 * Math.max(0, y)) / height, PUFF_AIR,
         Math.cos(turn) * speed, Math.sin(turn) * speed, vy);
@@ -154,7 +156,7 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
       const across = girth * g * (h(3) < 0.5 ? -1 : 1) * (0.6 + 0.5 * h(7)) * (1 + l / rise);
       const r = size * (0.012 + 0.026 * h(5) * (1 - h(4) * 0.6)) * power * (0.5 + 0.5 * g) * (1 + (0.8 * l) / rise);
       const { y, vy, shown } = thrown(up, l, r);
-      const alpha = 0.95 * shown * (1 - smoothstep((l / rise - 1) / 1.1));
+      const alpha = 0.95 * shown * (1 - smoothstep((l / rise - 0.6) / 0.7));
       put(i, lean, across, Math.max(y, r * 0.15), r, alpha, (0.8 * l) / rise, PUFF_AIR, (size * 0.12) / rise, 0, vy);
     });
     // 尾びれが抜けるときの、最後のひと跳ね
@@ -217,7 +219,7 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
     const spread = 1 - Math.exp((-1.2 * l) / rise);
     const travel = girth * g * drawnOut + radius * (0.2 + (0.3 + 1.2 * h(2)) * spread) * (leaving ? 0.8 : 1);
     const r = size * (0.035 + 0.03 * h(5)) * power * (1 + spread) * (leaving ? 0.8 : 1);
-    const alpha = 0.9 * smoothstep(l / 0.1) * (1 - smoothstep((l - rise) / (1.6 * rise)));
+    const alpha = 0.9 * smoothstep(l / 0.1) * (1 - smoothstep((l - rise * (leaving ? 0.4 : 1)) / ((leaving ? 1 : 1.6) * rise)));
     const y = r * 0.35 + height * 0.08 * h(3) * Math.sin(Math.PI * clamp(l / (1.5 * rise), 0, 1));
     put(i, Math.cos(turn) * travel * 1.2, Math.sin(turn) * travel * 0.9, y, r, alpha, l / (3 * rise), PUFF_AIR);
   });

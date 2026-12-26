@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { NO_CONTROLS } from './flight';
 import { createGestures } from './gesture';
 import { createHerd } from './herd';
+import { burstGrowth } from './passage';
 import { createWaterFx, SPLASH_LIFE, stepWaterFx, surfaceCrossing, type Body, type WaterFx } from './waterFx';
 import { createWaterStage, stepWaterStage } from './waterStage';
 import { createWorld } from './world';
@@ -360,6 +361,14 @@ describe('a body passing through the surface', () => {
     expect(first.y).toBeLessThan(-3.5);
   });
 
+  it('does not burst before the tip of the nose breaks the surface', () => {
+    for (const pitch of [0.5, 0.8, 1.2]) {
+      const first = cross(8, pitch, 1 / 240).frames.find((f) => f.events.length > 0)!;
+      expect(first.head).toBeGreaterThanOrEqual(0);
+      expect(first.head).toBeLessThan(0.1);
+    }
+  });
+
   it('splashes as soon as the head touches the water on the way in', () => {
     const first = cross(-8, -0.8).frames.find((f) => f.events.length > 0)!;
     expect(first.events).toEqual(['enter']);
@@ -378,7 +387,7 @@ describe('a body passing through the surface', () => {
     expect(splash!.span).toBeGreaterThan(0.9);
     expect(splash!.span).toBeLessThan(1.6);
     // 軸の向きに進む体は、同じ場所で水面を切り続ける
-    expect(Math.hypot(splash!.dx, splash!.dz)).toBeLessThan(2);
+    expect(Math.hypot(splash!.dx, splash!.dz)).toBeLessThan(2.5);
     expect(splash!.headFirst).toBe(true);
   });
 
@@ -513,7 +522,7 @@ describe('the water of a pass which does not go as it began', () => {
   it('keeps a long splash until its last water has fallen', () => {
     const { fx } = cross(8, 0.8);
     const [splash] = bursts(fx);
-    for (let i = 0; i * 0.1 < SPLASH_LIFE - 1.5; i++) stepWaterFx(fx, [], 0.1);
+    for (let i = 0; i * 0.1 < SPLASH_LIFE - 1; i++) stepWaterFx(fx, [], 0.1);
     expect(fx.time - splash!.start).toBeGreaterThan(SPLASH_LIFE);
     expect(splash!.start).toBeGreaterThanOrEqual(0);
   });
@@ -573,7 +582,7 @@ describe('the water of a pass which does not go as it began', () => {
     const fx = createWaterFx();
     const whale = { ...body(-8, 1, 25), pitch: 0.3 };
     const head = whale.x + Math.cos(0.3) * 12.5;
-    for (let i = 0; i < 3; i++) stepWaterFx(fx, [{ ...whale, x: whale.x + i * 0.25, y: -5.4 }], 1 / 60);
+    for (let i = 0; i < 3; i++) stepWaterFx(fx, [{ ...whale, x: whale.x + i * 0.25, y: -4.4 }], 1 / 60);
     expect(fx.domes[0]!.x - head).toBeLessThan(5);
   });
 
@@ -584,5 +593,26 @@ describe('the water of a pass which does not go as it began', () => {
       return fx.domes[0]!.x;
     };
     expect(Math.abs(at(0.01) - at(-0.01))).toBeLessThan(2);
+  });
+});
+
+describe('burstGrowth', () => {
+  it('starts as wide as the head and grows as the head comes out', () => {
+    expect(burstGrowth(0, 1.2)).toBeLessThan(0.25);
+    expect(burstGrowth(0.1, 1.2)).toBeLessThan(0.45);
+    expect(burstGrowth(0.25, 1.2)).toBeGreaterThan(burstGrowth(0.1, 1.2));
+    expect(burstGrowth(0.6, 1.2)).toBe(1);
+  });
+
+  it('is at once full for a body which goes through all at once', () => {
+    expect(burstGrowth(0.1, 0.12)).toBe(1);
+  });
+});
+
+describe('the foam round a steep body', () => {
+  it('does not show before the tip of the nose breaks the surface', () => {
+    const nose = 7 * Math.sin(0.8);
+    expect(surfaceCrossing({ ...body(-nose - 0.3, 8), pitch: 0.8 })).toBeNull();
+    expect(surfaceCrossing({ ...body(-nose + 0.3, 8), pitch: 0.8 })!.opacity).toBeLessThan(0.3);
   });
 });

@@ -83,17 +83,18 @@ void main() {
     bool tail = kind > .5 && i >= ${DROPS - (DROPS >> 3)};
     float u = head ? 0. : tail ? 1. : hash2(ivec2(i + 503, seed));
     float span = abs(iPass.x), girth = passGirth(iPass, u);
-    float grown = kind < .5 ? mix(1., .45 + .75 * u, passLong(iPass)) : head ? 1.6 : tail ? 1.3 : .35 + .35 * girth;
+    float grown = kind < .5 ? mix(1., .45 + .75 * u, passLong(iPass)) : head ? .9 : tail ? 1.3 : .35 + .35 * girth;
     float delay = column ? span + .1 + .18 * h4 : u * span + (head ? .05 : .18) * h4;
     float life = t - delay;
+    float wide = burstGrowth(t, iPass);
     float up = root * (2. + 3.4 * power) * (column ? .7 + .75 * h2 : .25 + .85 * h2 * h2);
-    if (kind > .5) up *= head ? .7 : sqrt(girth);
+    if (kind > .5) up *= head ? 1.2 * mix(.5, 1., wide) : sqrt(girth);
     float out_ = root * (.3 + 2.1 * power) * (column ? .12 * h3 : (.2 + .8 * h3) * grown);
     float l = max(life, 0.);
     float drag = 1.6;
     float travel = (1. - exp(-drag * l)) / drag;
     float ring = column ? .03 * h3 : kind < .5 ? (.1 + .1 * h3) * grown : GIRTH_RATIO * girth * (.9 + .4 * h3);
-    center.xz += around * (size * ring + out_ * travel) + (column ? vec2(0.) : passAt(iPass, u));
+    center.xz += around * (size * ring + out_ * travel) * (head ? wide : 1.) + (column ? vec2(0.) : passAt(iPass, u));
     center.y += up * l - 4.9 * l * l;
     velocity = vec3(around.x * out_ * exp(-drag * l), up - 9.8 * l, around.y * out_ * exp(-drag * l));
     float big = h5 * h5 * h5;
@@ -106,9 +107,9 @@ void main() {
     float l = max(life, 0.);
     float travel = 1. - exp(-l * 1.4);
     center.xz += around * size * (.08 + .28 * h3 * travel * (.5 + power));
-    center.y += root * (.4 + 1.7 * power) * (.2 + h2) * travel * 1.6 - .5 * l * l;
-    radius = size * (.025 + .035 * power) * (.5 + h5) * (1. + 1.3 * travel);
-    alpha = step(0., life) * step(u * abs(iPass.x), iPass.w) * (.25 + .25 * power) * (1. - smoothstep(.4, 2.4, l));
+    center.y += root * (.4 + 1.7 * power) * (.2 + h2) * travel * 1.6 - (kind > .5 ? 3. : .5) * l * l;
+    radius = size * (.025 + .035 * power) * (.5 + h5) * (1. + 1.3 * travel) * burstGrowth(t, iPass);
+    alpha = step(0., life) * step(u * abs(iPass.x), iPass.w) * (.25 + .25 * power) * (1. - smoothstep(.4, kind > .5 ? 1.4 : 2.4, l));
     vShape = 1.;
   } else if (i < ${DROPS + MIST + PATCHES}) {
     float n = float(i - ${DROPS + MIST});
@@ -118,7 +119,8 @@ void main() {
     // 波の山より上。下から見るときは、波の谷より下
     center.y = below ? waterLevel - .65 : .66 + .04 * n;
     radius = n < .5 ? size * (.3 + .25 * power) + .6 * sqrt(size * max(life, 0.)) : size * .25 + (.7 + .8 * power) * root * max(life, 0.);
-    radius *= 1.25;
+    // 水面の泡の輪は、胴まで抜けるのに合わせて広がる。頭と同じ速さだと、まだ細い頭を覆い隠す
+    radius *= 1.25 * burstGrowth(t * .4, iPass);
     alpha = step(0., life) * (1. - smoothstep(1.2, ${SPLASH_LIFE}. - n * .5 - .4, life)) * (.4 + .6 * power) * (below ? .55 : 1.);
     vShape = n < .5 ? 2. : 3.;
     vAge = max(life, 0.);
@@ -127,7 +129,7 @@ void main() {
     float u = atHead ? 0. : hash2(ivec2(i + 503, seed));
     float since = t - u * abs(iPass.x);
     float rise = (1.2 + 2.5 * h3) * max(since - .15, 0.);
-    center.xz += around * size * (.04 + .22 * h4) * (1. + .15 * max(since, 0.)) + passAt(iPass, u);
+    center.xz += around * size * (.04 + .22 * h4) * (1. + .15 * max(since, 0.)) * burstGrowth(t, iPass) + passAt(iPass, u);
     center.x += sin(t * 3. + h1 * 6.) * .2;
     center.y = min(-depth * smoothstep(0., .5, since) - .3 + rise, -.3);
     float big = h5 * h5 * h5;
@@ -138,9 +140,9 @@ void main() {
     float depth = size * (.06 + .4 * h2) * (.3 + power) * (kind < .5 ? 1. : .4);
     float u = atHead ? 0. : hash2(ivec2(i + 503, seed));
     float since = max(t - u * abs(iPass.x), 0.);
-    center.xz += around * size * (.02 + .14 * h4) * (1. + .5 * since) + passAt(iPass, u);
+    center.xz += around * size * (.02 + .14 * h4) * (1. + .5 * since) * burstGrowth(t, iPass) + passAt(iPass, u);
     center.y = min(-depth * smoothstep(0., .45, since) + .5 * since, -.6);
-    radius = size * (.07 + .09 * h5) * (.4 + power) * (1. + .5 * since);
+    radius = size * (.07 + .09 * h5) * (.4 + power) * (1. + .5 * since) * burstGrowth(t, iPass);
     alpha = step(.001, since) * step(u * abs(iPass.x), iPass.w) * (1. - smoothstep(.8, 3.2, since)) * .7;
     vShape = 5.;
   }
@@ -296,7 +298,8 @@ void main() {
   float scale = leaving ? .55 : mix(1., column < .5 ? .45 + .7 * passed : 1., passLong(iPass));
   float finger = ringNoise(a, 3.4, seed * 1.7);
   finger = finger * finger * 1.7 + ringNoise(a, 9., seed * 3.1) * .4;
-  float rise = root * (1.3 + 2.4 * power) * scale * (column > .5 ? 1.25 : 1.);
+  // 出るときの頭の冠は、横に広がらず上へ立つ
+  float rise = root * (1.3 + 2.4 * power) * scale * (column > .5 ? (leaving ? 1.9 : 1.25) : 1.);
   float height = max(rise * l - 4.9 * l * l, 0.);
   float radius = column > .5 && !leaving
     ? size * (.055 - .035 * v) * (1. + .5 * finger * v) * (.5 + power)
@@ -305,6 +308,7 @@ void main() {
   float u = skirt ? passed : column < .5 ? passed : leaving ? 0. : .5;
   vec2 at = passAt(iPass, u);
   vAge = l;
+  if (leaving && !skirt) radius *= burstGrowth(t, iPass);
   if (skirt) {
     float girth = passGirth(iPass, u);
     height = size * (.08 + .16 * power) * girth * smoothstep(0., .15, l) * (1. - smoothstep(end, end + .5, l));
@@ -392,9 +396,11 @@ void main() {
   float churn = iShape.z;
   float front = max(cos(a), 0.), back = max(-cos(a), 0.);
   float ragged = ringNoise(a, 3., waterTime * .9 + iSeed.x * 7.3) + .5 * ringNoise(a, 8., waterTime * 1.7 + iSeed.x);
-  float spread = v * (.35 + 1.1 * ragged) * (.6 + churn);
+  // 上へ抜ける体は、後ろへ尾を引かない。引いた泡が持ち上がると、横に広い山になる
+  float level = 1. - iSeed.y;
+  float spread = v * (.35 + 1.1 * ragged) * (.6 + churn * level);
   // 泳ぐ後ろへ、泡が尾を引く
-  vec2 local = vec2(cos(a) * iShape.x * (1.02 + spread * (.7 + 2.2 * back * churn)), sin(a) * iShape.y * (1.08 + spread));
+  vec2 local = vec2(cos(a) * iShape.x * (1.02 + spread * (.7 + 2.2 * back * churn * level)), sin(a) * iShape.y * (1.08 + spread));
   vec2 forward = vec2(cos(iAt.w), sin(iAt.w));
   vec2 flat_ = forward * local.x + vec2(-forward.y, forward.x) * local.y;
   float bulge = (.15 + iShape.y * .4 * churn) * (1. + .9 * front * churn) * (.6 + .5 * ragged);

@@ -32,8 +32,16 @@ export function girthAt(a: number) {
 /** 体の中心から、いちばん高い所 (いちばん低い所) までの高さ */
 export function bodyExtent({ length, pitch }: Pick<Body, 'length' | 'pitch'>) {
   const radius = length * GIRTH;
-  return Math.max((length / 2) * Math.abs(Math.sin(pitch)) + 0.4 * radius * Math.cos(pitch), radius * Math.cos(pitch));
+  return Math.max((length / 2) * Math.abs(Math.sin(pitch)), radius * Math.cos(pitch));
 }
+
+/** 弾け始めの広がりと、頭が抜け切るまでの時間が通り抜けに占める割合 */
+export const BURST_START = 0.18;
+export const HEAD_SHARE = 0.4;
+
+/** 弾けの大きさ (0〜1)。頭の幅ほどで始まって、頭が抜けるのに合わせて広がる。GLSL の版は passageGlsl.ts */
+export const burstGrowth = (age: number, span: number) =>
+  BURST_START + (1 - BURST_START) * smoothstep(clamp(age / Math.max(span * HEAD_SHARE, 0.01), 0, 1));
 
 /** 体が水面を通り抜ける間の形。x, z は通り道の中ほど */
 export interface Passage {
