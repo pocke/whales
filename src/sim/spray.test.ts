@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { farthestFirst, PUFF, PUFF_AIR, PUFF_COLLAR, PUFF_STRIDE, PUFF_WATER, splashShape, writeCollarPuffs, writeSplashPuffs } from './spray';
+import { farthestFirst, PUFF, PUFF_AIR, PUFF_COLLAR, PUFF_MIST, PUFF_STRIDE, PUFF_WATER, splashShape, writeCollarPuffs, writeSplashPuffs } from './spray';
 import type { Crossing, Splash } from './waterFx';
+import { WIND } from './waveSpectrum';
 
 const splash = (over: Partial<Splash> = {}): Splash => ({
   kind: 'enter', x: 100, y: 0, z: 50, yaw: 0, size: 14, strength: 0.8, start: 0, seed: 3, span: 0, dx: 0, dz: 0, headFirst: true, stop: 100, ...over,
@@ -11,7 +12,7 @@ function puffs(s: Splash, age: number) {
   const count = writeSplashPuffs(out, 0, s, age);
   return Array.from({ length: count }, (_, i) => {
     const p = out.subarray(i * PUFF_STRIDE, (i + 1) * PUFF_STRIDE);
-    return { x: p[PUFF.x], y: p[PUFF.y], z: p[PUFF.z], radius: p[PUFF.radius], alpha: p[PUFF.alpha], kind: p[PUFF.kind] };
+    return { x: p[PUFF.x], y: p[PUFF.y], z: p[PUFF.z], radius: p[PUFF.radius], alpha: p[PUFF.alpha], kind: p[PUFF.kind], vx: p[PUFF.vx], vy: p[PUFF.vy], vz: p[PUFF.vz] };
   });
 }
 const above = (s: Splash, age: number) => puffs(s, age).filter((p) => p.kind !== PUFF_WATER);
@@ -49,6 +50,30 @@ describe('writeSplashPuffs', () => {
     expect(Math.max(...late.map((p) => p.alpha))).toBeLessThan(0.35);
   });
 
+  it('tears the mist apart along the wind and thins it, instead of leaving one patch where it was', () => {
+    const s = splash();
+    const mist = (age: number) => puffs(s, age).filter((p) => p.kind === PUFF_MIST);
+    const length = Math.hypot(WIND.x, WIND.z);
+    const deviation = (age: number) => {
+      const along = mist(age).map((p) => (p.x * WIND.x + p.z * WIND.z) / length);
+      const mean = along.reduce((sum, a) => sum + a, 0) / along.length;
+      return Math.sqrt(along.reduce((sum, a) => sum + (a - mean) ** 2, 0) / along.length);
+    };
+    const alpha = (age: number) => mist(age).reduce((sum, p) => sum + p.alpha, 0);
+    expect(deviation(4.5)).toBeGreaterThan(deviation(2) * 1.6);
+    expect(alpha(4.5)).toBeLessThan(alpha(2.5) * 0.3);
+  });
+
+  it('blows the mist the way the wind on the sea blows', () => {
+    const centre = (age: number) => {
+      const mist = puffs(splash(), age).filter((p) => p.kind === PUFF_MIST);
+      return { x: mist.reduce((sum, p) => sum + p.x, 0) / mist.length, z: mist.reduce((sum, p) => sum + p.z, 0) / mist.length };
+    };
+    const [from, to] = [centre(2), centre(4.5)];
+    const off = Math.atan2(to.z - from.z, to.x - from.x) - Math.atan2(WIND.z, WIND.x);
+    expect(Math.abs(off)).toBeLessThan(0.17);
+  });
+
   it('leaves a cloud of bubbles under the water', () => {
     expect(puffs(splash(), 0.8).some((p) => p.kind === PUFF_WATER && p.y < -1)).toBe(true);
   });
@@ -80,6 +105,31 @@ describe('writeSplashPuffs', () => {
     const high = [1, 1.2, 1.4, 1.6].flatMap((k) => puffs(s, rise * k)).filter((p) => p.kind === PUFF_AIR && p.y > height * 1.15);
     expect(high.length).toBeGreaterThan(3);
     for (const p of high) expect(Math.hypot(p.x - s.x, p.z - s.z)).toBeLessThan(radius * 0.35);
+  });
+
+  it('spreads the falling middle column apart instead of leaving a thin stick', () => {
+    const s = splash();
+    const { height, radius, rise } = splashShape(s);
+    const middle = (age: number) =>
+      puffs(s, age).filter((p) => p.kind === PUFF_AIR && p.y > height * 0.15 && Math.hypot(p.x - s.x, p.z - s.z) < radius * 0.35).reduce((sum, p) => sum + p.alpha, 0);
+    expect(middle(rise * 2)).toBeLessThan(middle(rise * 1.2) * 0.12);
+  });
+
+  it('keeps the falling middle column joined to the sea, without leaving only its top in the air', () => {
+    const s = splash();
+    const { height, radius, rise } = splashShape(s);
+    for (const age of [rise * 2, rise * 2.2]) {
+      const heights = puffs(s, age).filter((p) => p.kind === PUFF_AIR && p.alpha > 0.1 && Math.hypot(p.x - s.x, p.z - s.z) < radius * 0.8).map((p) => p.y);
+      const sorted = [0, ...heights].sort((a, b) => a - b);
+      expect(Math.max(...sorted.slice(1).map((y, i) => y - sorted[i]!))).toBeLessThan(height * 0.25);
+    }
+  });
+
+  it('draws out every falling billow of an entry along the way it moves, sideways as well as down', () => {
+    const s = splash();
+    const falling = puffs(s, splashShape(s).rise * 2).filter((p) => p.kind === PUFF_AIR && p.vy < 0);
+    expect(falling.length).toBeGreaterThan(20);
+    expect(falling.filter((p) => p.vx === 0 && p.vz === 0)).toEqual([]);
   });
 
   it('thins the foam around a body billow by billow', () => {
