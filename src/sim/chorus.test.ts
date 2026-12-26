@@ -218,6 +218,20 @@ describe('calling', () => {
     expect(heard.map((sound) => sound.follow)).toEqual([other.position]);
   });
 
+  it('shows where the pod is and draws it when every whale of it is singing', () => {
+    const { herd, around, chorus, pod } = scene('humpback', 'humpback', 300);
+    chorus.turns.set(pod, Infinity);
+    for (const whale of pod.whales) chorus.singing.set(whale, Infinity);
+    callOut(chorus, herd, around, 7);
+    chorus.sounds.length = 0;
+    expect(listen(chorus, herd, around, 20)).toEqual([]);
+    expect(chorus.rings.filter((r) => r.kind === 'reply' || r.kind === 'toward').map((r) => r.kind).sort()).toEqual([
+      'reply',
+      'toward',
+    ]);
+    expect(pod.drawnUntil).toBeGreaterThan(herd.time);
+  });
+
   it('counts the time away from the game towards the song of the player', () => {
     const { herd, around, chorus } = scene('humpback', 'humpback', 5000);
     singOut(chorus, herd, around, 7);

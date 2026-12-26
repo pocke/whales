@@ -221,12 +221,24 @@ export function singOut(chorus: Chorus, herd: Herd, around: Surroundings, seed: 
   return true;
 }
 
+/** プレイヤーへの返事の輪と方向の弧を出し、同じ種なら群れを呼び寄せる */
+function respond(chorus: Chorus, herd: Herd, around: Surroundings, { pod, greeting }: Pending, npc: Npc): void {
+  const { player } = around;
+  addRing(chorus, 'reply', herd.time, npc.position, npc.individual.length, npc.position);
+  const bearing = Math.atan2(npc.position.z - player.z, npc.position.x - player.x);
+  addRing(chorus, 'toward', herd.time, player, player.length, player, bearing);
+  if (!greeting && pod.species === player.species) pod.drawnUntil = herd.time + DRAWN_SECONDS;
+}
+
 function utter(chorus: Chorus, herd: Herd, around: Surroundings, pending: Pending): void {
   const { pod, toPlayer, kind, greeting } = pending;
   const free = (whale: Npc) => !isSinging(chorus, herd, whale) && (kind !== 'song' || !isCalling(chorus, herd, whale));
   const npc = free(pending.npc) ? pending.npc : pod.whales.find(free);
-  if (!npc) return;
-  const { player } = around;
+  if (!npc) {
+    // 歌っている最中は声を返さないので、輪と方向の弧、同じ種の群れの呼び寄せだけをする
+    if (toPlayer && kind === 'reply' && !greeting) respond(chorus, herd, around, pending, pending.npc);
+    return;
+  }
   const sound: Sound = { species: pod.species, kind, position: copy(npc.position), seed: voiceSeed(npc), follow: npc.position };
   if (kind === 'song') {
     sound.variation = chorus.songs++;
@@ -235,11 +247,8 @@ function utter(chorus: Chorus, herd: Herd, around: Surroundings, pending: Pendin
     chorus.calling.set(npc, voiceEnd(herd, pod.species, kind, sound.seed));
   }
   chorus.sounds.push(sound);
-  addRing(chorus, toPlayer ? 'reply' : 'distant', herd.time, npc.position, npc.individual.length, npc.position);
-  if (!toPlayer) return;
-  const bearing = Math.atan2(npc.position.z - player.z, npc.position.x - player.x);
-  addRing(chorus, 'toward', herd.time, player, player.length, player, bearing);
-  if (!greeting && pod.species === player.species) pod.drawnUntil = herd.time + DRAWN_SECONDS;
+  if (toPlayer) respond(chorus, herd, around, pending, npc);
+  else addRing(chorus, 'distant', herd.time, npc.position, npc.individual.length, npc.position);
 }
 
 function sing(chorus: Chorus, herd: Herd, npc: Npc): void {
