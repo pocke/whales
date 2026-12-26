@@ -99,10 +99,10 @@ test('swaps the whales on the selection, and leaves none behind when closed in t
   await page.locator('#title-select').click();
   expect(await swimmers()).toBe(1);
   await pick(page, 'イッカク');
-  await expect.poll(swimmers).toBe(2);
-  await expect.poll(swimmers).toBe(1);
+  await expect.poll(swimmers, { intervals: [100] }).toBe(2);
+  await expect.poll(swimmers, { intervals: [100] }).toBe(1);
   await pick(page, 'シャチ');
-  await expect.poll(swimmers).toBe(2);
+  await expect.poll(swimmers, { intervals: [100] }).toBe(2);
   await page.locator('#select-back').click();
   await shown(page, 'title');
   await page.locator('#title-select').click();
