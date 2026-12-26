@@ -211,7 +211,7 @@ N キーか画面のボタンで、眠る時間を 24 時間まで選んで眠�
 
 ## 公開
 
-https://me.pocke.me/whales/ で遊べる。`master` に push すると、GitHub Actions (`.github/workflows/pages.yml`) が単体テストとビルドを通してから GitHub Pages に公開する。画面テストは CI では走らせないので、push の前に手元で走らせる。
+https://me.pocke.me/whales/ で遊べる。`master` に push すると、GitHub Actions (`.github/workflows/pages.yml`) が単体テストとビルドを通してから GitHub Pages に公開する。変更は PR にし、`.github/workflows/ci.yml` が単体テストとビルドを確かめてからマージする。画面テストは CI では走らせないので、マージの前に手元で走らせる。
 
 サブパス (`/whales/` など) に置いても動くようにビルドする。
 
