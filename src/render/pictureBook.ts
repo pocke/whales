@@ -22,6 +22,9 @@ import type { StyleId } from './style';
 import { createTerrainView } from './terrain';
 import type { TerrainSource } from './terrainSource';
 import { createUnderwater } from './underwater';
+import { createWildlife, type Wildlife } from '../sim/wildlife';
+import { createWatercolor } from './watercolor';
+import { createWildlifeView } from './wildlife';
 import { createInstance, createWhaleView, writeNpc, writePlayer, type WhaleInstance } from './whale';
 
 export function createPictureBook(
@@ -34,6 +37,7 @@ export function createPictureBook(
   abilities: Abilities,
   hidesPlayer: () => boolean = () => false,
   sleep: Sleep = createSleep(),
+  wildlife: Wildlife = createWildlife(0),
 ) {
   const scene = new THREE.Scene();
   const gouache = style === 'pictureBook' ? createGouache() : null;
@@ -48,10 +52,12 @@ export function createPictureBook(
   const clouds = createClouds(lighting, style, sky.overlay);
   const underwater = createUnderwater(lighting, style, water.items);
   const splash = createSplash(lighting, style, water.fx);
+  const creatures = createWildlifeView(lighting, style, wildlife);
   /** 裂け目の面で切って描く物。裂け目の奥にある分は、窓の外からも見える */
-  const clipped = new THREE.Group().add(whales.object, spouts.object, splash.object, rings.object, fx.object);
+  const clipped = new THREE.Group().add(whales.object, spouts.object, splash.object, rings.object, fx.object, creatures.object);
   scene.add(sky.object, terrain.object, underwater.object, clouds.object, clipped);
 
+  const watercolor = style === 'watercolor' ? createWatercolor() : null;
   const own = createInstance(player());
   const rest = createRestingWhales(sleep);
   const instances = new WeakMap<Npc, WhaleInstance>();
@@ -66,10 +72,13 @@ export function createPictureBook(
       sky.prepare(renderer, camera);
       clouds.prepare(renderer, camera);
     },
-    composite: gouache ?? clouds.composite,
+    composite: gouache ?? watercolor?.composite ?? clouds.composite,
     release: gouache?.release,
     restart: clouds.restart,
-    warmUp: clouds.warmUp,
+    async warmUp(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
+      await watercolor?.warmUp(renderer);
+      await clouds.warmUp?.(renderer, camera);
+    },
     warmUpTargets: () =>
       whales
         .warmUpTargets()
@@ -77,6 +86,7 @@ export function createPictureBook(
           spouts.warmUpTarget(),
           rings.warmUpTarget(),
           ...splash.warmUpTargets(),
+          ...creatures.warmUpTargets(),
           fx.warmUpTarget(),
           ...underwater.warmUpTargets(),
           ...sky.warmUpTargets(),
@@ -103,11 +113,13 @@ export function createPictureBook(
       whales.draw(list, camera.position, camera);
       spouts.draw(herd.spouts, herd.time, state.origin);
       splash.draw(state.origin, state.time);
+      creatures.draw(state.origin, state.time, camera.position);
       underwater.update(state, camera);
       rings.draw(hidesPlayer() ? ringsWithoutPlayer(chorus.rings) : chorus.rings, herd.time, state.origin, camera.position);
       terrain.update(state);
       sky.update(state, herd);
       clouds.update(state);
+      watercolor?.update(state);
     },
   };
 }

@@ -118,9 +118,14 @@ void main() {
 #if STYLE == 0
   // 明暗の境目を揺らして、筆で塗り分けた形にする
   l = mix(smoothstep(.40, .62, l + (noise.a - .55) * .45), l, .4);
-#elif STYLE == 2
-  l = smoothstep(.15, .85, l + (noise.a - .5) * .35);
 #endif
+#if STYLE == 2
+  // 紙の白を残した日向と、青から紫へ滲む一色の影の染み
+  vec4 blot = textureLod(noiseMap, vNoise / 1300., 0.);
+  float shaded = 1. - smoothstep(.36, .44, l + (blot.a - .5) * .8);
+  vec3 tone = mix(vec3(.22, .36, .72), vec3(.55, .28, .62), smoothstep(.35, .65, blot.g));
+  vec3 color = mix((sunColor + ambientColor) * 1.1, tone * (ambientColor * 1.2 + sunColor * .3), shaded * .9);
+#else
   float g = clamp(vHeight * 1.35 + (shape.y - .2) * .2, 0., 1.);
   l *= mix(.45, 1., g);
 #if STYLE == 0
@@ -129,12 +134,6 @@ void main() {
 #else
   vec3 color = vec3(.95) * (sunColor * l * .85 + ambientColor * mix(.78, 1.04, g));
 #endif
-#if STYLE == 2
-  // 日陰に絵の具の色むらを足す
-  color = mix(color, color * vec3(.86, .9, 1.06), smoothstep(.45, .7, noise.g) * (1. - l * .7));
-  // にじんだ絵の具は、雲の輪郭の内側に溜まる
-  float pooled = (1. - smoothstep(.25, .6, dot(shape, V) + (noise.a - .55) * .6)) * smoothstep(.15, .55, abs(dot(normalize(vNormal), V)));
-  color *= mix(vec3(1.), vec3(.82, .86, .95), pooled);
 #endif
   float backlight = max(dot(-V, sunDir), 0.);
   color += sunColor * backlight * backlight * backlight * backlight * .22;
@@ -142,7 +141,11 @@ void main() {
   float alpha = smoothstep(4., 55., range) * vPresence;
 #if STYLE == 2
   float facing = abs(dot(normalize(vNormal), V));
-  float edge = smoothstep(0., .85, facing + (noise.a - .6) * 1.1);
+#if STYLE == 0
+  float edge = smoothstep(0., .6, facing + (noise.a - .6) * .35);
+#else
+  float edge = smoothstep(.05, .45, facing + (noise.a - .6) * .9 + (textureLod(noiseMap, vNoise / 1100., 0.).r - .5) * .9);
+#endif
   // 球のふちを一律に透かすと、雲の内側のくぼみから向こうの色が筋になって見える。透かすのは雲全体の輪郭の近くだけにする
   alpha *= max(edge, smoothstep(.1, .55, dot(shape, V)) * smoothstep(0., .35, facing));
 #endif

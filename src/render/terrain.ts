@@ -25,8 +25,7 @@ out vec2 vTexel;
 out float vMorph, vMoisture;
 flat out int vLayer;
 #if STYLE == 1
-// 三角形の最後の頂点の値。面の色を 1 色にする
-flat out vec4 vFace; // xy: 模様を読む位置, z: 高さ, w: 湿り気
+flat out float vStride, vSpacing; // 格子 1 マスのテクセル数と、1 テクセルの長さ (m)
 #else
 out vec2 vCoarseNormal;
 #endif
@@ -68,7 +67,8 @@ void main() {
     h = mix(h, (heightAt(e0, c.layer) + heightAt(e1, c.layer)) * .5, k);
   }
 #if STYLE == 1
-  vFace = vec4(xz + patternOffset, h, texel.a);
+  vStride = float(meshStride[level]);
+  vSpacing = c.size / ${TEXELS}.;
 #endif
   h -= position.z * c.size * ${SKIRT_DEPTH};
 #if STYLE != 1
@@ -99,7 +99,7 @@ in vec2 vTexel;
 in float vMorph, vMoisture;
 flat in int vLayer;
 #if STYLE == 1
-flat in vec4 vFace;
+flat in float vStride, vSpacing;
 #else
 in vec2 vCoarseNormal;
 #endif
@@ -129,9 +129,17 @@ void main() {
 #if STYLE == 1
   vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
   if (n.y < 0.) n = -n;
-  p = vFace.xy;
-  float h = vFace.z;
-  float moisture = vFace.w;
+  // 色は面の中心で決める。頂点の値 (flat の varying) は、どの三角形も同じ側の角から取るので、境目がのこぎりの歯になる
+  vec2 cell = floor(vTexel / vStride);
+  vec2 within = vTexel / vStride - cell;
+  vec2 center = (cell + (within.x + within.y < 1. ? 1. / 3. : 2. / 3.)) * vStride;
+  // p を面の中心に置き換えると、面の境目で微分が跳ねて 1 画素の線が出るので、面の値は別の座標で読む
+  vec2 face = p + (center - vTexel) * vSpacing;
+  vec4 texel = textureLod(heightMap, vec3((center + .5) / ${SAMPLES}., float(vLayer)), 0.);
+  // 面ごとに境目の高さと湿り気をばらして、色の切り替わりを格子の向きに揃えない
+  float jitter = hash2(ivec2(floor(face * .5)) & ivec2(${PATTERN_PERIOD / 2 - 1}));
+  float h = texel.r;
+  float moisture = texel.a;
 #else
   vec4 texel = texture(heightMap, vec3((vTexel + .5) / ${SAMPLES}., float(vLayer)));
   if (vMorph > 0.) {
@@ -144,7 +152,11 @@ void main() {
   float moisture = texel.a;
 #endif
 
+#if STYLE == 1
+  float nz = textureLod(detailMap, face / 2048., 0.).r;
+#else
   float nz = texture(detailMap, p / 2048.).r;
+#endif
   float sl = n.y;
 
 #if STYLE == 3
@@ -155,9 +167,9 @@ void main() {
   const float edge = .025;
 #elif STYLE == 1
   vec3 sand = lin(vec3(.96, .87, .66)), grass = lin(vec3(.60, .78, .42)), forest = lin(vec3(.33, .62, .42)), rock = lin(vec3(.64, .60, .58)), snow = vec3(.93, .95, .97);
-  const float edge = .04;
+  const float edge = .1;
 #else
-  vec3 sand = lin(vec3(.96, .90, .76)), grass = lin(vec3(.74, .83, .56)), forest = lin(vec3(.45, .65, .51)), rock = lin(vec3(.70, .65, .68)), snow = vec3(.93, .94, .95);
+  vec3 sand = lin(vec3(.93, .78, .50)), grass = lin(vec3(.67, .78, .28)), forest = lin(vec3(.10, .45, .40)), rock = lin(vec3(.54, .42, .62)), snow = vec3(.93, .94, .95);
   const float edge = .08;
 #endif
 
@@ -169,8 +181,16 @@ void main() {
   float woods = moisture + (texture(detailMap, p / 8192.).r - .5) * .35;
 #else
   float woods = moisture + (nz - .5) * .3;
+#if STYLE == 1
+  woods += (jitter - .5) * .14;
+#endif
 #endif
   vec3 color = mix(grass, forest, smoothstep(.5 - edge, .5 + edge, woods));
+#if STYLE == 2
+  // 黄土と青の絵の具が、面の中に滲んで混ざる
+  color = mix(color, lin(vec3(.82, .58, .22)), smoothstep(.52, .74, texture(detailMap, p / 1024.).g) * .7);
+  color = mix(color, lin(vec3(.20, .30, .60)), smoothstep(.55, .76, texture(detailMap, mat2(1., 1., -1., 1.) * p / 2048.).r) * .6);
+#endif
 
 #if STYLE == 3
   // 近くだけ、木立のまだら模様と起伏を繰り返しのテクスチャで足す
@@ -189,7 +209,12 @@ void main() {
 
   color = mix(color, rock, smoothstep(0., edge * 2.2, (h - 520.) / 900. - (sl - .72) * 1.1 + (nz - .5) * .4));
   color = mix(color, snow, smoothstep(0., edge * 1.8, (h - 1020.) / 500. + (sl - .75) * 1.2 + (nz - .5) * .5));
+#if STYLE == 1
+  // 砂浜の縁は面の中の高さも混ぜて、三角形の並びより緩い線にする
+  color = mix(sand, color, smoothstep(3., 13., mix(h, max(vWorld.y, h - 10.), .7) + (nz - .5) * 8. + (fract(jitter * 7.) - .5) * 3.));
+#else
   color = mix(sand, color, smoothstep(STYLE == 3 ? 3. : 6., STYLE == 3 ? 10. : 11., h + (nz - .5) * 8.));
+#endif
   color = mix(color, sand * .55, smoothstep(0., 40., -h));
 
 #if STYLE == 0
@@ -224,13 +249,14 @@ void main() {
   float banding = smoothstep(.62 - grain, .62 + grain, stratum) * .16 - (1. - smoothstep(.2 - grain, .2 + grain, stratum)) * .12;
   color *= 1. + banding * smoothstep(250., 500., h);
 #elif STYLE == 2
-  l = smoothstep(-.1, .7, l);
+  l += (texture(detailMap, p / 512.).r - .5) * .5;
+  l = smoothstep(.16, .24, l) * .75 + smoothstep(.55, .75, l) * .25;
 #else
   l = max(l, 0.);
 #endif
 #if STYLE == 1
   // 同じ向きの面が並んでも 1 枚ずつ見分けられるように、面ごとに明るさを少し変える
-  color *= .88 + .24 * hash2(ivec2(floor(vFace.xy * .5)) & ivec2(${PATTERN_PERIOD / 2 - 1}));
+  color *= .9 + .2 * jitter;
 #endif
   float lit = 1. - cloudShadow(vWorld);
   float glimmer = 0.;
@@ -280,7 +306,11 @@ void main() {
 #endif
   // 音の波には、等高線で形が浮かぶ
   if (echoAim.w > 0.) {
+#if STYLE == 1
+    float contour = vWorld.y / 30.;
+#else
     float contour = h / 30.;
+#endif
     float line = 1. - smoothstep(0., 1.6, abs(fract(contour + .5) - .5) / max(fwidth(contour), 1e-4));
     hazy += ECHO_COLOR * echoBand(vWorld) * (.25 + 1.5 * line);
   }

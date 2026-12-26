@@ -62,11 +62,11 @@ vec3 stars(vec3 d, float pixel) {
   float shape = 1. - smoothstep(radius - pixel, radius, q.x + q.y);
   return mix(vec3(1., .9, .62), vec3(.75, .9, 1.), step(.5, h2)) * shape * twinkle * (.6 + .5 * h);
 #elif STYLE == 2
-  float radius = max(.005 + .006 * h * h, pixel * 1.5);
+  float radius = max(.006 + .007 * h * h, pixel * 2.);
   float bleed = noise3(d * 260.) - .5;
   float t = dist / radius + bleed * .7;
   float shape = (1. - smoothstep(.25, .65, t)) * .8 + exp(-t * t * 1.6) * .3;
-  return mix(vec3(1., .93, .75), vec3(.82, .9, 1.), h2) * shape * mix(1., twinkle, .5) * (.45 + .4 * h);
+  return mix(vec3(1., .93, .75), vec3(.82, .9, 1.), h2) * shape * mix(1., twinkle, .5) * (.7 + .5 * h);
 #else
   float radius = max(.0009 + .0006 * h, pixel * .8);
   float shape = 1. - smoothstep(radius * .2, radius, dist);
@@ -288,10 +288,10 @@ function writeSeaGlow(lighting: Lighting, state: World, herd: Herd, eye: { x: nu
       lighting.seaGlow.value[count++]!.set(x, z, radius, strength);
     }
   };
-  // 低く泳ぐクジラの下は、高いほど広くぼんやり光る。真下は画面の外になりやすいので広めにする
+  // 低く泳ぐクジラの下は、高いほど広くぼんやり光る
   const under = (x: number, z: number, altitude: number, opacity: number) => {
     const low = skimStrength(altitude);
-    if (low > 0) add(x, z, 25 + Math.max(0, altitude) * 1.8, low * opacity * 0.6);
+    if (low > 0) add(x, z, 13 + Math.max(0, altitude) * 1.2, low * opacity * 0.6);
   };
   const { position } = state.whale;
   under(position.x, position.z, position.y - SEA_LEVEL, 1);
@@ -299,7 +299,7 @@ function writeSeaGlow(lighting: Lighting, state: World, herd: Herd, eye: { x: nu
   const wake = (others: boolean) => {
     for (const point of state.sky.trail) {
       if (!!point.other !== others) continue;
-      add(point.x - origin.x, point.z - origin.z, 24 + point.age * 2, point.strength * (1 - point.age / TRAIL_LIFE));
+      add(point.x - origin.x, point.z - origin.z, 11 + point.age * 2, point.strength * (1 - point.age / TRAIL_LIFE));
     }
   };
   wake(false);

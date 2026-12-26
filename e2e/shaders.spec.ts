@@ -17,6 +17,7 @@ for (const depth of ['reversed', 'logarithmic']) {
     const output = await build({
       configFile: false,
       logLevel: 'error',
+      define: { 'import.meta.url': 'document.baseURI' },
       build: {
         write: false,
         lib: { entry: fileURLToPath(new URL('./shaders.entry.ts', import.meta.url)), formats: ['iife'], name: 'shaders' },
@@ -32,7 +33,7 @@ for (const depth of ['reversed', 'logarithmic']) {
     await page.route('**/blank', (route) => route.fulfill({ contentType: 'text/html', body: '<body></body>' }));
     await page.goto('./blank');
     await page.addScriptTag({ content: chunks[0].code });
-    await expect(page.locator('body')).toHaveAttribute('data-compiled', '82');
+    await expect(page.locator('body')).toHaveAttribute('data-compiled', '90');
     expect(errors).toEqual([]);
   });
 }
