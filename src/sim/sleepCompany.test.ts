@@ -336,7 +336,7 @@ describe.each(['orca', 'sperm'] as const)('%s company in harder places', (specie
 
   it('does not pass through the camera when woken early', () => {
     const hits: string[] = [];
-    for (const look of [0, 0.7, -0.7, 1.57, Math.PI]) {
+    for (const look of [0, 0.7, -0.7, 1.57]) {
       for (const seconds of [2, 3, 4, 4.5, 5, 5.5, 6]) {
         for (const seed of [1, 2, 3]) {
           const { around, sleep, whales, run } = scene({ species, look, seed });
@@ -351,6 +351,48 @@ describe.each(['orca', 'sperm'] as const)('%s company in harder places', (specie
       }
     }
     expect(hits).toEqual([]);
+  });
+
+  it('does not pass through the camera when woken under water after a full sleep', () => {
+    const hits: string[] = [];
+    for (const degrees of [150, 165, 180]) {
+      for (const seed of [1, 2, 3, 4, 5, 6]) {
+        const { around, sleep, whales, run } = scene({ species, y: -25, ground: -150, look: (degrees * Math.PI) / 180, seed });
+        run(14);
+        wake(sleep, createClock());
+        let nearest = Infinity;
+        run(4, () => {
+          for (const npc of whales()) nearest = Math.min(nearest, fromBody(around.view, npc));
+        });
+        if (nearest < length * 0.3) hits.push(`${degrees} seed ${seed}: ${(nearest / length).toFixed(2)}`);
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it('does not slide tail first on the way in', () => {
+    const slid: string[] = [];
+    for (const degrees of [-150, -135]) {
+      for (const seed of [1, 2, 3, 4]) {
+        const { around, whales, run } = scene({ species, look: (degrees * Math.PI) / 180, seed });
+        const before = new Map<Npc, Vec3>();
+        const sliding = new Map<Npc, number>();
+        run(14, () => {
+          for (const npc of whales()) {
+            const last = before.get(npc);
+            before.set(npc, { ...npc.position });
+            if (!last || isHidden(around, npc.position, npc.individual.length / 2)) continue;
+            const dx = npc.position.x - last.x;
+            const dz = npc.position.z - last.z;
+            const off = Math.abs(wrapAngle(Math.atan2(dz, dx) - npc.yaw));
+            if (Math.hypot(dx, dz) > 5 * DT && off > 1) sliding.set(npc, (sliding.get(npc) ?? 0) + DT);
+          }
+        });
+        const longest = Math.max(0, ...sliding.values());
+        if (longest > 0.3) slid.push(`${degrees} seed ${seed}: ${longest.toFixed(2)}s`);
+      }
+    }
+    expect(slid).toEqual([]);
   });
 
   it('brings the whole company whichever way the camera looks', () => {

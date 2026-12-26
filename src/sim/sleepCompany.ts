@@ -199,6 +199,21 @@ const bulges = (path: Path, length: number): Vec3[] => {
   ];
 };
 
+/** 体が道の向きに追いつけず、尾を先にして滑るように見える秒数。体は TURN_RATE より速く回れない */
+function slideSeconds(path: Path): number {
+  const STEP_SECONDS = 0.1;
+  let yaw: number | null = null;
+  let slid = 0;
+  for (let time = 0; time < path.duration; time += STEP_SECONDS) {
+    const step = between(pointAt(path, time), pointAt(path, time + STEP_SECONDS));
+    const heading = Math.atan2(step.z, step.x);
+    yaw ??= heading;
+    yaw += clamp(wrapAngle(heading - yaw), -TURN_RATE * STEP_SECONDS, TURN_RATE * STEP_SECONDS);
+    if (Math.hypot(step.x, step.z) > 5 * STEP_SECONDS && Math.abs(wrapAngle(heading - yaw)) > 1) slid += STEP_SECONDS;
+  }
+  return slid;
+}
+
 /** 現れた瞬間に画面に入らず、何にもぶつからずに来られる道 */
 function findPath(session: Session, member: Member, around: Surroundings, floor: FloorHeight): Path | undefined {
   const { player, view } = around;
@@ -226,6 +241,7 @@ function findPath(session: Session, member: Member, around: Surroundings, floor:
       const toward = unit(between(offset, goal));
       const path = bezier(offset, unit(add(toward, forward, 0.8)), goal, forward, 0);
       path.speed = Math.min(ENTRY_SPEED, (1.5 * path.along[SAMPLES]!) / path.duration);
+      if (Math.abs(turn) < 1 && slideSeconds(path) > 0.25) continue;
       if (marginOf(session, member, path, around, length) < 1) continue;
       let roomy = true;
       for (let time = 1; time < path.duration && roomy; time += 1) {

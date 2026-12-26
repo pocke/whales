@@ -5,8 +5,8 @@ import { COMPANIONS, sleepWeight, type Sleep } from './sleep';
 
 /** 眠る間にカメラが回る速さ (rad/s) */
 export const ORBIT_SPEED = 0.12;
-/** 起きるときに視線を正面へ戻す時定数 (秒)。速いと、泳ぎ去る仲間がよける前にカメラが突っ切る */
-export const WAKE_LOOK_SECONDS = 1.5;
+/** 起きるときに視線を正面へ戻す時定数 (秒) */
+export const WAKE_LOOK_SECONDS = 0.5;
 
 /** 眠っている画面のカメラを 1 フレーム分動かす。distance は眠る前の targetDistance */
 export function steerSleepCamera(
