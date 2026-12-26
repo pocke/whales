@@ -67,29 +67,32 @@ Ground realisticGround(vec2 p, vec3 at, float h, vec3 n, float nz, float woods, 
     vec2 side = pow(abs(n.xz), vec2(4.));
     side /= max(side.x + side.y, 1e-4);
     side = clamp((side - .08) / .84, 0., 1.);
+    // ゆるい面では使わずに捨てるので読まない
+    float steep = smoothstep(.88, .7, sl);
+    side *= step(1e-4, steep);
     if (side.x > 0.) wallSample(p.y, vec3(0., 0., 1.), side.x, h, vec2(dx.z, dx.y), vec2(dy.z, dy.y), dist, big, fine, wall);
     if (side.y > 0.) wallSample(p.x, vec3(1., 0., 0.), side.y, h, vec2(dx.x, dx.y), vec2(dy.x, dy.y), dist, big, fine, wall);
     // ゆるい面は横から貼ると模様が伸びるので、上から読んだ模様に替える
-    float steep = smoothstep(.88, .7, sl);
     big = mix(canopy.rg, big, steep);
     fine = mix(grain.rg, fine, steep);
 
-    // 地層。水平から少し傾ける (p.x の周期ずれが層の周期の整数倍になる傾き)
-    vec2 layerScale = vec2(1. / 1024., 1. / 128.);
-    float strata = textureGrad(detailMap, vec2(p.x + p.y, h + p.x / 8.) * layerScale,
-      vec2(dx.x + dx.z, dx.y + dx.x / 8.) * layerScale, vec2(dy.x + dy.z, dy.y + dy.x / 8.) * layerScale).g;
-    vec3 stone = mix(vec3(.072, .066, .062), vec3(.162, .14, .12), smoothstep(.34, .66, strata + (fine.y - .5) * .25));
-    stone = mix(stone, vec3(.15, .098, .062), smoothstep(.55, .8, broad.r) * .5);
-    // 割れた岩の面は、粒の模様を急に切り替えて角を立てる
-    stone *= (.6 + .8 * big.x) * (.76 + .48 * smoothstep(.3, .7, fine.x)) * (.9 + .2 * pebble.r * closeUp + .1 * (1. - closeUp));
-    // ひび。線がつながると描いた線に見えるので、粒の模様で途切れさせる
-    stone *= 1. - .35 * smoothstep(.05, 0., abs(big.y - .5 + (fine.x - .5) * .12)) * smoothstep(.35, .65, fine.y) * near;
-    // ゆるい所は、崩れた石が積もる
-    stone = mix(stone, vec3(.17, .15, .128) * (.55 + .9 * pebble.g * closeUp + .45 * (1. - closeUp)) * (.7 + .6 * grain.g), smoothstep(.74, .86, sl));
-
     float rock = smoothstep(-.02, .08, rocky + (grain.r - .5) * .22 + (canopy.g - .5) * .14);
-    color = mix(color, stone, rock);
-    bump = mix(bump, mix(bump, wall, steep) + vec3(grain.b - .5, 0., grain.a - .5) * .4 * (1. - steep), rock);
+    if (rock > 0.) {
+      // 地層。水平から少し傾ける (p.x の周期ずれが層の周期の整数倍になる傾き)
+      vec2 layerScale = vec2(1. / 1024., 1. / 128.);
+      float strata = textureGrad(detailMap, vec2(p.x + p.y, h + p.x / 8.) * layerScale,
+        vec2(dx.x + dx.z, dx.y + dx.x / 8.) * layerScale, vec2(dy.x + dy.z, dy.y + dy.x / 8.) * layerScale).g;
+      vec3 stone = mix(vec3(.072, .066, .062), vec3(.162, .14, .12), smoothstep(.34, .66, strata + (fine.y - .5) * .25));
+      stone = mix(stone, vec3(.15, .098, .062), smoothstep(.55, .8, broad.r) * .5);
+      // 割れた岩の面は、粒の模様を急に切り替えて角を立てる
+      stone *= (.6 + .8 * big.x) * (.76 + .48 * smoothstep(.3, .7, fine.x)) * (.9 + .2 * pebble.r * closeUp + .1 * (1. - closeUp));
+      // ひび。線がつながると描いた線に見えるので、粒の模様で途切れさせる
+      stone *= 1. - .35 * smoothstep(.05, 0., abs(big.y - .5 + (fine.x - .5) * .12)) * smoothstep(.35, .65, fine.y) * near;
+      // ゆるい所は、崩れた石が積もる
+      stone = mix(stone, vec3(.17, .15, .128) * (.55 + .9 * pebble.g * closeUp + .45 * (1. - closeUp)) * (.7 + .6 * grain.g), smoothstep(.74, .86, sl));
+      color = mix(color, stone, rock);
+      bump = mix(bump, mix(bump, wall, steep) + vec3(grain.b - .5, 0., grain.a - .5) * .4 * (1. - steep), rock);
+    }
 
     // 雪は、ゆるい面と溝に残り、急な岩の出っ張りで途切れる
     float held = snowy + (.5 - big.x) * 1.3 + (.5 - fine.x) * .5 + (grain.r - .5) * .2;
