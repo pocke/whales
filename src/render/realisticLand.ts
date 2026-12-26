@@ -95,6 +95,8 @@ Ground realisticGround(vec2 p, vec3 at, float h, vec3 n, float nz, float woods, 
       vec2 layerScale = vec2(1. / 1024., 1. / 128.);
       float strata = textureGrad(detailMap, vec2(p.x + p.y, h + p.x / 8.) * layerScale,
         vec2(dx.x + dx.z, dx.y + dx.x / 8.) * layerScale, vec2(dy.x + dy.z, dy.y + dy.x / 8.) * layerScale).g;
+      // 地層の模様は横に 8 倍伸びているので、中ほどの距離では縞がそろって見える
+      strata = mix(strata, .5, smoothstep(250., 700., dist) * mix(.35, .95, smoothstep(.4, .6, big.y)));
       vec3 stone = mix(vec3(.072, .066, .062), vec3(.162, .14, .12), smoothstep(.34, .66, strata + (fine.y - .5) * .25));
       stone = mix(stone, vec3(.15, .098, .062), smoothstep(.55, .8, broad.r) * .5);
       // 割れた岩の面は、粒の模様を急に切り替えて角を立てる
