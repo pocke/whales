@@ -94,7 +94,7 @@ float density(vec3 p, float sd, float h, float bulk, float bump, float spacing, 
   // 焼いた距離の升目より小さい雲は、輪郭に升目の角が出るので、縁のぼけた薄いちぎれ雲にする
   float solid = smoothstep(.3, .9, bulk);
   float soft = mix(110., mix(60., 16., smoothstep(50., 350., h)), solid);
-  return clamp(edge / soft, 0., 1.) * smoothstep(-10., 40., h) * mix(.1, 1., solid);
+  return clamp(edge / soft, 0., 1.) * smoothstep(-10., 40., h) * mix(.3, 1., solid);
 }
 
 /**
@@ -392,7 +392,7 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
   const bases = new THREE.DataTexture(new Uint8Array(SKIP.texels * SKIP.texels), SKIP.texels, SKIP.texels, THREE.RedFormat);
   bases.magFilter = bases.minFilter = THREE.LinearFilter;
   const bulks = new THREE.Data3DTexture(
-    new Uint8Array(BULK.columns * BULK.layers * BULK.columns).fill(255),
+    new Uint8Array(BULK.columns * BULK.layers * BULK.columns),
     BULK.columns,
     BULK.layers,
     BULK.columns,
