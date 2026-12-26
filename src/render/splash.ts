@@ -171,6 +171,7 @@ void main() {
 #if STYLE == 0
     alpha = (1. - smoothstep(.82, .96, r)) * .96;
     color = mix(sprayTint(), white * 1.08, smoothstep(-.3, .25, vUv.x + vUv.y * .5));
+    color = mix(color, waterMid * waterLight() * 1.1, smoothstep(.56, .66, r));
 #elif STYLE == 1
     float diamond = abs(vUv.x) + abs(vUv.y) * 1.15;
     alpha = (1. - smoothstep(.9, 1., diamond)) * .95;
@@ -309,6 +310,7 @@ void main() {
 #if STYLE == 0
   body_ = step(threshold, n);
   color = mix(sprayTint(), white * 1.05, step(.5, max(lace, max(foot, max(v, fold * 1.05 - .1)))));
+  color = mix(color, waterMid * waterLight() * 1.1, 1. - step(threshold + .045, n));
   alpha = body_ * .85;
 #elif STYLE == 1
   vec3 normal = normalize(cross(dFdx(vWorld), dFdy(vWorld)));

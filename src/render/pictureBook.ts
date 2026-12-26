@@ -9,6 +9,7 @@ import type { Individual } from '../whale/individual';
 import type { WhaleMeshes } from '../whale/loadMesh';
 import { createAbilityFx } from './abilityFx';
 import { createClouds } from './clouds';
+import { createGouache } from './gouache';
 import { createRestingWhales } from './restingWhales';
 import { createSleep, type Sleep } from '../sim/sleep';
 import { createLighting } from './material';
@@ -40,6 +41,7 @@ export function createPictureBook(
   wildlife: Wildlife = createWildlife(0),
 ) {
   const scene = new THREE.Scene();
+  const gouache = style === 'pictureBook' ? createGouache() : null;
   const clip = createRiftClip();
   const lighting = { ...createLighting(style), ...clip };
   const whales = createWhaleView(lighting, style, meshes);
@@ -71,7 +73,8 @@ export function createPictureBook(
       sky.prepare(renderer, camera);
       clouds.prepare(renderer, camera);
     },
-    composite: watercolor?.composite ?? clouds.composite,
+    composite: gouache ?? watercolor?.composite ?? clouds.composite,
+    release: gouache?.release,
     restart: clouds.restart,
     async warmUp(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
       await watercolor?.warmUp(renderer);

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createLighting } from '../src/render/material';
+import { createGouache } from '../src/render/gouache';
 import { createMotes } from '../src/render/motes';
 import { createRealisticSplash } from '../src/render/realisticSplash';
 import { createRenderer } from '../src/render/renderer';
@@ -60,6 +61,11 @@ const diver = new THREE.PerspectiveCamera();
 diver.position.set(0, -5, 0);
 
 let drawn = 0;
+const source = new THREE.WebGLRenderTarget(64, 64, { depthTexture: new THREE.DepthTexture(64, 64, THREE.FloatType) });
+for (const light of [false, true]) {
+  createGouache(() => ({ light }))(renderer.webgl, renderer.camera, source);
+  drawn++;
+}
 for (const style of STYLES) {
   const lighting = createLighting(style);
   const view = createWhaleView(lighting, style, meshes);

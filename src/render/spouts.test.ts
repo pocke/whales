@@ -19,6 +19,18 @@ describe('createSpouts', () => {
     expect([at.getX(0), at.getY(0), at.getZ(0), at.getW(0)]).toEqual([0, 100, 24, 1]);
   });
 
+  it.each([
+    ['pictureBook', 102],
+    ['watercolor', 100],
+  ] as const)('raises the blow by the enlarged head only in the picture book (%s)', (style, height) => {
+    const view = createSpouts(lighting(), style);
+    const pool = createSpoutPool();
+    Object.assign(pool[0], { start: 10, position: { x: 0, y: 100, z: 0 }, swell: { x: 0, y: 2, z: 0 } });
+    view.draw(pool, 11, { x: 0, z: 0 });
+    const mesh = view.object as THREE.Mesh<THREE.InstancedBufferGeometry>;
+    expect(mesh.geometry.getAttribute('iPlace').getY(0)).toBe(height);
+  });
+
   it('hides the mesh while nothing is blowing', () => {
     const view = createSpouts(lighting(), 'realistic');
     view.draw(createSpoutPool(), 0, { x: 0, z: 0 });
