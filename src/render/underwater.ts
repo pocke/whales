@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { cellHash, KINDS, stepSeabed, type Seabed, type SeabedKind } from '../sim/seabed';
-import { PATTERN_PERIOD, waveHeight } from '../sim/terrainWaves';
+import { lensPhase, PATTERN_PERIOD, SWELLS, waveHeight } from '../sim/terrainWaves';
 import type { World } from '../sim/world';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
@@ -14,6 +14,10 @@ const VISIBLE_HEIGHT = 2.5;
 const PREPARE_HEIGHT = 25;
 const SNOW = 700;
 const SHAFTS = 44;
+/** 泡の列を繰り返す箱の一辺 (m) */
+export const BUBBLE_BOX = 32;
+const BUBBLE_COLUMNS = 18;
+const BUBBLES_PER_COLUMN = 24;
 const SCHOOLS = 10;
 const FISH = 48;
 /** 魚の群れを置く升目 */
@@ -56,7 +60,14 @@ void main() {
   l = smoothstep(.3, .38, l + (noise3(vPaint * .45) - .5) * .5);
 #endif
   float lit = 1. - cloudShadow(vWorld);
-  vec3 color = vColor * (sunColor * l * lit * .8 + ambientColor * (.6 + .4 * n.y) + .02);
+  vec3 albedo = vColor;
+#if STYLE == 3 && defined(KIND)
+#if KIND == 0
+  // 藻や付着物のまだら
+  albedo *= .45 + 1.1 * (noise3(vPaint * 1.7) * .65 + noise3(vPaint * 6.) * .35);
+#endif
+#endif
+  vec3 color = albedo * (sunColor * l * lit * .8 + ambientColor * (.6 + .4 * n.y) + .02);
   color *= 1. + caustic(vWorld) * lit * 2. * clamp(n.y, 0., 1.);
   // 葉や扇は光が透けるので、影の側も真っ暗にしない
   color += vColor * waterBright * waterLight() * .35 * (1. - l);
@@ -167,8 +178,59 @@ void main() {
   d = (abs(vUv.x) + abs(vUv.y));
 #endif
   float alpha = (1. - smoothstep(.3, 1., d)) * vAlpha * .65;
+#if STYLE == 3
+  // 太陽の方を向くと粒が光を通して明るく、背にすると沈む
+  float toward = max(dot(normalize(vWorld - cameraPosition), sunDir), 0.);
+  alpha *= .55 + 1.6 * toward * toward * toward;
+#endif
   if (alpha < .01 || riftKept(vWorld) < 0.) discard;
   outColor = vec4(applyFog((sunColor * .5 + ambientColor) * vec3(.75, .95, 1.), vWorld), alpha);
+}`;
+
+/** 写実の海の中で、ところどころから列になって昇る小さな泡 */
+const bubbleVertex = /* glsl */ `
+${PARS}
+uniform vec2 patternOffset;
+in vec2 corner;
+/** x, w: 揺れ, y: 昇り始めの高さ, z: 大きさ */
+in vec4 seed;
+out vec3 vWorld;
+out vec2 vUv;
+out float vAlpha;
+
+void main() {
+  const float box = ${BUBBLE_BOX}.;
+  int column = gl_VertexID / 4 / ${BUBBLES_PER_COLUMN};
+  vec2 foot = vec2(hash2(ivec2(column, 3)), hash2(ivec2(column, 4))) * box - patternOffset;
+  float rise = seed.y * box + (1.1 + seed.z) * waterTime;
+  vec2 xz = cameraPosition.xz + mod(foot - cameraPosition.xz, box) - box * .5;
+  xz += vec2(sin(rise * 1.7 + seed.w * 30.), cos(rise * 1.3 + seed.x * 20.)) * (.15 + .25 * seed.w);
+  vec3 center = vec3(xz.x, cameraPosition.y + mod(rise - cameraPosition.y, box * .5) - box * .25, xz.y);
+  vWorld = center;
+  float dist = length(center - cameraPosition);
+  float radius = .018 + .07 * seed.z * seed.z * seed.z;
+  vAlpha = (1. - smoothstep(10., 15., dist)) * smoothstep(1.2, 3., dist) * smoothstep(.3, 1.5, waterLevel - center.y) * step(center.y, -.3);
+  vUv = corner;
+  vec4 view = viewMatrix * vec4(center, 1.);
+  view.xy += corner * radius;
+  gl_Position = vAlpha > 0. ? projectionMatrix * view : vec4(2., 2., 2., 1.);
+  #include <logdepthbuf_vertex>
+}`;
+
+/** 泡は縁で全反射して光り、中は後ろの水が透ける */
+const bubbleFragment = /* glsl */ `
+${FRAGMENT_PARS}
+in vec2 vUv;
+in float vAlpha;
+
+void main() {
+  #include <logdepthbuf_fragment>
+  float d = length(vUv);
+  if (d > 1. || riftKept(vWorld) < 0.) discard;
+  float rim = smoothstep(.45, .85, d) * (1. - smoothstep(.85, 1., d));
+  float glint = 1. - smoothstep(.1, .3, length(vUv - vec2(-.25, .4)));
+  float alpha = (rim * (.35 + .35 * max(vUv.y, 0.)) + glint * .8 + .06) * vAlpha;
+  outColor = vec4(applyFog(waterBright * waterLight() * 1.6 + (sunColor * .5 + ambientColor) * .35, vWorld), alpha);
 }`;
 
 const shaftVertex = /* glsl */ `
@@ -179,6 +241,11 @@ in vec4 seed;
 out vec3 vWorld;
 out vec2 vUv;
 out float vStrength, vPhase;
+/** 写実では台形の幅。vUv.x に掛けて渡し、画素で割ると、三角形の継ぎ目で折れない */
+out float vSpread;
+#if STYLE == 3
+out float vFocus;
+#endif
 
 void main() {
   const float box = 110.;
@@ -189,9 +256,20 @@ void main() {
   float along = corner.y * .5 + .5;
   float width = 1. + 3.5 * seed.z * seed.z;
   vec3 spine = vec3(top.x, -.4, top.y) + axis * along * (26. + 34. * seed.w);
+#if STYLE == 3
+  // 上下で向きを変えると四角形がねじれて、細い筋が折れて見える
+  vec3 middle = vec3(top.x, -.4, top.y) + axis * (13. + 17. * seed.w);
+  vec3 side = normalize(cross(axis, middle - cameraPosition));
+  // 真上の水面に入る所のうねりで、筋の全体が一緒に明るくなる
+  vFocus = surfaceLens(top).z;
+#else
   vec3 side = normalize(cross(axis, spine - cameraPosition));
-  vWorld = spine + side * corner.x * width * (.6 + along);
-  vUv = vec2(corner.x, along);
+#endif
+  float widening = .6 + along;
+  vWorld = spine + side * corner.x * width * widening;
+  // 写実以外の筋は太いので折れが目立たない。見た目を変えないように、割らない
+  vSpread = STYLE == 3 ? widening : 1.;
+  vUv = vec2(corner.x * vSpread, along);
   float fade = 1. - smoothstep(.3, .5, length(top - cameraPosition.xz) / box);
   vStrength = fade * smoothstep(3., 14., length(spine.xz - cameraPosition.xz)) * clamp(sunDir.y * 1.8, .2, 1.)
     * (1. - .8 * cloudCover(vec3(top.x, 0., top.y)));
@@ -204,19 +282,31 @@ const shaftFragment = /* glsl */ `
 ${FRAGMENT_PARS}
 in vec2 vUv;
 in float vStrength, vPhase;
+in float vSpread;
+#if STYLE == 3
+in float vFocus;
+#endif
 
 void main() {
   #include <logdepthbuf_fragment>
   if (!underwaterPixel(vWorld) || vWorld.y > 0. || riftKept(vWorld) < 0.) discard;
-  float x = abs(vUv.x);
+  float sideways = vUv.x / vSpread;
+  float x = abs(sideways);
 #if STYLE == 1
   float across = 1. - step(.55, x) * .6;
 #elif STYLE == 0
   float across = (1. - smoothstep(.55, .95, x)) * .8 + .2 * (1. - x);
+#elif STYLE == 3
+  float fibre = .55 + .45 * sin(sideways * 13. + vPhase + 2.2 * sin(sideways * 5. - waterTime * .5 + vPhase));
+  float across = max(1. - x * x, 0.) * max(1. - x, 0.) * fibre * fibre * 1.7;
 #else
   float across = max(1. - x, 0.) * max(1. - x, 0.);
 #endif
-  float flicker = .45 + .55 * sin(waterTime * .6 + vPhase + vUv.x * 2.5) * sin(waterTime * .37 + vPhase * 2.1 - vUv.x * 4.);
+#if STYLE == 3
+  float flicker = .35 + .65 * smoothstep(-.5, .9, vFocus);
+#else
+  float flicker = .45 + .55 * sin(waterTime * .6 + vPhase + sideways * 2.5) * sin(waterTime * .37 + vPhase * 2.1 - sideways * 4.);
+#endif
   float along = smoothstep(0., .06, vUv.y) * pow(max(1. - vUv.y, 0.), 1.4);
 #if STYLE == 1
   // 光の帯は、角ばった形の中を一様にして、先へ段で薄くする
@@ -240,6 +330,16 @@ function rockGeometry() {
   }
   geometry.computeVertexNormals();
   return geometry;
+}
+
+/** 頂点をまとめて法線をならした、丸みのある岩 */
+function smoothRockGeometry() {
+  const geometry = rockGeometry();
+  geometry.deleteAttribute('normal');
+  geometry.deleteAttribute('uv');
+  const merged = mergeVertices(geometry);
+  merged.computeVertexNormals();
+  return merged;
 }
 
 /** 枝分かれしたサンゴ */
@@ -343,6 +443,8 @@ export function createUnderwater(
   seabed: Seabed,
   /** 海底の物のうち、描く割合 */
   density: () => number = () => 1,
+  /** 計算の少ない版で描くか */
+  light: () => boolean = () => false,
 ) {
   const object = new THREE.Group();
   object.visible = false;
@@ -357,7 +459,8 @@ export function createUnderwater(
   const colorOf = (hex: number) => ({ value: new THREE.Color(hex) });
 
   const decor = KINDS.map((kind, index) => {
-    const source = { rock: rockGeometry, coral: coralGeometry, fan: fanGeometry, weed: weedGeometry }[kind]();
+    const rock = style === 'realistic' ? smoothRockGeometry : rockGeometry;
+    const source = { rock, coral: coralGeometry, fan: fanGeometry, weed: weedGeometry }[kind]();
     const geometry = new THREE.InstancedBufferGeometry();
     geometry.index = source.index;
     geometry.setAttribute('position', source.getAttribute('position'));
@@ -395,6 +498,20 @@ export function createUnderwater(
   add(school, shader({ defines, uniforms: { ...lighting }, vertexShader: fishVertex, fragmentShader: SOLID_FRAGMENT, side: THREE.DoubleSide }));
 
   const random = (salt: number) => (i: number, c: number) => cellHash(i, c, salt);
+  const bubbles =
+    style === 'realistic'
+      ? add(
+          quads(BUBBLE_COLUMNS * BUBBLES_PER_COLUMN, 'seed', 4, random(41)),
+          shader({
+            defines,
+            uniforms: { ...lighting, patternOffset },
+            vertexShader: bubbleVertex,
+            fragmentShader: bubbleFragment,
+            transparent: true,
+            depthWrite: false,
+          }),
+        )
+      : null;
   add(
     quads(SNOW, 'seed', 3, random(11)),
     shader({
@@ -489,9 +606,11 @@ export function createUnderwater(
       const x = camera.position.x + origin.x;
       const z = camera.position.z + origin.z;
       lighting.waterTime.value = world.time;
+      lighting.swellLens.value.set(lensPhase(SWELLS[0], world.time, origin), lensPhase(SWELLS[2], world.time, origin));
       lighting.waterLevel.value = waveHeight(x, z, world.time);
       patternOffset.value.set(((origin.x % PATTERN_PERIOD) + PATTERN_PERIOD) % PATTERN_PERIOD, ((origin.z % PATTERN_PERIOD) + PATTERN_PERIOD) % PATTERN_PERIOD);
       object.visible = camera.position.y < VISIBLE_HEIGHT;
+      if (bubbles) bubbles.visible = !light();
       if (camera.position.y > PREPARE_HEIGHT) return;
       stepSeabed(seabed, x, z);
       const kept = density();

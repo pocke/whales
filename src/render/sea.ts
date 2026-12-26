@@ -173,7 +173,7 @@ float ripples(vec2 p, float cell, float speed, float footprint) {
   float phase = fract(beat);
   // 同じ場所に落ち続けると升目の並びが見えるので、輪ごとに場所と大きさを変える
   ivec2 drop = id + int(mod(floor(beat), 61.)) * ivec2(37, 17);
-  vec2 c = fract(q) - .5 - (vec2(hash2(drop + 31), hash2(drop.yx + 57)) - .5) * .46;
+  vec2 c = fract(q) - .5 - (vec2(hash2(drop + 31), hash2(drop.yx + 57)) - .5) * .34;
 #if STYLE == 1
   float r = max(abs(c.x), abs(c.y)) * .5 + (abs(c.x) + abs(c.y)) * .5;
 #else
@@ -182,12 +182,12 @@ float ripples(vec2 p, float cell, float speed, float footprint) {
   float width = max(STYLE == 2 ? .07 : .035, blur);
   float size = hash2(drop + 89);
   if (size < .3) return 0.;
-  return (1. - smoothstep(0., width, abs(r - phase * (.08 + .18 * size)))) * (1. - phase) * min(1., .05 / blur);
+  return (1. - smoothstep(0., width, abs(r - phase * (.1 + .22 * size)))) * (1. - phase) * min(1., .05 / blur);
 }
 
 /** 大きさの違う 2 層。片方は回して、升目の行と列がそろわないようにする。回すと升目は √5 分の 1 になる */
-float raindrops(vec2 p, float cell, float footprint) {
-  return ripples(p, cell, 1.3, footprint) + ripples(mat2(2., 1., -1., 2.) * p, cell, 1.7, footprint * 2.236);
+float raindrops(vec2 p, float cell, float other, float footprint) {
+  return ripples(p, cell, 1.3, footprint) + ripples(mat2(2., 1., -1., 2.) * p, other * 2., 1.7, footprint * 2.236);
 }
 
 ${SWELL_GLSL}
@@ -251,6 +251,10 @@ vec3 seaLight(vec2 p, float surf, float dist, float footprint) {
   spark *= 1. - smoothstep(STYLE == 2 ? .1 : .25, .45, length(inCell));
 #endif
   spark *= 1. - smoothstep(40., 260., dist);
+#if STYLE == 3
+  // 水の中から見上げると、粒が升目に並んだ丸い点に見える
+  if (underwaterPixel(vWorld)) spark = 0.;
+#endif
   vec2 at = p;
 #if STYLE == 1
   // 模様の値を三角の面ごとにそろえる
@@ -270,7 +274,35 @@ vec3 seaLight(vec2 p, float surf, float dist, float footprint) {
 }
 
 /** 水中から見上げた海面。真上の円の中にだけ空が見え、その外は水の底を映す (スネルの窓) */
-vec3 fromBelow(vec3 view, vec2 p, float dist, float footprint) {
+/** waves は写実の海面の傾き。表から見るときと同じものを main で求めて渡す */
+vec3 fromBelow(vec3 view, vec2 p, float dist, float footprint, vec2 waves) {
+#if STYLE == 3
+  vec2 slope = waves * 1.3;
+  vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
+  float cosI = max(dot(view, n), 0.);
+  // 水から空気へ抜ける角度は波長で少し違い、窓の縁に色が付く
+  // 低い太陽の色が窓の縁で黄色く分かれすぎるので、差は小さくする
+  vec3 eta = vec3(1.3322, 1.333, 1.3343);
+  vec3 cosT = sqrt(max(1. - eta * eta * (1. - cosI * cosI), 0.));
+  vec3 through = step(.0001, cosT) * (1. - (.02 + .98 * pow(1. - cosT, vec3(5.))));
+  // 全反射した先は深い水。波の傾きで映る深さが変わり、まだらに明暗が付く
+  vec3 down = reflect(view, -n);
+  vec3 color = waterColor(down) * (.8 + clamp(dot(slope, vec2(1.1, .7)), -.3, .5));
+  if (through.g > 0. || through.r > 0.) {
+    vec3 out_ = refract(view, -n, 1.333);
+    if (dot(out_, out_) < .5) out_ = vec3(view.x, 0., view.z);
+    out_ = normalize(vec3(out_.x, max(out_.y, .01), out_.z));
+    float cover = cloudCover(vWorld);
+    float toward = max(dot(out_, sunDir), 0.);
+    vec3 sky = skyColor(out_) * (1. - .35 * cover);
+    sky += sunColor * (pow(toward, 700.) * 9. + pow(toward, 50.) * .35) * (1. - cover);
+    // 波の面がレンズになる所は明るく、散らす所は暗い。向きの違う 2 つの傾きを掛けて、縞にならないようにする
+    float facet = dot(slope, vec2(.8, .6)), across = dot(slope, vec2(-.6, .8));
+    float gathered = smoothstep(.1, .24, facet) * smoothstep(0., .14, across);
+    sky *= 1. + clamp(facet * 1.7, -.45, .5) + gathered * .9 * (1. - smoothstep(30., 120., dist));
+    color = mix(color, sky, through);
+  }
+#else
   vec2 slope = ripple(p, 16., vec2(1.3, .9)) * .3 * exp(-dist / 120.) + ripple(p.yx, 64., vec2(-1.6, 1.2)) * .22 * exp(-dist / 600.);
 #if STYLE == 1
   // 見る向きも面の中心のものにして、1 面を 1 色にする
@@ -296,9 +328,10 @@ vec3 fromBelow(vec3 view, vec2 p, float dist, float footprint) {
 #endif
     color = mix(mirrored, sky, edge);
   }
+#endif
   if (rainRipple > 0. && dist < 220.) {
-    float rings = raindrops(p, 4., footprint);
-    color += waterBright * waterLight() * min(rings, 1.) * rainRipple * (1. - smoothstep(100., 220., dist));
+    float rings = raindrops(p, 4., 2., footprint);
+    color += waterBright * waterLight() * min(rings, 1.) * rainRipple * (STYLE == 3 ? .35 : 1.) * (1. - smoothstep(100., 220., dist));
   }
   return color;
 }
@@ -341,7 +374,7 @@ void main() {
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
 #endif
   if (underwaterPixel(vWorld)) {
-    outColor = vec4(applyWater(fromBelow(-V, p, dist, footprint) + (seaDarkness > 0. ? seaLight(p, 0., dist, footprint) * .7 : vec3(0)), vWorld), 1);
+    outColor = vec4(applyWater(fromBelow(-V, p, dist, footprint, slope) + (seaDarkness > 0. ? seaLight(p, 0., dist, footprint) * (STYLE == 3 ? .2 : .7) : vec3(0)), vWorld), 1);
     return;
   }
 #if STYLE == 3
@@ -545,7 +578,7 @@ void main() {
     color += vec3(.02, .19, .13) * facing * streak * auroraShine.z * (.12 + fresnel * .6);
   }
   if (rainRipple > 0. && dist < 420.) {
-    float rings = raindrops(p, STYLE == 3 ? 2. : 8., footprint);
+    float rings = raindrops(p, STYLE == 3 ? 2. : 8., STYLE == 3 ? 1. : 8., footprint);
     vec3 splash = (sunColor * .5 + ambientColor) * (STYLE == 3 ? .5 : .9);
     color = mix(color, splash, min(rings, 1.) * rainRipple * .65 * (1. - smoothstep(220., 420., dist)));
   }

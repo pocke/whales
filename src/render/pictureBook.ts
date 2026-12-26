@@ -53,7 +53,7 @@ export function createPictureBook(
   const terrain = createTerrainView(lighting, style, terrainSource, quality);
   const sky = createSky(lighting, style);
   const clouds = createClouds(lighting, style, sky.overlay);
-  const underwater = createUnderwater(lighting, style, water.items, () => quality().seabed);
+  const underwater = createUnderwater(lighting, style, water.items, () => quality().seabed, () => quality().light);
   const splash =
     style === 'realistic'
       ? createRealisticSplash(lighting, style, water.fx, quality)

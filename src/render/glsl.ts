@@ -1,3 +1,13 @@
+import { PATTERN_PERIOD, SWELLS } from '../sim/terrainWaves';
+
+/** underwaterRay の中身。forward はカメラの向き。viewMatrix がカメラと違うパスは、これを直接使う */
+export const STARTS_UNDER_WATER = /* glsl */ `
+bool startsUnderWater(vec3 direction, vec3 forward) {
+  if (cameraPosition.y - waterLevel > 3.) return false;
+  return cameraPosition.y + direction.y * 2. / max(dot(direction, forward), .2) < waterLevel;
+}
+`;
+
 /**
  * sunDir / sunColor は主な光源。昼は太陽、夜は月になる。
  * uniform は createLighting のものを丸ごと渡す。
@@ -86,10 +96,9 @@ vec3 mistColor(vec3 d) {
  * この画素の視線が水中から始まるか。近クリップ面 (renderer.ts の 2 m) を抜ける高さで分けるので、
  * カメラが水面をまたぐ間は、画面の途中で水中と空中に分かれる
  */
+${STARTS_UNDER_WATER}
 bool underwaterRay(vec3 direction) {
-  if (cameraPosition.y - waterLevel > 3.) return false;
-  vec3 forward = -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
-  return cameraPosition.y + direction.y * 2. / max(dot(direction, forward), .2) < waterLevel;
+  return startsUnderWater(direction, -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]));
 }
 bool underwaterPixel(vec3 worldPosition) { return underwaterRay(normalize(worldPosition - cameraPosition)); }
 
@@ -99,6 +108,21 @@ vec3 waterLight() {
 
 /** 水中で、その向きに何も無いときの色。上ほど明るく、深いほど暗い青になる */
 vec3 waterColor(vec3 d) {
+#if defined(STYLE) && STYLE == 3
+  float sunk = max(waterLevel - cameraPosition.y, 0.);
+  // 太陽が低くても、水の中は空全体の光で青く見える。夜は月の色が暗いので暗いまま
+  // 夕方の橙の光をそのまま掛けると水が緑に濁るので、明るさに寄せる
+  vec3 direct = mix(sunColor, vec3(dot(sunColor, vec3(.3, .55, .15))) * vec3(.85, 1., 1.15), .6);
+  vec3 lit = max(direct * max(sunDir.y, .6) * .8 + ambientColor * 1.15, vec3(.05, .08, .14));
+  float upward = max(d.y, 0.);
+  vec3 water = mix(waterDeep, waterMid, smoothstep(-.8, .35, d.y));
+  water = mix(water, waterBright, upward * upward * upward * .6);
+  // 浅い所は緑がかった明るい青、深くなるほど赤と緑が先に減って藍になる
+  water *= exp(-sunk * vec3(.05, .015, .008));
+  float aside = max(dot(d, sunDir), 0.);
+  water += waterBright * (pow(aside, 6.) * .35 + pow(aside, 40.) * .25) * exp(-sunk * .045);
+  return water * lit;
+#else
   float depth = max(waterLevel - cameraPosition.y, 0.);
   vec3 color = mix(waterDeep, waterMid, smoothstep(-.75, .15, d.y));
   float up = max(d.y, 0.);
@@ -107,6 +131,7 @@ vec3 waterColor(vec3 d) {
   float toward = max(dot(d, sunDir), 0.);
   color += waterBright * pow(toward, 5.) * .45 * exp(-depth * .03);
   return color * waterLight();
+#endif
 }
 
 /** 水を通して見た物の色。距離とともに赤から先に失われ、水の色に溶ける */
@@ -114,18 +139,43 @@ vec3 applyWater(vec3 color, vec3 worldPosition) {
   vec3 d = worldPosition - cameraPosition;
   float l = length(d);
   float depth = max(waterLevel - worldPosition.y, 0.);
+#if defined(STYLE) && STYLE == 3
+  color *= exp(-(l * .006 + depth * .01) * vec3(6., 1.3, .7));
+#else
   color *= exp(-(l * .006 + depth * .01) * vec3(2.6, .9, .55));
+#endif
   return mix(color, waterColor(d / l), 1. - exp(-pow(l * .0105, 1.3)));
 }
+
+#if defined(STYLE) && STYLE == 3
+uniform vec2 swellLens;
+/** 水面の大きなうねり 2 つ。xy: 届いた光が水面に入った所へのずれ, z: 光の集まり (-1〜1) */
+vec3 surfaceLens(vec2 p) {
+  const vec2 a = vec2(${SWELLS[0].kx}., ${SWELLS[0].kz}.), b = vec2(${SWELLS[2].kx}., ${SWELLS[2].kz}.);
+  float u = dot(p, a) * ${(Math.PI * 2) / PATTERN_PERIOD} + swellLens.x;
+  float v = dot(p, b) * ${(Math.PI * 2) / PATTERN_PERIOD} + swellLens.y;
+  // 水に入った光は面の傾きの側へ曲がるので、入った所は傾きと逆の側にある
+  return vec3(-(normalize(a) * (cos(u) * 1.35) + normalize(b) * (cos(v) * 1.2)), .6 * sin(u) + .4 * sin(v));
+}
+#endif
 
 /** 水中の物に落ちる光の網目の明るさ (0〜1 と少し) */
 float caustic(vec3 p) {
   float depth = -p.y;
   if (depth <= 0.) return 0.;
   vec2 q = p.xz - sunDir.xz * (p.y / max(sunDir.y, .35));
+#if defined(STYLE) && STYLE == 3
+  vec3 lens = surfaceLens(q);
+  q += lens.xy * min(depth, 6.) * .5;
+#endif
   float a = texture(causticMap, q / 16. + vec2(.019, .027) * waterTime).r;
   float b = texture(causticMap, q / 25.6 - vec2(.023, .014) * waterTime).r;
-  return (min(a, b) * 1.6 + a * b * .9) * exp(-depth / 38.) * smoothstep(0., 1.5, depth) * clamp(sunDir.y * 2., .15, 1.);
+  float web = min(a, b) * 1.6 + a * b * .9;
+#if defined(STYLE) && STYLE == 3
+  // 強いと白い砂が白飛びする
+  web *= .65 + .3 * lens.z;
+#endif
+  return web * exp(-depth / 38.) * smoothstep(0., 1.5, depth) * clamp(sunDir.y * 2., .15, 1.);
 }
 
 /** 空中の画素が水面の下の物を映すのは、海面がそこに無いとき (近クリップやカメラが水面の下) だけ。代わりに塗る色 */

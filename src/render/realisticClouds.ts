@@ -13,7 +13,7 @@ import { NOISE_SIZE } from '../sim/noiseData';
 import type { World } from '../sim/world';
 import { BAKE_WAIT, cloudBaker } from './cloudBaker';
 import type { CloudsView } from './clouds';
-import { COMMON } from './glsl';
+import { COMMON, STARTS_UNDER_WATER } from './glsl';
 import { FULL_SCREEN_VERTEX, fullScreenTriangle, shader, type Lighting } from './material';
 import { noiseReady, noiseTexture } from './noiseTexture';
 
@@ -224,9 +224,16 @@ uniform float waterLevel;
 in vec2 vUv;
 out vec4 outColor;
 
+${STARTS_UNDER_WATER}
 void main() {
   vec4 scene = texelFetch(sceneColor, ivec2(gl_FragCoord.xy), 0);
   vec2 ndc = vUv * 2. - 1.;
+  // 水中から始まる視線には重ねない
+  vec3 ray = normalize(mat3(cameraMatrix) * vec3((ndc.x + lens.z) / lens.x, (ndc.y + lens.w) / lens.y, -1.));
+  if (startsUnderWater(ray, -cameraMatrix[2].xyz)) {
+    outColor = scene;
+    return;
+  }
   float stretch = length(vec3((ndc.x + lens.z) / lens.x, (ndc.y + lens.w) / lens.y, -1.));
   float here = min(sceneZ(ivec2(gl_FragCoord.xy)) * stretch / 1000., 60.);
   ivec2 size = textureSize(cloudColor, 0);
@@ -247,10 +254,6 @@ void main() {
     }
   }
   vec4 cloud = sum / total;
-  // 水中から始まる視線には重ねない。判定は glsl.ts の underwaterRay と同じ
-  vec3 ray = mat3(cameraMatrix) * vec3((ndc.x + lens.z) / lens.x, (ndc.y + lens.w) / lens.y, -1.) / stretch;
-  vec3 forward = -cameraMatrix[2].xyz;
-  if (cameraPosition.y - waterLevel <= 3. && cameraPosition.y + ray.y * 2. / max(dot(ray, forward), .2) < waterLevel) cloud = vec4(0.);
   // alpha は裂け目の合成が使う被覆率。打ち抜いた所にも雲は重なるので、雲の分を足す
   outColor = scene * (1. - cloud.a) + cloud;
 }`;
