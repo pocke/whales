@@ -8,7 +8,7 @@ import { createHerd, createPod, createSurroundings, isHidden, MAX_WHALES, observ
 import { wrapAngle } from './math';
 import { COMPANIONS, createSleep, startSleep, wake } from './sleep';
 import { steerSleepCamera } from './sleepCamera';
-import { gatherSleepers, rehearse } from './sleepCompany';
+import { eyeAfterWaking, gatherSleepers, rehearse } from './sleepCompany';
 import { createClock } from './time';
 import { createWorld } from './world';
 
@@ -353,6 +353,25 @@ describe.each(['orca', 'sperm'] as const)('%s company in harder places', (specie
     expect(hits).toEqual([]);
   });
 
+  it('does not pass through the camera swinging round from behind when woken early', () => {
+    const hits: string[] = [];
+    for (const look of [Math.PI, -1.57]) {
+      for (const seconds of [3, 3.5, 4, 4.5, 5, 5.5, 6]) {
+        for (const seed of [1, 2, 3, 4, 5, 6]) {
+          const { around, sleep, whales, run } = scene({ species, look, seed });
+          run(seconds);
+          wake(sleep, createClock());
+          let nearest = Infinity;
+          run(8, () => {
+            for (const npc of whales()) nearest = Math.min(nearest, fromBody(around.view, npc));
+          });
+          if (nearest < length * 0.3) hits.push(`look ${look} ${seconds}s seed ${seed}: ${(nearest / length).toFixed(2)}`);
+        }
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+
   it('does not pass through the camera when woken under water after a full sleep', () => {
     const hits: string[] = [];
     for (const degrees of [150, 165, 180]) {
@@ -461,6 +480,20 @@ describe.each(['orca', 'sperm'] as const)('%s company in harder places', (specie
 });
 
 describe('gatherSleepers in corners', () => {
+  it.each([0, 1.57, Math.PI])('foresees where the camera goes on waking after looking %d rad aside', (look) => {
+    const { around, sleep, run } = scene({ look });
+    run(3);
+    const eye = () => ({ x: around.view.x - around.player.x, y: around.view.y - around.player.y, z: around.view.z - around.player.z });
+    const from = eye();
+    wake(sleep, createClock());
+    for (const time of [0.5, 1, 1.5]) {
+      run(0.5);
+      const seen = eye();
+      const foreseen = eyeAfterWaking(from, around, time);
+      expect(Math.abs(foreseen.y - seen.y), `${time}s`).toBeLessThan(5);
+    }
+  });
+
   it('tries out the way to leave over the same floor as the herd swims', () => {
     const { around, add } = scene({ y: -13 });
     const npc = add(2, 20, 30);

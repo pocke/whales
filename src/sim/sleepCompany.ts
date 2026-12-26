@@ -6,7 +6,7 @@ import { addPod, createPod, cruiseOf, floorClearance, freeSlot, isHidden, type H
 import { stepDepart, type DepartBehavior } from './herdDepart';
 import { approach, clamp, smoothstep, wrapAngle } from './math';
 import { COMPANIONS, restingPose, type Sleep, type Sleeper } from './sleep';
-import { ORBIT_SPEED, WAKE_LOOK_SECONDS } from './sleepCamera';
+import { ORBIT_SPEED, WAKE_LOOK_SECONDS, WAKE_RISE, WAKE_RISE_TAU } from './sleepCamera';
 
 /** この体長の何倍かより近くにいる同じ種の仲間も、一緒に眠る */
 const NEARBY = 8;
@@ -410,14 +410,20 @@ export function rehearse(npc: Npc, behavior: DepartBehavior, around: Surrounding
 }
 
 /** 起きてから time 秒後の、プレイヤーから見たカメラの位置。真後ろへ回りながら近づき、見下ろす高さへ上がる */
-function eyeAfterWaking(camera: Vec3, around: Surroundings, time: number): Vec3 {
+export function eyeAfterWaking(camera: Vec3, around: Surroundings, time: number): Vec3 {
   const behind = around.player.yaw + Math.PI;
   const aside = wrapAngle(Math.atan2(camera.z, camera.x) - behind) * Math.exp(-time / WAKE_LOOK_SECONDS);
   const near = 0.75 + 0.25 * Math.exp(-time / 0.6);
   const radius = Math.hypot(camera.x, camera.z) * near;
   const scale = cameraScaleFor(SPECIES[around.player.species].length);
   const top = (AIM_HEIGHT + Math.sin(ELEVATION) * DEFAULT_DISTANCE) * scale;
-  const height = top + (camera.y - top) * Math.exp(-time / 0.5);
+  // steerSleepCamera が WAKE_RISE_TAU で追う目標は、向きが戻るのと一緒に WAKE_LOOK_SECONDS で 0 へ減る
+  const lag = WAKE_LOOK_SECONDS / (WAKE_LOOK_SECONDS - WAKE_RISE_TAU);
+  const rise =
+    ((WAKE_RISE * Math.abs(wrapAngle(Math.atan2(camera.z, camera.x) - behind))) / Math.PI) *
+    lag *
+    (Math.exp(-time / WAKE_LOOK_SECONDS) - Math.exp(-time / WAKE_RISE_TAU));
+  const height = top + (camera.y - top) * Math.exp(-time / 0.5) + radius * Math.tan(rise);
   return { x: Math.cos(behind + aside) * radius, y: height, z: Math.sin(behind + aside) * radius };
 }
 
