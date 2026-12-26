@@ -1,3 +1,4 @@
+import { photoFraming } from '../ui/framing';
 import { DICTIONARY, type MessageKey } from '../i18n/dictionary';
 import type { Language } from '../i18n/language';
 import type { FloorHeight } from '../sim/flight';
@@ -95,6 +96,9 @@ export function createPhotoMode(canvas: HTMLElement, actions: PhotoActions) {
   const unfold = (open: boolean) => {
     toggle.setAttribute('aria-expanded', String(open));
     element('photo-controls').hidden = !open;
+    // 横長では写りが変わらないので、撮った画像を使い続ける
+    if (innerWidth <= innerHeight) outdate();
+    actions.changed();
   };
   toggle.addEventListener('click', () => unfold(toggle.getAttribute('aria-expanded') !== 'true'));
   element('photo-exit').addEventListener('click', () => actions.close());
@@ -216,8 +220,9 @@ export function createPhotoMode(canvas: HTMLElement, actions: PhotoActions) {
     get hidesWhale() {
       return view !== null && hideWhale.checked;
     },
-    get zoom() {
-      return view?.zoom ?? 1;
+    framing() {
+      const open = !element('photo-controls').hidden;
+      return photoFraming(innerWidth, innerHeight, open ? panel.getBoundingClientRect() : null, view?.zoom ?? 1);
     },
     enter(camera: CameraState, worldClock: Clock, whale: WhaleState, length: number) {
       clock = worldClock;

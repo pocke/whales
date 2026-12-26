@@ -44,6 +44,15 @@ async function open(page: Page, url = './') {
   await expect(page.locator('#start')).toBeEnabled();
 }
 
+test('moves the time which the rain and the waves follow behind the selection', async ({ page }) => {
+  await open(page, './?debug&weather=rain');
+  await page.locator('#title-select').click();
+  await shown(page, 'select');
+  const time = () => page.evaluate(() => (window as unknown as { whales: { world: World } }).whales.world.time);
+  const before = await time();
+  await expect.poll(time).toBeGreaterThan(before + 1);
+});
+
 test('chooses a whale from the title, and remembers it', async ({ page }) => {
   await open(page);
   await page.locator('#title-select').click();

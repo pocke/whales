@@ -11,7 +11,7 @@ import { watchInputMode } from './input/mode';
 import { createTouchInput, mergeInputs } from './input/touch';
 import { cloudBaker } from './render/cloudBaker';
 import { createPictureBook } from './render/pictureBook';
-import { callOut, createChorus, stepChorus } from './sim/chorus';
+import { callOut, createChorus, hush, passSong, stepChorus } from './sim/chorus';
 import { createRenderer } from './render/renderer';
 import { STYLES, type StyleId } from './render/style';
 import { createStyleStage } from './render/styleStage';
@@ -174,9 +174,17 @@ function closePhoto() {
   if (mode.current !== 'touch' && !playingUnlocked && input.canLockPointer) void input.requestLock();
 }
 
+/** 群れの時間が止まる画面に移った時刻 (ミリ秒) */
+let pausedAt: number | null = null;
+
 const dispatch = (event: ScreenEvent) => {
   const previous = screen.name;
   screen = nextScreen(screen, event);
+  if (screen.name !== 'playing' && screen.name !== 'sleeping') pausedAt ??= performance.now();
+  else if (pausedAt !== null) {
+    passSong(chorus, (performance.now() - pausedAt) / 1000);
+    pausedAt = null;
+  }
   if (screen.name === 'menu' && previous === 'playing') menuOpened = performance.now();
   if (screen.name === 'select') {
     preview = { camera: createCamera(world.whale, camera.scale), seconds: 0 };
@@ -209,6 +217,10 @@ createSharing(storage, () => sceneOf(world, terrainSeed, shownStyle, choice));
 let held = shared !== null;
 
 const chooseWhale = (next: Choice) => {
+  if (next.species !== choice.species || next.seed !== choice.seed) {
+    relayVoices.silence(surroundings.player);
+    hush(chorus);
+  }
   choice = next;
   saveChoice(storage, choice);
   const individual = individualOf(choice.species, choice.seed);
@@ -356,10 +368,10 @@ function start() {
   const draw = () => {
     const { name } = screen;
     const { whale } = world;
-    // 選択画面では世界を止めたまま、泳ぐ動きだけを進める
+    // 選択画面ではクジラと時計を止めたまま、泳ぐ動きと雨や波だけを進める
     const viewed = name === 'photo' ? photo.camera(whale, cameraFloor) : name === 'select' ? preview.camera : camera;
     const swimming = { ...whale, swimPhase: whale.swimPhase + preview.seconds * 1.2, roll: 0, yawRate: 0 };
-    renderer.setFraming(name === 'photo' ? { offsetX: 0, offsetY: 0, zoom: photo.zoom } : ui.framing());
+    renderer.setFraming(name === 'photo' ? photo.framing() : ui.framing());
     const { view, pass } = rifts.update(name === 'select' ? { ...world, whale: swimming } : world, herd, renderer.aim(viewed));
     renderer.render(view, viewed, pass);
   };
@@ -443,6 +455,8 @@ function start() {
       needsRender = true;
     } else if (name === 'select') {
       preview.seconds += dt;
+      // 雨や波は world.time の経過秒で動く
+      world.time += dt;
       preview.camera.lookYaw = wrapAngle(preview.camera.lookYaw + dt * 0.35);
       stepCamera(preview.camera, world.whale, { freeLook: true, title: false }, dt, cameraFloor);
       needsRender = true;

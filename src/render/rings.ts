@@ -14,6 +14,10 @@ export function ringReach(kind: RingKind, length: number, distance: number): num
   return Math.max(length * (kind === 'reply' ? 3 : 2), distance * (kind === 'reply' ? 0.11 : 0.045));
 }
 
+/** call と toward はプレイヤーを中心に広がる */
+export const ringsWithoutPlayer = (rings: readonly Ring[]) =>
+  rings.filter((ring) => ring.kind !== 'call' && ring.kind !== 'toward');
+
 const vertexShader = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
