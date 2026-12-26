@@ -1,7 +1,7 @@
 import type { Individual } from '../whale/individual';
 import type { SpeciesId } from '../whale/species';
 import { CLOUD_TOP } from './clouds';
-import { MIN_SPEED, type FloorHeight } from './flight';
+import { cutLeap, MIN_SPEED, type FloorHeight } from './flight';
 import { approach, clamp, smoothstep } from './math';
 import { hurrySkip, skipHours, stepClock, type Clock } from './time';
 import { rebase, stepSkies, type World } from './world';
@@ -88,6 +88,7 @@ export function restWorld(
       ground = Math.max(ground, floor(x + Math.cos(angle) * radius, z + Math.sin(angle) * radius));
     }
   }
+  cutLeap(whale);
   const { y } = whale.position;
   const clear = ground + length * 0.6 + 8;
   // 海の中で眠ったら、海面へは出ない
@@ -102,7 +103,6 @@ export function restWorld(
   whale.roll = approach(whale.roll, 0, dt, 0.8);
   whale.targetYaw = whale.yaw;
   whale.yawRate = whale.lift = whale.avoid = 0;
-  whale.leap = null;
   whale.dash = approach(whale.dash, 0, dt, 0.5);
   const reach = Math.max(length * 3, whale.speed * 3);
   const blocked =
