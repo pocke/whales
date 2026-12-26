@@ -47,7 +47,7 @@ import { createSharing } from './ui/sharing';
 import { createRiftHint } from './ui/riftHint';
 import { loadStyle, saveStyle, styleOfKey } from './styleChoice';
 import { createDebugPanel } from './ui/debug';
-import { loadDrawInterval, parseOptions } from './ui/debugOptions';
+import { loadDrawInterval, loadShaderCheck, parseOptions } from './ui/debugOptions';
 import { INITIAL_SCREEN, isMuffled, nextScreen, type ScreenEvent } from './ui/screen';
 import { createUi } from './ui/ui';
 import { createSelector, loadChoice, pickOwn, saveChoice, type Choice } from './whale/choice';
@@ -361,7 +361,7 @@ ui.showStartPlace(starting.place);
 ui.show(screen);
 
 function start() {
-  const renderer = createRenderer(canvas);
+  const renderer = createRenderer(canvas, import.meta.env.DEV || options.debug || loadShaderCheck(storage));
   document.body.dataset.depth = renderer.depthMode;
   audio.prepare();
   const terrainSource = createTerrainSource(terrain, renderer.maxTextureLayers);
