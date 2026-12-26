@@ -87,35 +87,52 @@ float bob(ivec2 id, int columns) {
 }
 
 /**
- * 頂点が上下する三角形の網の、1 枚の面の傾き (xy) と中心 (zw)。1 段ごとに半分ずらして並べる。
- * 隣の面と頂点を共有するので、升目ではなく波打つ面に見える。size は PATTERN_PERIOD を偶数回で割り切る長さにする
+ * 頂点が上下する三角形の網の、1 枚の面の傾き (xy) と中心 (zw)。正方形を、隣と向きを変えた対角線で 2 つに分ける。
+ * 正方形の辺がチャンクの境目に重なるので、面の中心で読んだ深さが境目の左右で食い違わない。
+ * size は PATTERN_PERIOD を偶数回で割り切る長さにする
  */
 vec4 facet(vec2 p, float size) {
   int columns = int(${PATTERN_PERIOD}. / size + .5);
-  vec2 q = p / size;
-  int row = int(floor(q.y));
-  float shift = .5 * float(row & 1);
-  float y = fract(q.y), x = fract(q.x - shift);
-  int i = int(floor(q.x - shift));
-  ivec2 bottom = ivec2(i, row), top = ivec2(i + (row & 1), row + 1);
-  if (x >= y * .5 && x <= 1. - y * .5) {
-    float left = bob(bottom, columns), right = bob(bottom + ivec2(1, 0), columns);
-    return vec4(right - left, bob(top, columns) - (left + right) * .5, vec2(float(i) + shift + .5, float(row) + 1. / 3.) * size);
+  ivec2 cell = ivec2(floor(p / size));
+  vec2 f = fract(p / size);
+  float h00 = bob(cell, columns), h10 = bob(cell + ivec2(1, 0), columns);
+  float h01 = bob(cell + ivec2(0, 1), columns), h11 = bob(cell + ivec2(1, 1), columns);
+  vec2 slope, center;
+  if (((cell.x + cell.y) & 1) == 0) {
+    bool lower = f.x + f.y < 1.;
+    slope = lower ? vec2(h10 - h00, h01 - h00) : vec2(h11 - h01, h11 - h10);
+    center = vec2(lower ? 1. / 3. : 2. / 3.);
+  } else {
+    bool right = f.x > f.y;
+    slope = right ? vec2(h10 - h00, h11 - h10) : vec2(h11 - h01, h01 - h00);
+    center = right ? vec2(2. / 3., 1. / 3.) : vec2(1. / 3., 2. / 3.);
   }
-  // 下向きの三角形は、上の段の 2 頂点と下の段の 1 頂点
-  int side = x < .5 ? 0 : 1;
-  float left = bob(top + ivec2(side - 1, 0), columns), right = bob(top + ivec2(side, 0), columns);
-  return vec4(right - left, (left + right) * .5 - bob(bottom + ivec2(side, 0), columns),
-    vec2(float(i) + shift + float(side), float(row) + 2. / 3.) * size);
+  return vec4(slope, (vec2(cell) + center) * size);
 }
 
-/** 遠いほど大きい面にして、1 枚の見かけの大きさを保つ。大きさは面の中で変わらないように、面の中心の距離で決める */
-vec4 facets(vec2 p, float dist) {
-  float level = max(log2(dist / 200.), 0.);
-  float size = 32. * exp2(floor(level));
-  float next = smoothstep(.85, 1., fract(level));
-  vec4 near = facet(p, size);
-  return next > 0. ? mix(near, facet(p, size * 2.), next) : near;
+/** 面の中心から決まる、面ごとの 0..1 の値 */
+float facetTone(vec2 center) {
+  return hash2(ivec2(floor(center * .25)) & ivec2(${PATTERN_PERIOD / 4 - 1}));
+}
+
+/**
+ * 遠いほど大きい面にして、1 枚の見かけの大きさを保つ。
+ * 大きい面へ移る割合は小さい面の中心の距離で決めるので、面の中では同じ値になる。
+ * 段の境目の画素では、中心の距離がずれていても割合が 1 になっているように、1 に届くのを早める
+ */
+vec4 facets(vec2 p, float dist, out float tone) {
+  float level = floor(max(log2(dist / 200.), 0.));
+  float size = 32. * exp2(level);
+  vec4 face = facet(p, size);
+  tone = facetTone(face.zw);
+  float centerLevel = log2(length(vec3(face.zw - patternOffset - cameraPosition.xz, cameraPosition.y)) / 200.);
+  float next = smoothstep(.6, .85, centerLevel - level);
+  if (next > 0.) {
+    vec4 larger = facet(p, size * 2.);
+    tone = mix(tone, facetTone(larger.zw), next);
+    face = mix(face, larger, next);
+  }
+  return face;
 }
 #endif
 
@@ -183,7 +200,8 @@ vec3 fromBelow(vec3 view, vec2 p, float dist, float footprint) {
   vec2 slope = ripple(p, 16., vec2(1.3, .9)) * .3 * exp(-dist / 120.) + ripple(p.yx, 64., vec2(-1.6, 1.2)) * .22 * exp(-dist / 600.);
 #if STYLE == 1
   // 見る向きも面の中心のものにして、1 面を 1 色にする
-  vec4 face = facets(p, dist);
+  float tone;
+  vec4 face = facets(p, dist, tone);
   slope = face.xy * .09 * exp(-dist / 500.);
   view = normalize(vec3(face.z - patternOffset.x, vWorld.y, face.w - patternOffset.y) - cameraPosition);
 #endif
@@ -223,7 +241,8 @@ void main() {
 
 #if STYLE == 1
   // 1 面を 1 色にするので、位置で変わる量はすべて面の中心で求める
-  vec4 face = facets(p, dist);
+  float tone;
+  vec4 face = facets(p, dist, tone);
   vec3 faceAt = vec3(face.zw - patternOffset, 0.).xzy;
   vec3 faceEye = cameraPosition - faceAt;
   dist = length(faceEye);
@@ -293,7 +312,7 @@ void main() {
   vec3 sunlight = sunColor * max(sunDir.y, .15) * .7 * lit + ambientColor * .8;
   vec3 color = mix(shallow, deep, depth) * sunlight;
 #if STYLE == 1
-  color *= 1. + (hash2(ivec2(floor(face.zw * .25)) & ivec2(${PATTERN_PERIOD / 4 - 1})) - .5) * .2 * calm;
+  color *= 1. + (tone - .5) * .2 * calm;
 #endif
 #if STYLE == 0
   float painted = 1. - smoothstep(600., 2500., dist);
@@ -332,7 +351,8 @@ void main() {
   R.y = abs(R.y);
   float fresnel = min(.02 + .98 * pow(1. - max(dot(n, V), 0.), 5.), STYLE == 3 ? .75 : .5);
 #if STYLE == 1
-  fresnel = min(mix(fresnel, floor(fresnel * 8. + .5) / 8., calm), .375);
+  // 段に丸めると、波が動くたびに面の色が一度に切り替わって瞬くので、丸めない
+  fresnel = min(fresnel, .375);
 #endif
   color = mix(color, skyColor(R), fresnel);
 #if STYLE == 3
@@ -399,7 +419,12 @@ void main() {
 
   if (seaDarkness > 0.) color += seaLight(p, surf, dist);
 
+#if STYLE == 1
+  // もやの濃さも面ごとに決めて、段の境目が面を横切らないようにする
+  vec3 shaded = applyFog(color, faceAt);
+#else
   vec3 shaded = applyFog(color, vWorld);
+#endif
   // 音の波には、波紋と、海底の等高線が浮かぶ
   if (echoAim.w > 0.) {
     float ripple = length(vWorld - echoWave.xyz) / 60.;
