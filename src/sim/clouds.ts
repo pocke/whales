@@ -218,9 +218,9 @@ export function cloudDensity(field: CloudField, x: number, y: number, z: number)
     const floor = smoothstep((y - cloud.base + 20) / 40);
     if (floor === 0) continue;
     for (const puff of cloud.puffs) {
-      const { radius, ...center } = placedPuff(cloud, puff, strength);
-      const distance = Math.hypot(x - center.x, (y - center.y) / PUFF_SQUASH, z - center.z);
-      density = Math.max(density, floor * smoothstep((radius * 1.1 - distance) / (radius * 0.4)));
+      const placed = placedPuff(cloud, puff, strength);
+      const distance = Math.hypot(x - placed.x, (y - placed.y) / PUFF_SQUASH, z - placed.z);
+      density = Math.max(density, floor * smoothstep((placed.radius * 1.1 - distance) / (placed.radius * 0.4)));
     }
   }
   return density;

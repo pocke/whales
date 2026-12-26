@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeScene, encodeScene, sharedUrl, worldUrl, type Scene } from './scene';
+import { decodeScene, encodeScene, keptUrl, sharedUrl, type Scene, worldUrl } from './scene';
 
 const scene: Scene = {
   world: 42,
@@ -66,5 +66,11 @@ describe('the addresses', () => {
 
   it('drops what would hold the world in place when moving to another', () => {
     expect(worldUrl(here)).toBe('https://example.com/whales/?debug=&lang=en');
+  });
+
+  it('drops the shared view but stays in its world', () => {
+    expect(keptUrl('https://example.test/whales/?debug&s=1.5.0.0.0.0.0.0.orca.1#x', 5)).toBe(
+      'https://example.test/whales/?debug=&world=5#x',
+    );
   });
 });

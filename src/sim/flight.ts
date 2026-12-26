@@ -22,6 +22,12 @@ const LOOK_AHEAD = [10, 30, 60, 100, 160, 240, 340, 460];
 /** 海へ潜る間は、この距離より先の陸は避けない。先まで見ると、岸を向いただけで潜れなくなる */
 const DIVING_LOOK_AHEAD = 100;
 const HARD_CLEARANCE = 4;
+/** 跳ねる弧を先に調べる刻み (秒) */
+const ARC_STEP = 0.1;
+/** 跳ねる弧が陸に潜ってもよい深さ (m) */
+const ARC_GRAZE = 2;
+/** 跳ねている間に上昇を押していると、上向きの速さがこれを下回った所で空へ泳ぎ出す */
+const SWIM_AWAY_SPEED = 3;
 
 /** 入力機器に依存しない操作量。どれも -1〜1 */
 export interface Controls {
@@ -213,15 +219,36 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
   whale.roll = approach(whale.roll, clamp(whale.yawRate * 0.8, -0.6, 0.6), dt, 0.5);
   whale.swimPhase += (0.8 + 1.4 * speedRatio(speed)) * dt;
   limitTarget(whale);
-  if (beforeY < 0 && whale.position.y >= 0 && vertical >= BREACH_VERTICAL && pitch > 0.2 && ground < 0) launch(whale);
+  if (beforeY < 0 && whale.position.y >= 0 && vertical >= BREACH_VERTICAL && pitch > 0.2 && ground < 0) launch(whale, controls, floor);
+}
+
+/** 弧の途中は地面を避けられないので、頭か胴が陸に当たる跳び方はしない。stepLeap が弧を終える所より先は調べない */
+function arcHitsLand(whale: WhaleState, { x, y, z }: Vec3, controls: Controls, floor: FloorHeight): boolean {
+  const { position, bodyLength } = whale;
+  const forward = Math.hypot(x, z);
+  for (let t = 0; ; t += ARC_STEP) {
+    const height = position.y + y * t - (LEAP_GRAVITY / 2) * t * t;
+    const rising = y - LEAP_GRAVITY * t;
+    if (height < 0 || (controls.climb > 0 && rising < SWIM_AWAY_SPEED)) return false;
+    for (const ahead of [0, bodyLength / 2]) {
+      const at = t + ahead / forward;
+      const ground = floor(position.x + x * at, position.z + z * at);
+      // 着水する間際に頭が低い浜にかかるくらいは跳ぶ
+      if (ground > 0 && ground > height + ARC_GRAZE) return true;
+    }
+    // 下りで地面に近づくと、泳ぎに戻って浮き上がる
+    const under = floor(position.x + x * t, position.z + z * t);
+    if (rising < 0 && height < under + clearanceOver(under, FLOOR_CLEARANCE, bodyLength)) return false;
+  }
 }
 
 /** 体が長いほど高く跳ぶ */
-function launch(whale: WhaleState) {
+function launch(whale: WhaleState, controls: Controls, floor: FloorHeight) {
   const size = Math.sqrt(clamp(whale.bodyLength / 14, 0.5, 1.8));
   const forward = whale.speed * Math.cos(whale.pitch);
   const up = (5 + 1.2 * whale.verticalSpeed) * size;
-  whale.leap = { x: Math.cos(whale.yaw) * forward, y: up, z: Math.sin(whale.yaw) * forward, launch: up };
+  const leap = { x: Math.cos(whale.yaw) * forward, y: up, z: Math.sin(whale.yaw) * forward, launch: up };
+  if (!arcHitsLand(whale, leap, controls, floor)) whale.leap = leap;
 }
 
 /** 跳ねている間の体のひねり。飛び出しと着水で 0 になるので、着水した後に巻き戻らない */
@@ -246,7 +273,7 @@ function stepLeap(
   whale.swimPhase += 1.2 * dt;
 
   const ground = floor(whale.position.x, whale.position.z);
-  const swimAway = controls.climb > 0 && leap.y < 3;
+  const swimAway = controls.climb > 0 && leap.y < SWIM_AWAY_SPEED;
   const splashed = whale.position.y < 0 && leap.y < 0;
   // 上りは地面を調べない。浅い海では、水面のすぐ上が地面からの余白の内側になる
   const grounded = leap.y < 0 && whale.position.y < ground + clearanceOver(ground, FLOOR_CLEARANCE, whale.bodyLength);

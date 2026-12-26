@@ -26,6 +26,7 @@ import { createUnderwater } from './underwater';
 import { createWildlife, type Wildlife } from '../sim/wildlife';
 import { createWatercolor } from './watercolor';
 import { createWildlifeView } from './wildlife';
+import { QUALITY, type CurrentQuality } from '../settings/quality';
 import { createInstance, createWhaleView, writeNpc, writePlayer, type WhaleInstance } from './whale';
 
 export function createPictureBook(
@@ -39,9 +40,10 @@ export function createPictureBook(
   hidesPlayer: () => boolean = () => false,
   sleep: Sleep = createSleep(),
   wildlife: Wildlife = createWildlife(0),
+  quality: CurrentQuality = () => QUALITY.high,
 ) {
   const scene = new THREE.Scene();
-  const gouache = style === 'pictureBook' ? createGouache() : null;
+  const gouache = style === 'pictureBook' ? createGouache(quality) : null;
   const clip = createRiftClip();
   const lighting = { ...createLighting(style), ...clip };
   const whales = createWhaleView(lighting, style, meshes);
@@ -51,14 +53,17 @@ export function createPictureBook(
   const terrain = createTerrainView(lighting, style, terrainSource);
   const sky = createSky(lighting, style);
   const clouds = createClouds(lighting, style, sky.overlay);
-  const underwater = createUnderwater(lighting, style, water.items);
-  const splash = (style === 'realistic' ? createRealisticSplash : createSplash)(lighting, style, water.fx);
+  const underwater = createUnderwater(lighting, style, water.items, () => quality().seabed);
+  const splash =
+    style === 'realistic'
+      ? createRealisticSplash(lighting, style, water.fx, quality)
+      : createSplash(lighting, style, water.fx);
   const creatures = createWildlifeView(lighting, style, wildlife);
   /** 裂け目の面で切って描く物。裂け目の奥にある分は、窓の外からも見える */
   const clipped = new THREE.Group().add(whales.object, spouts.object, splash.object, rings.object, fx.object, creatures.object);
   scene.add(sky.object, terrain.object, underwater.object, clouds.object, clipped);
 
-  const watercolor = style === 'watercolor' ? createWatercolor() : null;
+  const watercolor = style === 'watercolor' ? createWatercolor(quality) : null;
   const own = createInstance(player());
   const rest = createRestingWhales(sleep);
   const instances = new WeakMap<Npc, WhaleInstance>();

@@ -249,8 +249,12 @@ void main() {
   outColor = scene * (1. - cloud.a) + cloud;
 }`;
 
-const half = () =>
-  new THREE.WebGLRenderTarget(1, 1, { count: 2, type: THREE.HalfFloatType, depthBuffer: false });
+/** 色と、雲と地形までの距離。距離は 2 つの値しか使わない */
+const half = () => {
+  const target = new THREE.WebGLRenderTarget(1, 1, { count: 2, type: THREE.HalfFloatType, depthBuffer: false });
+  target.textures[1]!.format = THREE.RGFormat;
+  return target;
+};
 
 /** 雲を重ねた後に描くもの。手前の物体には depth を読んで隠れる */
 export interface Overlay {
