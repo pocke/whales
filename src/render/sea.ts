@@ -95,17 +95,20 @@ vec4 facet(vec2 p, float size) {
   int columns = int(${PATTERN_PERIOD}. / size + .5);
   ivec2 cell = ivec2(floor(p / size));
   vec2 f = fract(p / size);
-  float h00 = bob(cell, columns), h10 = bob(cell + ivec2(1, 0), columns);
-  float h01 = bob(cell + ivec2(0, 1), columns), h11 = bob(cell + ivec2(1, 1), columns);
+  // 開けた海は画面のほとんどを占めるので、4 隅のうち面の 3 頂点だけを揺らして求める
+  bool even = ((cell.x + cell.y) & 1) == 0;
+  bool second = even ? f.x + f.y >= 1. : f.x <= f.y;
+  ivec2 third = even ? ivec2(second) : ivec2(!second, second);
+  float a = bob(cell + (even ? ivec2(1, 0) : ivec2(0)), columns);
+  float b = bob(cell + (even ? ivec2(0, 1) : ivec2(1)), columns);
+  float t = bob(cell + third, columns);
   vec2 slope, center;
-  if (((cell.x + cell.y) & 1) == 0) {
-    bool lower = f.x + f.y < 1.;
-    slope = lower ? vec2(h10 - h00, h01 - h00) : vec2(h11 - h01, h11 - h10);
-    center = vec2(lower ? 1. / 3. : 2. / 3.);
+  if (even) {
+    slope = second ? vec2(t - b, t - a) : vec2(a - t, b - t);
+    center = vec2(second ? 2. / 3. : 1. / 3.);
   } else {
-    bool right = f.x > f.y;
-    slope = right ? vec2(h10 - h00, h11 - h10) : vec2(h11 - h01, h01 - h00);
-    center = right ? vec2(2. / 3., 1. / 3.) : vec2(1. / 3., 2. / 3.);
+    slope = second ? vec2(b - t, t - a) : vec2(t - a, b - t);
+    center = second ? vec2(1. / 3., 2. / 3.) : vec2(2. / 3., 1. / 3.);
   }
   return vec4(slope, (vec2(cell) + center) * size);
 }
