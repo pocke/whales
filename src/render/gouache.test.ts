@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { createGouache, paintPixels } from './gouache';
+import { crestHeight, WAVES } from '../sim/terrainWaves';
+import { createGouache, paintPixels, WATER_BAND } from './gouache';
+import { SEE_THROUGH_LEVEL } from './seeThrough';
 
 const SIZE = 256;
 const pixels = paintPixels(SIZE, 1);
@@ -60,5 +62,13 @@ describe('軽い版', () => {
     }
     expect(flags).toEqual([false, true, false]);
     expect(new Set(drawn).size).toBe(1);
+  });
+});
+
+describe('海面とみなす高さの幅', () => {
+  it('波の山と谷を含み、水面より下の体を描く面より 1 cm 以上低い', () => {
+    expect(WATER_BAND).toBeGreaterThan(WAVES.reduce((sum, { amplitude }) => sum + amplitude, 0));
+    // 絵本の海はうねりが無いので、波の高さは crestHeight() のまま
+    expect(Math.min(SEE_THROUGH_LEVEL, crestHeight()) - WATER_BAND).toBeGreaterThanOrEqual(0.01);
   });
 });

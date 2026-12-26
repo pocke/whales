@@ -9,7 +9,8 @@ import type { WhaleInstance } from './whale';
 
 const SIZE = 256;
 /** 海面の高さが収まる幅 (m)。遠い海面は粗い格子で補間するので、その場の波の式とは合わないが、振幅の和は超えない */
-const WATER_BAND = WAVES.reduce((sum, { amplitude }) => sum + amplitude, 0.05);
+// 水面より下の体を描く面 (seeThrough.ts) と同じ高さにすると、float の丸めで体の画素がまだらに海面とみなされ、影が砂粒状に崩れる
+export const WATER_BAND = WAVES.reduce((sum, { amplitude }) => sum + amplitude, 0.03);
 
 /**
  * 端がつながる RGBA の模様。R と G は向きの違う筆の跡、B は大きな色むら、A は紙の目。
