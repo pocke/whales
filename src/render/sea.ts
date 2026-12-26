@@ -67,15 +67,6 @@ vec2 ripple(vec2 p, float period, vec2 speed) {
   return texture(detailMap, (p + speed * time) / period).ba - .5;
 }
 
-/**
- * ripple を、タイルの繰り返しが軸に沿わない向きにずらして読む。軸に沿うと、遠くへ収束する筋に見える。
- * 整数の行列なので、原点が移っても模様は動かない
- */
-vec2 turned(vec2 p, float period, vec2 speed, mat2 turn) {
-  vec2 q = turn * (p + speed * time) / (2. * period);
-  return (texture(detailMap, q).ba - .5) * turn / sqrt(5.);
-}
-
 #if STYLE == 1
 float bob(ivec2 id, int columns) {
   ivec2 key = id & (columns - 1);
@@ -450,7 +441,7 @@ export function createSea(
       origin,
       chunkGrid(cells, false),
       material,
-      () => [-1, 1],
+      () => (realistic ? [-2, 2] : [-1, 1]),
       (chunk, camera) => matches(chunk, camera) && chunk.minHeight < 1,
     );
     // 先に描いて、水に隠れる海底の塗りを深度テストで省く

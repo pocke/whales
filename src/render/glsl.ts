@@ -16,6 +16,8 @@ uniform vec3 cloudFogColor;
 uniform vec2 mist;
 /** カメラの真上の水面の高さと、水中の揺らぎを進める秒 */
 uniform float waterLevel, waterTime;
+/** 一番高い波の山の高さ (m) */
+uniform float waveReach;
 uniform vec3 waterDeep, waterMid, waterBright;
 uniform sampler2D causticMap;
 
@@ -132,8 +134,8 @@ vec3 surfaceAhead(vec3 d) {
   return mix(waterMid * waterLight() * 1.3, mirrored, .55);
 }
 bool hiddenBySurface(vec3 p) {
-  // しきい値は波の谷 (-0.6) より下。浅くすると、空から見た海面まで塗りつぶす
-  return cameraPosition.y < waterLevel + 3. && p.y < -.65;
+  // しきい値は波の谷より下。浅くすると、空から見た海面まで塗りつぶす。uniform を渡さないシェーダーは 0.65 m
+  return cameraPosition.y < waterLevel + 3. && p.y < -max(waveReach, .65);
 }
 
 vec3 applyFog(vec3 color, vec3 worldPosition) {

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { chunkSize, SAMPLES, TEXELS } from '../sim/terrainChunk';
-import { PATTERN_PERIOD, setSwell, swellFor } from '../sim/terrainWaves';
+import { crestHeight, PATTERN_PERIOD, setSwell, swellFor } from '../sim/terrainWaves';
 import { MAX_LEVEL } from '../sim/terrainLod';
 import type { World } from '../sim/world';
 import { COMMON } from './glsl';
@@ -296,6 +296,7 @@ export function createTerrainView(
       Object.assign(origin, state.origin);
       updateTerrainUniforms(uniforms, state);
       setSwell(sea ? swellFor(state.weather) : 0);
+      lighting.waveReach.value = crestHeight();
       sea?.update(state.time);
     },
   };

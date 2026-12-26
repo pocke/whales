@@ -33,6 +33,10 @@ let swellGain = 0;
 export const setSwell = (gain: number) => (swellGain = gain);
 export const currentSwell = () => swellGain;
 
+const amplitudes = (waves: typeof WAVES | typeof SWELLS) => waves.reduce((sum, wave) => sum + wave.amplitude, 0);
+/** 海面から一番高い波の山 (谷) までの高さに、少しの余裕を足したもの */
+export const crestHeight = () => amplitudes(WAVES) + 0.05 + swellGain * amplitudes(SWELLS);
+
 /** 天気で決まる、写実の海の荒れ方。晴れが 1 */
 export const swellFor = ({ overcast, rain, fog }: { overcast: number; rain: number; fog: number }) =>
   Math.min(1.8, Math.max(0.4, 1 + 0.3 * overcast + 0.55 * rain - 0.45 * fog));

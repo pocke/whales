@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { PATTERN_PERIOD, setSwell, swellFor, waveHeight } from './terrainWaves';
+import { crestHeight, PATTERN_PERIOD, setSwell, swellFor, waveHeight } from './terrainWaves';
 
 describe('wave height', () => {
   it('repeats every pattern period, so the GPU can use wrapped coordinates', () => {
@@ -35,5 +35,16 @@ describe('swells of the realistic sea', () => {
     const clear = swellFor({ overcast: 0, rain: 0, fog: 0 });
     expect(swellFor({ overcast: 0.9, rain: 1, fog: 0 })).toBeGreaterThan(clear * 1.5);
     expect(swellFor({ overcast: 0.35, rain: 0, fog: 1 })).toBeLessThan(clear);
+  });
+});
+
+describe('the highest crest', () => {
+  afterEach(() => setSwell(0));
+
+  it('covers every point of the sea, so that shaders can tell what is under it', () => {
+    for (const gain of [0, 1, 1.8]) {
+      setSwell(gain);
+      for (let i = 0; i < 3000; i++) expect(Math.abs(waveHeight(i * 1.7, i * 2.9, i * 0.31))).toBeLessThanOrEqual(crestHeight());
+    }
   });
 });
