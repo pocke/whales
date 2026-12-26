@@ -324,6 +324,7 @@ export function moveWildlife(
     wildlife.flocks.forEach((flock, i) => placeFlock(wildlife, flock, player, ground, 140 + i * 260));
     wildlife.schools.forEach((school, i) => placeSchool(wildlife, school, player, ground, 110 + i * 140));
   }
+  if (dt <= 0) return;
   wildlife.time += dt;
   for (const flock of wildlife.flocks) stepFlock(wildlife, flock, player, others, ground, dt);
   for (let i = 0; i < wildlife.schools.length; i++) stepSchool(wildlife, wildlife.schools[i], i, player, ground, dt);

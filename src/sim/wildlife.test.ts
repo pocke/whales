@@ -238,3 +238,17 @@ describe('stepWildlife', () => {
     ]);
   });
 });
+
+it('keeps the speed of a following school when no time has passed', () => {
+  const wildlife = createWildlife(1);
+  const player = whale();
+  const [school] = wildlife.schools;
+  for (let t = 0; t < 60 && !school.following; t += DT) {
+    Object.assign(player, { x: school.x, y: school.y, z: school.z });
+    moveWildlife(wildlife, player, [], flat, DT);
+  }
+  moveWildlife(wildlife, player, [], flat, DT);
+  expect(school.following).toBe(true);
+  moveWildlife(wildlife, player, [], flat, 0);
+  expect([school.vx, school.vz].every(Number.isFinite)).toBe(true);
+});
