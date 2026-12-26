@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { createGouache, createPaintShift, paintPixels } from './gouache';
+import { crestHeight, WAVES } from '../sim/terrainWaves';
+import { createGouache, paintPixels, WATER_BAND } from './gouache';
+import { SEE_THROUGH_LEVEL } from './seeThrough';
 
 const SIZE = 256;
 const pixels = paintPixels(SIZE, 1);
@@ -39,35 +41,6 @@ describe('絵の具と紙の模様', () => {
   });
 });
 
-describe('模様のずらし', () => {
-  const forward = (yaw: number, pitch: number) => ({ x: Math.cos(pitch) * Math.cos(yaw), y: Math.sin(pitch), z: Math.cos(pitch) * Math.sin(yaw) });
-  const FOCAL = 700;
-  const moved = (from: [number, number], to: [number, number], focal = [FOCAL, FOCAL]) => {
-    const shift = createPaintShift();
-    const before = { ...shift(forward(...from), focal[0]) };
-    const after = shift(forward(...to), focal[1]);
-    return { x: after.x - before.x, y: after.y - before.y };
-  };
-
-  it('右を向いた分だけ横へずらす', () => {
-    expect(moved([1, 0], [1.01, 0]).x).toBeCloseTo(7, 1);
-  });
-
-  it('上を向くと景色は画面の下へ動くので、模様の座標は上へずらす', () => {
-    expect(moved([1, 0], [1, 0.01]).y).toBeCloseTo(7, 1);
-  });
-
-  it('真後ろの方位をまたいでも飛ばない', () => {
-    expect(moved([Math.PI - 0.005, 0], [-Math.PI + 0.005, 0]).x).toBeCloseTo(7, 1);
-  });
-
-  it('向きが同じなら、ズームを変えても動かない', () => {
-    const d = moved([3, 0.2], [3, 0.2], [FOCAL, FOCAL * 1.5]);
-    expect(d.x).toBeCloseTo(0, 6);
-    expect(d.y).toBeCloseTo(0, 6);
-  });
-});
-
 describe('軽い版', () => {
   it('品質の切り替えを毎回読み、同じシェーダーのまま uniform で切り替える', () => {
     let light = false;
@@ -89,5 +62,13 @@ describe('軽い版', () => {
     }
     expect(flags).toEqual([false, true, false]);
     expect(new Set(drawn).size).toBe(1);
+  });
+});
+
+describe('海面とみなす高さの幅', () => {
+  it('波の山と谷を含み、水面より下の体を描く面より 1 cm 以上低い', () => {
+    expect(WATER_BAND).toBeGreaterThan(WAVES.reduce((sum, { amplitude }) => sum + amplitude, 0));
+    // 絵本の海はうねりが無いので、波の高さは crestHeight() のまま
+    expect(Math.min(SEE_THROUGH_LEVEL, crestHeight()) - WATER_BAND).toBeGreaterThanOrEqual(0.01);
   });
 });

@@ -12,7 +12,7 @@ import { createTouchInput, mergeInputs } from './input/touch';
 import { cloudBaker } from './render/cloudBaker';
 import { createPictureBook } from './render/pictureBook';
 import { callOut, createChorus, hush, muteChorus, passSong, stepChorus } from './sim/chorus';
-import { dashWidening } from './render/fov';
+import { dashWidening, verticalFov } from './render/fov';
 import { createRenderer } from './render/renderer';
 import { STYLES, type StyleId } from './render/style';
 import { createStyleStage } from './render/styleStage';
@@ -25,7 +25,6 @@ import { createHerd, createSurroundings, observe, stepHerd } from './sim/herd';
 import { createQualityControl } from './settings/quality';
 import { createSettings } from './settings/settings';
 import { applyPlayerInput, IDLE_INPUT, tuneInput } from './sim/input';
-import { wrapAngle } from './sim/math';
 import { summonAurora, summonShootingStar } from './sim/nightSky';
 import { decodeScene, keptUrl, PARAM } from './share/scene';
 import { sceneOf, sceneStart } from './share/sceneWorld';
@@ -33,6 +32,7 @@ import { loadWorld } from './share/worldSeed';
 import { createTerrain, SEA_LEVEL } from './sim/terrain';
 import { overrideStart, placeAt } from './sim/terrainStart';
 import { createStartControl, relocate } from './sim/startPlace';
+import { chooseSwimmer, createSwap, stepSwap } from './sim/swap';
 import { setHour } from './sim/time';
 import { gatherSleepers } from './sim/sleepCompany';
 import { lowPolyGround } from './sim/lowPolyGround';
@@ -45,6 +45,7 @@ import { chooseWeather, rainAt } from './sim/weather';
 import { applyWeatherOptions, cloudDensityAt, createWorld, stepWorld, stepSkies, wakeHerd } from './sim/world';
 import { createAutoCruise } from './ui/autoCruise';
 import { createBedtime } from './ui/bedtime';
+import { sideHalfTan } from './ui/framing';
 import { createSharing } from './ui/sharing';
 import { createRiftHint } from './ui/riftHint';
 import { loadStyle, saveStyle, styleOfKey } from './styleChoice';
@@ -137,14 +138,14 @@ const ability = createAbilityControls({
   isPlaying: () => screen.name === 'playing',
   voice: () => choice.seed,
 });
-if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, chorus, wildlife, abilities: ability.abilities, requestStyle, styles: STYLES } });
+if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, chorus, wildlife, abilities: ability.abilities, requestStyle, styles: STYLES, swimmers: () => preview.swap.members.length } });
 const meshes = createWhaleMeshes();
 /** 初めて描くクジラで止まらないように済ませておく準備 */
 let warmed: Promise<unknown> = Promise.resolve();
 // メニューや設定の画面では世界が止まっているので、何かが変わったときだけ描き直す
 let needsRender = true;
-/** 選択画面でクジラの周りを回るカメラ。プレイ中のカメラは動かさずに残す */
-let preview = { camera, seconds: 0 };
+/** 選択画面でクジラの周りを回るカメラと、出入りするクジラ。プレイ中のカメラは動かさずに残す */
+let preview = { camera, swap: createSwap(player, { lookYaw: 0, swimPhase: 0 }) };
 /** 泳いでいてメニューを開いた時刻。Esc の判定に使う */
 let menuOpened = 0;
 /** 続けて押した 2 回目とみなす間隔 (ミリ秒) */
@@ -226,8 +227,8 @@ const dispatch = (event: ScreenEvent) => {
   if (screen.name === 'menu' && previous === 'playing') menuOpened = performance.now();
   if (screen.name !== previous) screenShown = performance.now();
   if (screen.name === 'select') {
-    preview = { camera: createCamera(world.whale, camera.scale), seconds: 0 };
-    preview.camera.lookYaw = -2.3;
+    preview = { camera: createCamera(world.whale, camera.scale), swap: createSwap(player, { lookYaw: -2.3, swimPhase: world.whale.swimPhase }) };
+    preview.camera.lookYaw = preview.swap.lookYaw;
   }
   if (event === 'toTitle' || (screen.name === 'select' && screen.from === 'menu')) showCurrentPlace();
   if (previous === 'select' && screen.name !== 'select') starting.settle();
@@ -456,7 +457,8 @@ function start() {
   const rifts = (stage = createStyleStage({
     renderer,
     createView: (next) =>
-      createPictureBook(() => player, meshes, terrainSource, next, water, chorus, ability.abilities, () => photo.hidesWhale, bedtime.sleep, wildlife, () => quality.current),
+      createPictureBook(() => player, meshes, terrainSource, next, water, chorus, ability.abilities, () => photo.hidesWhale, bedtime.sleep, wildlife, () => quality.current,
+        () => (screen.name === 'select' ? preview.swap.members : null)),
     load: (next) => meshes.load(player.species, player.variant, next === 'lowPoly' ? 'lowPoly' : 'near'),
     initial: style,
     floor: seabed,
@@ -475,9 +477,9 @@ function start() {
   const draw = () => {
     const { name } = screen;
     const { whale } = world;
-    // 選択画面ではクジラと時計を止めたまま、泳ぐ動きと雨や波だけを進める
+    // 選択画面ではクジラと時計を止めたまま、泳ぐ動きと雨や波だけを進める。泳ぎと出入りは preview.swap が持つ
     const viewed = name === 'photo' ? photo.camera(whale, photoFloor) : name === 'select' ? preview.camera : camera;
-    const swimming = { ...whale, swimPhase: whale.swimPhase + preview.seconds * 1.2, roll: 0, yawRate: 0, speed: Math.min(whale.speed, MAX_SPEED), dash: 0, kick: createKick() };
+    const swimming = { ...whale, roll: 0, yawRate: 0, speed: Math.min(whale.speed, MAX_SPEED), dash: 0, kick: createKick() };
     // 選択画面と写真は、止めた画を落ち着いて見る
     renderer.widen(name === 'select' || name === 'photo' ? 0 : dashWidening(whale.dash, reducedMotion.matches, kickSurge(whale, whale.tempo)));
     renderer.setFraming(name === 'photo' ? photo.framing() : ui.framing());
@@ -529,7 +531,7 @@ function start() {
     if (resting) {
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);
-      gatherSleepers(bedtime.sleep, herd, world, player, seabed, dt);
+      gatherSleepers(bedtime.sleep, herd, surroundings, player, seabed, dt);
       wakeHerd(world, herd, floor);
       stepChorus(chorus, herd, surroundings, dt);
       relayVoices(chorus.sounds, dt);
@@ -575,10 +577,12 @@ function start() {
       ui.tick(dt);
       needsRender = true;
     } else if (name === 'select') {
-      preview.seconds += dt;
+      const halfTan = sideHalfTan(verticalFov(innerWidth / innerHeight), innerWidth, innerHeight, ui.framing());
+      stepSwap(preview.swap, dt, halfTan);
       // 雨や波は world.time の経過秒で動く
       world.time += dt;
-      preview.camera.lookYaw = wrapAngle(preview.camera.lookYaw + dt * 0.35);
+      preview.camera.lookYaw = preview.swap.lookYaw;
+      preview.camera.scale = preview.swap.scale;
       stepCamera(preview.camera, { ...world.whale, dash: 0, kick: createKick() }, { freeLook: true, title: false }, dt, cameraFloor);
       needsRender = true;
     }
@@ -645,7 +649,8 @@ const selector = createSelector<Individual>({
   },
   shown(individual) {
     player = individual;
-    camera.scale = preview.camera.scale = cameraScaleFor(SPECIES[individual.species].length);
+    camera.scale = cameraScaleFor(SPECIES[individual.species].length);
+    if (screen.name === 'select') chooseSwimmer(preview.swap, individual);
     surroundings.player.length = individual.length;
     surroundings.player.species = individual.species;
     world.whale.tempo = SPECIES[individual.species].swim.tempo;

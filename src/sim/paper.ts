@@ -3,10 +3,10 @@ import { smoothstep } from './math';
 import { hash01 } from './random';
 
 /** 紙のテクスチャ 1 枚が覆う長さの、画面の短い辺に対する割合 */
-const TILE = 0.6;
+export const PAPER_TILE = 0.6;
 
 export function paperRepeat(width: number, height: number) {
-  const tile = Math.min(width, height) * TILE;
+  const tile = Math.min(width, height) * PAPER_TILE;
   return { x: width / tile, y: height / tile };
 }
 
