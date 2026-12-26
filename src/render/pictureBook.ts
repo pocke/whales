@@ -59,7 +59,7 @@ export function createPictureBook(
     style === 'realistic'
       ? createRealisticSplash(lighting, style, water.fx, quality)
       : createSplash(lighting, style, water.fx);
-  const creatures = createWildlifeView(lighting, style, wildlife);
+  const creatures = createWildlifeView(lighting, style, wildlife, quality);
   const streaks = createStreaks(lighting, style);
   /** 裂け目の面で切って描く物。裂け目の奥にある分は、窓の外からも見える */
   const clipped = new THREE.Group().add(whales.object, spouts.object, splash.object, rings.object, fx.object, creatures.object, streaks.object);

@@ -1,24 +1,22 @@
 import { cameraScaleFor } from './camera';
-import { MAX_SPEED, type FloorHeight, type Vec3 } from './flight';
+import { CRUISE_SPEED, MAX_SPEED, type FloorHeight, type Vec3 } from './flight';
 import { approach, clamp, createRandom, wrapAngle } from './math';
+import { createRivers, followWake, RIVER_STEP, riverPoint, startRivers, stepRivers, type River, type Wake } from './river';
 
 export const BIRDS = 7;
 const FLOCKS = 2;
-const SCHOOLS = 2;
 const BIRD_SPEED = 13;
+/** プレイヤーの速度をならす時定数 (秒) */
+const DRIFT_TAU = 4;
 /** 定位置へ寄る速さの上限。群れの速さ以上にすると後ろ向きに飛ぶ */
 const SHIFT_SPEED = 9;
-/** 鳥と魚を置き直す、プレイヤーからの水平の距離 */
+/** 鳥を置き直す、プレイヤーからの水平の距離 */
 const FAR = 900;
 /** クジラに並ぶときの速さの幅 */
 const ESCORT_SPEED: [number, number] = [4, MAX_SPEED + 2];
-/** これより速く泳ぐクジラ (ダッシュ) に、小魚は付いていかない */
-const SCHOOL_SPEED = MAX_SPEED + 2;
 /** 並ぶときに先頭がいる、クジラから前と横の距離 */
 const ESCORT_AHEAD = 24;
 const ESCORT_SIDE = 7;
-/** 付いてくる群れの中心の、クジラから前の距離 */
-const SCHOOL_AHEAD = 8;
 /** 離れた群れが、カメラの視界から出るのに要る横の距離 (ザトウクジラの場合) */
 const CLEAR = 35;
 /** 飛び去った群れがまた並びに来るまで、away の残りがこの秒数を切る必要がある */
@@ -37,7 +35,7 @@ export interface Swimmer {
   yaw?: number;
 }
 
-/** 小魚がよけるクジラの数 */
+/** 小魚がよけるクジラの数。プレイヤーは含まない */
 export const NEAR = 4;
 
 export interface Bird {
@@ -72,29 +70,18 @@ export interface Flock {
   age: number;
 }
 
-export interface School {
-  x: number;
-  y: number;
-  z: number;
-  /** 群れの半径 */
-  radius: number;
-  yaw: number;
-  /** 進む速さ。魚の向きに足す */
-  vx: number;
-  vz: number;
-  /** 付いてくる群れが輪になっている度合い (0〜1) */
-  ring: number;
-  age: number;
-  following: boolean;
-  /** following の残り秒数。離れた後は、次に付いてくるまでの秒数 (負) */
-  timer: number;
-}
-
 export interface Wildlife {
   flocks: Flock[];
-  schools: School[];
-  /** どれかの群れに近い順のクジラ。小魚はこれをよけて割れる */
+  rivers: River[];
+  /** どれかの川に近い順の、プレイヤー以外のクジラ。小魚はこれをよける */
   near: Swimmer[];
+  /** プレイヤーが少し前に通った場所。新しい順 */
+  wake: Wake[];
+  /** 川を置く先を見積もるのに使う、プレイヤーのならした速度 */
+  drift: Vec3;
+  velocity: Vec3;
+  /** プレイヤーの体長 */
+  length: number;
   time: number;
   placed: boolean;
   /** 前のステップのプレイヤーの位置 */
@@ -120,20 +107,12 @@ export function createWildlife(seed: number): Wildlife {
       age: 0,
       birds: Array.from({ length: BIRDS }, (_, i) => bird(i)),
     })),
-    schools: Array.from({ length: SCHOOLS }, () => ({
-      x: 0,
-      y: 0,
-      z: 0,
-      radius: 8,
-      yaw: 0,
-      vx: 0,
-      vz: 0,
-      ring: 0,
-      age: 0,
-      following: false,
-      timer: 0,
-    })),
+    rivers: createRivers(seed),
     near: [],
+    wake: [],
+    drift: { x: 0, y: 0, z: 0 },
+    velocity: { x: 0, y: 0, z: 0 },
+    length: 14,
     time: 0,
     placed: false,
     last: { x: 0, y: 0, z: 0 },
@@ -209,20 +188,6 @@ function bearing(whale: Swimmer, p: { x: number; z: number }) {
 /** 空を背にして見えるように、カメラの高さの近くを飛ぶ */
 const escortHeight = (flock: { x: number; z: number; yaw: number }, player: Swimmer, ground: FloorHeight) =>
   Math.max(groundAhead(flock, ground) + 15, player.y + 9 * spread(player));
-
-function placeSchool(wildlife: Wildlife, school: School, player: Swimmer, ground: FloorHeight, distance: number) {
-  const { random } = wildlife;
-  const angle = (player.yaw ?? 0) + (random() - 0.5) * 2;
-  school.x = player.x + Math.cos(angle) * distance;
-  school.z = player.z + Math.sin(angle) * distance;
-  school.y = Math.max(Math.max(ground(school.x, school.z), 0) + 12, player.y + (random() - 0.5) * 6);
-  school.yaw = random() * Math.PI * 2;
-  school.age = 0;
-  school.ring = 0;
-  school.following = false;
-  school.timer = 0;
-  school.radius = 8;
-}
 
 /** クジラの周りのうち、鳥が入らない半径 */
 const berth = (whale: Swimmer) => whale.length * 1.4 + 6;
@@ -369,79 +334,7 @@ function stepFlock(
   }
 }
 
-function stepSchool(
-  wildlife: Wildlife,
-  school: School,
-  index: number,
-  player: Swimmer,
-  velocity: Vec3,
-  jumped: boolean,
-  ground: FloorHeight,
-  dt: number,
-) {
-  const distance = Math.hypot(school.x - player.x, school.y - player.y, school.z - player.z);
-  school.age += dt;
-  const free = !school.following && school.timer >= 0;
-  const at = bearing(player, school);
-  const away = Math.hypot(school.x - player.x, school.z - player.z);
-  // 置いてきた群れは、行く手に置き直す
-  if (away > FAR || (free && away > 220 && at.ahead < 0)) placeSchool(wildlife, school, player, ground, 110);
-  if (school.following) {
-    school.timer -= dt;
-    if (school.timer <= 0 || (jumped && away > 100) || Math.hypot(velocity.x, velocity.z) > SCHOOL_SPEED) {
-      school.following = false;
-      school.timer = -30;
-    }
-  } else {
-    school.timer = Math.min(0, school.timer + dt);
-    const taken = wildlife.schools.some((s) => s.following);
-    if (school.timer === 0 && !taken && player.y > 0 && distance < 70 + player.length) {
-      school.following = true;
-      school.timer = 25 + wildlife.random() * 15;
-    }
-  }
-
-  const floor = Math.max(ground(school.x, school.z), 0) + 10;
-  school.ring = approach(school.ring, school.following ? 1 : 0, dt, 2);
-  if (school.following) {
-    // クジラが進んだ分は先に足す。追いかけるだけだと、速さに比例して後ろへ離れる
-    const speed = Math.hypot(velocity.x, velocity.y, velocity.z);
-    const share = Math.min(1, 30 / Math.max(speed, 1e-9));
-    school.x += velocity.x * share * dt;
-    school.y = Math.max(floor, school.y + velocity.y * share * dt);
-    school.z += velocity.z * share * dt;
-    school.vx = velocity.x * share;
-    school.vz = velocity.z * share;
-    const yaw = player.yaw ?? 0;
-    const x = player.x + Math.cos(yaw) * SCHOOL_AHEAD * spread(player);
-    const z = player.z + Math.sin(yaw) * SCHOOL_AHEAD * spread(player);
-    school.yaw += wrapAngle(yaw - school.yaw) * Math.min(1, dt);
-    school.x = approach(school.x, x, dt, 1.4);
-    school.y = approach(school.y, Math.max(floor, player.y + 3 + Math.sin(wildlife.time * 0.25 + index) * 2), dt, 1.4);
-    school.z = approach(school.z, z, dt, 1.4);
-    school.radius = approach(school.radius, player.length * 0.55 + 3, dt, 2);
-  } else {
-    const taken = wildlife.schools.some((s) => s.following);
-    const heading = school.timer === 0 && !taken ? Math.atan2(player.z - school.z, player.x - school.x) : school.yaw;
-    school.yaw += wrapAngle(heading - school.yaw) * Math.min(1, dt / 3) + Math.sin(wildlife.time * 0.17 + index * 2) * 0.1 * dt;
-    school.vx = Math.cos(school.yaw) * 3;
-    school.vz = Math.sin(school.yaw) * 3;
-    // 付いてこない群れがクジラの近くにいると、通り抜けてカメラの前を横切る。並んで進みながら横へ抜ける
-    const inTheWay = (school.timer < 0 || taken) && at.ahead > -45 * spread(player) && at.ahead < 30 && Math.abs(at.side) < CLEAR * spread(player);
-    if (inTheWay) {
-      const share = Math.min(1, SCHOOL_SPEED / Math.max(Math.hypot(velocity.x, velocity.z), 1e-9));
-      const out = (at.side || (index % 2 === 0 ? 1 : -1)) > 0 ? 12 : -12;
-      school.vx = velocity.x * share - Math.sin(player.yaw ?? 0) * out;
-      school.vz = velocity.z * share + Math.cos(player.yaw ?? 0) * out;
-    }
-    school.x += school.vx * dt;
-    school.z += school.vz * dt;
-    school.y = approach(school.y, Math.max(floor, player.y), dt, school.y < floor ? 2 : 45);
-    school.radius = approach(school.radius, 8, dt, 3);
-  }
-}
-
-/** 渡り鳥と小魚を進める */
+/** 渡り鳥と小魚の川を進める */
 export function stepWildlife(
   wildlife: Wildlife,
   world: { whale: { position: Vec3; yaw: number }; origin: { x: number; z: number } },
@@ -470,7 +363,8 @@ export function moveWildlife(
     Object.assign(wildlife.last, { x: player.x, y: player.y, z: player.z });
     if (player.y <= 0) wildlife.flocks[0].mode = 'away';
     wildlife.flocks.forEach((flock, i) => placeFlock(wildlife, flock, player, ground, 80 + i * 300));
-    wildlife.schools.forEach((school, i) => placeSchool(wildlife, school, player, ground, 80 + i * 90));
+    wildlife.drift = { x: Math.cos(player.yaw ?? 0) * CRUISE_SPEED, y: 0, z: Math.sin(player.yaw ?? 0) * CRUISE_SPEED };
+    startRivers(wildlife.rivers, player, wildlife.drift, ground);
   }
   if (dt <= 0) return;
   wildlife.time += dt;
@@ -480,13 +374,24 @@ export function moveWildlife(
   const jumped = Math.hypot(moved.x, moved.y, moved.z) >= 150 * Math.max(dt, 1 / 30);
   const velocity = jumped ? { x: 0, y: 0, z: 0 } : { x: moved.x / dt, y: moved.y / dt, z: moved.z / dt };
   for (const flock of wildlife.flocks) stepFlock(wildlife, flock, player, velocity, others, ground, dt);
-  for (let i = 0; i < wildlife.schools.length; i++) stepSchool(wildlife, wildlife.schools[i], i, player, velocity, jumped, ground, dt);
   Object.assign(wildlife.last, { x: player.x, y: player.y, z: player.z });
-  wildlife.near = nearest([player, ...others], wildlife.schools);
+  wildlife.velocity = velocity;
+  wildlife.length = player.length;
+  followWake(wildlife.wake, player, jumped, dt);
+  // 旋回を繰り返して同じあたりにいるクジラには、そのあたりへ川を流す
+  const { drift } = wildlife;
+  drift.x = jumped ? Math.cos(player.yaw ?? 0) * CRUISE_SPEED : approach(drift.x, velocity.x, dt, DRIFT_TAU);
+  drift.y = jumped ? 0 : approach(drift.y, velocity.y, dt, DRIFT_TAU);
+  drift.z = jumped ? Math.sin(player.yaw ?? 0) * CRUISE_SPEED : approach(drift.z, velocity.z, dt, DRIFT_TAU);
+  stepRivers(wildlife.rivers, player, drift, ground, dt);
+  wildlife.near = nearest(others, wildlife.rivers);
 }
 
-function nearest(whales: Swimmer[], schools: readonly School[]) {
-  const gap = (w: Swimmer) => Math.min(...schools.map((s) => Math.hypot(w.x - s.x, w.y - s.y, w.z - s.z)));
+function nearest(whales: readonly Swimmer[], rivers: readonly River[]) {
+  const points = rivers.flatMap((river) =>
+    Array.from({ length: 1 + Math.floor(river.length / RIVER_STEP) }, (_, i) => riverPoint(river, river.head - i * RIVER_STEP)),
+  );
+  const gap = (w: Swimmer) => Math.min(...points.map((p) => Math.hypot(w.x - p.x, w.y - p.y, w.z - p.z)));
   return whales
     .map((whale) => ({ whale, gap: gap(whale) }))
     .sort((a, b) => a.gap - b.gap)
