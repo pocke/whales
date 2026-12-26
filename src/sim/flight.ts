@@ -42,6 +42,14 @@ const ARC_STEP = 0.1;
 const ARC_FINE_STEP = 1 / 60;
 /** 跳ねる弧が陸に潜ってもよい深さ (m) */
 const ARC_GRAZE = 2;
+/** 陸へ落ちる弧のブレーキの減速度、着くときに残す下向きの速さ、ブレーキを掛けるときの減速度の上限 */
+const BRAKE = 80;
+const TOUCHDOWN_SPEED = 3;
+const BRAKE_LIMIT = 150;
+/** 上り斜面は先の地面に合わせてブレーキを掛けるので、この秒数だけ先まで見る */
+const BRAKE_AHEAD = [0, 0.2, 0.4];
+/** 泳ぎに戻るコマの浮き上がりを打ち消すのは、下向きの速さがこれより小さいとき。ブレーキを掛けた弧は TOUCHDOWN_SPEED より少し速く着く */
+const SOFT_FALL = 2 * TOUCHDOWN_SPEED;
 /** 跳ねている間に上を向くか上昇を押していると、上向きの速さがこれを下回った所で空へ泳ぎ出す */
 const SWIM_AWAY_SPEED = 3;
 
@@ -94,8 +102,8 @@ export interface WhaleState {
   tempo: number;
   /** 体長。跳ねる高さが変わる */
   bodyLength: number;
-  /** 水面から跳ねて、弧を描いている間の速度と、飛び出したときの上向きの速さ */
-  leap: (Vec3 & { launch: number }) | null;
+  /** 水面から跳ねて、弧を描いている間の速度と、飛び出したときの上向きの速さ。braked は陸の手前でブレーキを掛けた弧で、もうひねらない */
+  leap: (Vec3 & { launch: number; braked?: boolean }) | null;
   /** 着水した直後は 1。0 に下がるまで、上下の速さに合わせた頭の上げ下げを抑える */
   landing: number;
 }
@@ -284,9 +292,10 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
   const shortfall = needed > 0 ? Math.max(0, needed - vertical) : 0;
   let avoid = approach(whale.avoid, shortfall, dt, shortfall > whale.avoid ? 0.3 : 0.8);
   vertical += avoid;
-  // 浮き上がりは一度に掛かるので、上っている弧から戻るコマでは打ち消して、avoid が戻るのに合わせて少しずつ出す。
-  // lift に持たせても、地面の近くでは下向きの速さが絞られて消える。下りの弧で打ち消すと、地面へ向かう速さが残って深く沈む
-  if (ended && arc.y > 0 && vertical > arc.y) {
+  // 浮き上がりは一度に掛かるので、弧から戻るコマでは打ち消して、avoid が戻るのに合わせて少しずつ出す。
+  // lift に持たせても、地面の近くでは下向きの速さが絞られて消える。速く落ちている弧で打ち消すと、地面へ向かう速さが残って深く沈む
+  const landing = arc !== null && arc.y > -SOFT_FALL && whale.position.y > ground + HARD_CLEARANCE;
+  if (ended && (arc.y > 0 || landing) && vertical > arc.y) {
     avoid -= vertical - arc.y;
     vertical = arc.y;
   }
@@ -398,6 +407,9 @@ function stepLeap(whale: WhaleState, leap: NonNullable<WhaleState['leap']>, cont
   const middle = (whale.yaw + yaw) / 2;
   const forward = Math.hypot(leap.x, leap.z);
   leap.y -= LEAP_GRAVITY * dt;
+  const braked = brakedFall(whale, leap, floor);
+  const braking = braked > leap.y;
+  if (braking) leap.y = Math.min(braked, leap.y + BRAKE_LIMIT * dt);
   whale.position.x += Math.cos(middle) * forward * dt;
   whale.position.y += leap.y * dt;
   whale.position.z += Math.sin(middle) * forward * dt;
@@ -410,7 +422,26 @@ function stepLeap(whale: WhaleState, leap: NonNullable<WhaleState['leap']>, cont
   // 水から出る前の向きと弧の向きは、0.3rad ほど違う
   whale.pitch = approach(whale.pitch, arcPitch(leap), dt, LEAP_PITCH_TAU);
   whale.verticalSpeed = leap.y;
-  whale.roll = approach(whale.roll, leapRoll(leap.y, leap.launch), dt, 0.3);
+  // ひねりは上下の速さで決まるので、ブレーキで速さが戻る間は巻き戻さずに水平へ戻す
+  whale.roll = approach(whale.roll, braking || leap.braked ? 0 : leapRoll(leap.y, leap.launch), dt, 0.3);
+  leap.braked ||= braking;
+}
+
+/**
+ * 地面の手前で止まれる下向きの速さの上限。水面より上で泳ぎに戻る所 (陸と浅瀬) が下になければ、そのまま水に落ちる。
+ * 泳ぎの式は地面の近くの下向きの速さをすぐ消すので、弧のうちに落としておく
+ */
+function brakedFall({ position, bodyLength }: WhaleState, leap: Vec3, floor: FloorHeight) {
+  let limit = -Infinity;
+  if (leap.y >= -TOUCHDOWN_SPEED) return limit;
+  for (const t of BRAKE_AHEAD) {
+    const ground = floor(position.x + leap.x * t, position.z + leap.z * t);
+    const floorY = ground + clearanceOver(ground, FLOOR_CLEARANCE, bodyLength);
+    // 先にある自分より高い地面は壁で、下りて着く床ではない
+    if (floorY <= 0 || ground >= position.y) continue;
+    limit = Math.max(limit, -Math.sqrt(TOUCHDOWN_SPEED ** 2 + 2 * BRAKE * Math.max(0, position.y - floorY)));
+  }
+  return limit;
 }
 
 /** 次の向き。そちらへ跳ぶと陸に当たるときは、今の向きのまま跳ぶ */
