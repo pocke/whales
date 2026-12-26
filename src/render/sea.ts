@@ -60,7 +60,6 @@ vec2 ripple(vec2 p, float period, vec2 speed) {
   return texture(detailMap, (p + speed * time) / period).ba - .5;
 }
 
-#if STYLE == 3
 /**
  * ripple を、タイルの繰り返しが軸に沿わない向きにずらして読む。軸に沿うと、遠くへ収束する筋に見える。
  * 整数の行列なので、原点が移っても模様は動かない
@@ -69,7 +68,6 @@ vec2 turned(vec2 p, float period, vec2 speed, mat2 turn) {
   vec2 q = turn * (p + speed * time) / (2. * period);
   return (texture(detailMap, q).ba - .5) * turn / sqrt(5.);
 }
-#endif
 
 #if STYLE == 1
 float bob(ivec2 id, int columns) {
@@ -227,6 +225,13 @@ void main() {
   vec2 slope = ripple(p, 256., vec2(2.4, 1.1)) * .16 * exp(-dist / 1500.) + ripple(p.yx, 1024., vec2(-2., 3.)) * .08;
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
 #endif
+#if STYLE != 1
+  // 上の模様は大きく、手前が一色の面になるので、近くだけ細かい波を足す
+  float fine = exp(-dist / 160.);
+  vec2 wavelet = vec2(0.);
+  if (fine > .02) wavelet = turned(p, 16., vec2(.9, 1.6), mat2(1., 2., -2., 1.)) * fine;
+  n = normalize(n - vec3(wavelet.x, 0., wavelet.y) * (STYLE == 3 ? .7 : .45));
+#endif
 
   if (underwaterPixel(vWorld)) {
     outColor = vec4(applyWater(fromBelow(-V, p, dist, footprint) + (seaDarkness > 0. ? seaLight(p, 0., dist) * .7 : vec3(0)), vWorld), 1);
@@ -294,6 +299,17 @@ void main() {
 #endif
     color = mix(color, sand * sunlight + sunColor * web * (STYLE == 3 ? .16 : .34), shoal * .68);
   }
+
+#if STYLE == 0
+  // 波の明るい面と暗い面を、塗り分けた筆の線にする
+  float crest = dot(wavelet, vec2(.6, .8));
+  color *= 1. + smoothstep(.04, .1, crest) * .24 - smoothstep(.03, .12, -crest) * .14;
+#elif STYLE == 2
+  float crest = dot(wavelet, vec2(.6, .8));
+  color *= 1. + smoothstep(.02, .16, crest) * .22 - (smoothstep(.01, .05, -crest) - smoothstep(.05, .14, -crest) * .5) * .2;
+#elif STYLE == 3
+  color *= 1. + clamp(dot(wavelet, vec2(.6, .8)) * 2.2, -.3, .4);
+#endif
 
   // 雲の影の中は、空の色だけが届くので冷たくする
   color *= mix(vec3(1.), vec3(.7, .86, 1.05), cover * cloudShadowFrame.w);
