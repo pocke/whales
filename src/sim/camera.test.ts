@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { applyCameraLook, cameraScaleFor, createCamera, stepCamera, zoomCamera, type CameraState } from './camera';
+import { applyCameraLook, cameraScaleFor, createCamera, stepCamera, zoomCamera, type CameraInput, type CameraState } from './camera';
 import { createWhale, forwardVector, NO_CONTROLS, stepWhale, type WhaleState } from './flight';
+import { TAIL_LAG } from './kick';
 
 const sea = () => 0;
-const follow = { freeLook: false, title: false };
+const follow: CameraInput = { freeLook: false, title: false };
 
 function run(camera: CameraState, whale: WhaleState, seconds: number, input = follow) {
   for (let i = 0; i < seconds * 60; i++) stepCamera(camera, whale, input, 1 / 60, sea);
@@ -137,5 +138,22 @@ describe('while dashing', () => {
     whale.dash = 1;
     expect(away()).toBeGreaterThan(usual * 1.15);
     expect(away()).toBeLessThan(usual * 1.35);
+  });
+
+  it('lags a little more on each push of the tail, unless less motion is asked for', () => {
+    const whale = createWhale(500);
+    const away = (calm: boolean) => {
+      const camera = createCamera(whale);
+      run(camera, whale, 1, { ...follow, calm });
+      const { x, y, z } = offset(camera, whale);
+      return Math.hypot(x, y, z);
+    };
+    const usual = away(false);
+    whale.kick.amount = 1;
+    // 打ち下ろしの真ん中
+    whale.swimPhase = TAIL_LAG + Math.PI;
+    expect(away(false)).toBeGreaterThan(usual * 1.03);
+    expect(away(false)).toBeLessThan(usual * 1.08);
+    expect(away(true)).toBeCloseTo(usual);
   });
 });

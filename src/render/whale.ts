@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { bodyPitch, swimAmplitude, type Vec3, type WhaleState } from '../sim/flight';
+import { bodyPitch, swimStrength, type Vec3, type WhaleState } from '../sim/flight';
 import type { Npc } from '../sim/herd';
+import { TAIL_LAG } from '../sim/kick';
 import { clamp } from '../sim/math';
 import { HEAD_SWELL } from '../whale/headSwell';
 import { HEAD_PIVOT, type Individual } from '../whale/individual';
@@ -33,9 +34,12 @@ export interface WhaleInstance {
   opacity: number;
   /** 指定しないと距離で粗さを選ぶ */
   lod?: Exclude<Lod, 'lowPoly'>;
-  /** [口の開き, 牙の光, 目を閉じる, 未使用] */
+  /** [口の開き, 牙の光, 目を閉じる, 尾を打つ時の体の動きの強さ] */
   extra?: [number, number, number, number];
 }
+
+/** 尾の振れ幅に対する、頭が逆へ揺れる幅 */
+const HEAD_COUNTER = 0.22;
 
 const turnBendOf = (yawRate: number) => clamp(yawRate, -0.6, 0.6) * 0.7;
 
@@ -58,7 +62,8 @@ export function writePlayer(out: WhaleInstance, whale: WhaleState): WhaleInstanc
   out.pitch = bodyPitch(whale);
   out.roll = whale.roll;
   out.swimPhase = whale.swimPhase;
-  out.swimStrength = swimAmplitude(whale.speed);
+  out.swimStrength = swimStrength(whale);
+  (out.extra ??= [0, 0, 0, 0])[3] = whale.kick.brace;
   out.turnBend = turnBendOf(whale.yawRate);
   out.lod = 'near';
   return out;
@@ -101,7 +106,7 @@ uniform vec4 parts; // 背びれの付け根の高さと長さ、胸びれの付
 uniform vec3 tuskRoot, tuskAxis;
 in vec4 fin;
 in vec4 iPlace, iQuat, iSwim, iTraits, iShape;
-// [口の開き, 牙の光, 目を閉じる, 未使用]
+// [口の開き, 牙の光, 目を閉じる, 尾を打つ時の体の動きの強さ]
 in vec4 iExtra;
 #if STYLE == 1
 in float paint;
@@ -161,16 +166,27 @@ void main() {
   vPaint = vec2(paint, fract(float(gl_VertexID) * .2139));
 #endif
 
-  float phase = iSwim.x;
-  p.y += f.x * flipperOut * parts.w * (.19 * sin(phase * .5 + .6) + .05);
+  float phase = iSwim.x, kick = iExtra.w;
+  // 尾を打つ間は胸びれを後ろへ畳んで、羽ばたきも止める
+  float tuck = f.x * flipperOut * parts.w * kick;
+  p.y += f.x * flipperOut * parts.w * (.19 * sin(phase * .5 + .6) * (1. - .85 * kick) + .05);
+  p.x -= tuck * .45;
+  p.z -= sign(p.z) * tuck * .35;
 
   // しなりと旋回の曲げ。法線はせん断の逆転置で合わせる
   float u = p.x / L;
-  float k = clamp((.21 - u) / .71, 0., 1.);
+  float start = .21 + .13 * kick, span = start + .5;
+  float k = clamp((start - u) / span, 0., 1.);
   float a = iSwim.y * L / 14.;
   float wave = phase + u * 3.9;
-  float slope = (k > 0. && k < 1. ? -2. * a * k / (.71 * L) * sin(wave) : 0.) + a * k * k * 3.9 / L * cos(wave);
+  float slope = (k > 0. && k < 1. ? -2. * a * k / (span * L) * sin(wave) : 0.) + a * k * k * 3.9 / L * cos(wave);
   p.y += a * k * k * sin(wave);
+  // 頭は尾の反動で逆へ小さく揺れる
+  float nod = max((u + .05) / .55, 0.);
+  float counter = -kick * a * ${HEAD_COUNTER.toFixed(2)} * sin(phase - ${TAIL_LAG.toFixed(2)});
+  // 体の先 (u = .5) より前に伸びる牙は、先の傾きのまま直線で延ばす。上下に移るだけだと根元で折れて見える
+  p.y += counter * (nod < 1. ? nod * nod : 2. * nod - 1.);
+  slope += counter * 2. * min(nod, 1.) / (.55 * L);
   n.x -= slope * n.y;
   p.z += iSwim.z * u * u * L * .28;
   n.x -= iSwim.z * u * .56 * n.z;

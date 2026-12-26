@@ -1,4 +1,5 @@
 import { forwardVector, type FloorHeight, type Vec3, type WhaleState } from './flight';
+import { kickSurge } from './kick';
 import { approach, clamp, wrapAngle } from './math';
 import { cameraHeight } from './water';
 
@@ -10,6 +11,8 @@ export const AIM_HEIGHT = 2;
 const FLOOR_MARGIN = 6;
 /** ダッシュ中にカメラが離れる割合 */
 const DASH_PULL = 0.25;
+/** 尾の打ち下ろしに合わせて、さらに離れる割合 */
+const KICK_PULL = 0.05;
 const TITLE_VIEW = { yaw: -2.3, pitch: 0.12, distance: 26 };
 
 /** 上の距離はザトウクジラ (14 m) に合わせた値なので、他の体長ではこの倍率を掛ける */
@@ -30,13 +33,15 @@ export interface CameraState {
 export interface CameraInput {
   freeLook: boolean;
   title: boolean;
+  /** 動きを減らす設定。尾を打つのに合わせた強調をしない */
+  calm?: boolean;
 }
 
-function place(camera: CameraState, whale: WhaleState, floor: FloorHeight) {
+function place(camera: CameraState, whale: WhaleState, floor: FloorHeight, surge = 0) {
   const viewPitch = clamp(camera.pitch * 0.6 - ELEVATION + camera.lookPitch, -1.3, 1.2);
   const f = forwardVector(camera.yaw + camera.lookYaw, viewPitch);
   const { x, y, z } = whale.position;
-  const distance = camera.distance * camera.scale * (1 + DASH_PULL * whale.dash);
+  const distance = camera.distance * camera.scale * (1 + DASH_PULL * whale.dash + KICK_PULL * surge);
   const aim = y + AIM_HEIGHT * camera.scale;
   camera.target = { x, y: aim, z };
   const px = x - f.x * distance;
@@ -89,5 +94,5 @@ export function stepCamera(
   }
   const distance = input.title ? TITLE_VIEW.distance : camera.targetDistance;
   camera.distance = approach(camera.distance, distance, dt, 0.25);
-  place(camera, whale, floor);
+  place(camera, whale, floor, input.calm ? 0 : kickSurge(whale, whale.tempo));
 }

@@ -1,3 +1,4 @@
+import { createKick, kickPulse, kickSwing, stepTailBeat, type Kick } from './kick';
 import { approach, clamp, smoothstep } from './math';
 import { BREACH_VERTICAL, clearanceOver, immersion, LEAP_GRAVITY, overGround, WATER_DRAG } from './water';
 
@@ -15,6 +16,8 @@ export const CEILING = 2200;
 /** ダッシュが乗るまでと抜けるまでの時定数 (秒) */
 const DASH_RISE = 0.35;
 const DASH_FALL = 0.5;
+/** ダッシュの速さに乗る時定数 (秒) */
+const DASH_SPEED_RISE = 0.4;
 /** ダッシュ中の水の抵抗。80m/s が水中で 60m/s になる */
 const DASH_WATER_DRAG = 0.75;
 /** 跳ねる高さに数える上昇の速さの上限。ダッシュでないときの最も速い上昇 (W と上昇、約 30m/s) には掛からない */
@@ -81,6 +84,10 @@ export interface WhaleState {
   targetPitch: number;
   idleTime: number;
   swimPhase: number;
+  /** ダッシュの出だしに尾を強く打つ動き */
+  kick: Kick;
+  /** 種ごとの泳ぎの周期の速さ。描く尾の位相は swimPhase にこれを掛ける */
+  tempo: number;
   /** 体長。跳ねる高さが変わる */
   bodyLength: number;
   /** 水面から跳ねて、弧を描いている間の速度と、飛び出したときの上向きの速さ */
@@ -105,6 +112,8 @@ export const createWhale = (y = 120): WhaleState => ({
   targetPitch: 0,
   idleTime: 0,
   swimPhase: 0,
+  kick: createKick(),
+  tempo: 1,
   bodyLength: 14,
   leap: null,
 });
@@ -127,6 +136,8 @@ const speedRatio = (speed: number) => (speed - MIN_SPEED) / (MAX_SPEED - MIN_SPE
 export const swimAmplitude = (speed: number) =>
   0.8 + 0.35 * Math.min(1, speedRatio(speed)) + 0.35 * clamp(speedRatio(speed) - 1, 0, 1);
 
+export const swimStrength = (whale: WhaleState) => swimAmplitude(whale.speed) * kickSwing(whale.kick);
+
 function limitTarget(whale: WhaleState) {
   whale.targetYaw = clamp(whale.targetYaw, whale.yaw - MAX_YAW_LEAD, whale.yaw + MAX_YAW_LEAD);
   whale.targetPitch = clamp(whale.targetPitch, -PITCH_LIMIT, PITCH_LIMIT);
@@ -140,9 +151,12 @@ export function applyLook(whale: WhaleState, dYaw: number, dPitch: number): void
   limitTarget(whale);
 }
 
-function nextSpeed(speed: number, dash: number, controls: Controls, idleBefore: number, dt: number) {
+function nextSpeed(whale: WhaleState, controls: Controls, idleBefore: number, dt: number) {
   const { throttle } = controls;
-  if ((controls.dash ?? 0) > 0) return approach(speed, DASH_SPEED, dt, DASH_RISE);
+  const { speed, dash } = whale;
+  if ((controls.dash ?? 0) > 0) {
+    return approach(speed, DASH_SPEED, dt * kickPulse(whale, whale.tempo), DASH_SPEED_RISE);
+  }
   const usual = throttle > 0 ? MAX_SPEED : CRUISE_SPEED;
   if (dash > 0.02 && speed > usual) return approach(speed, usual, dt, DASH_FALL);
   if (throttle > 0) return approach(speed, CRUISE_SPEED + (MAX_SPEED - CRUISE_SPEED) * throttle, dt, 2.5);
@@ -169,9 +183,17 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
 
   const idleBefore = whale.idleTime;
   whale.idleTime = controls.turn || controls.climb || controls.throttle || controls.dash ? 0 : idleBefore + dt;
-  const speed = Math.max(MIN_SPEED, nextSpeed(whale.speed, whale.dash, controls, idleBefore, dt));
+  const speed = Math.max(MIN_SPEED, nextSpeed(whale, controls, idleBefore, dt));
+  // 跳ねている間は速くならないので打たない。押したまま着水すると、その時の速さに見合う強さで打つ
+  const beat = {
+    held: (controls.dash ?? 0) > 0 && !whale.leap,
+    shortfall: (DASH_SPEED - whale.speed) / (DASH_SPEED - CRUISE_SPEED),
+    tempo: whale.tempo,
+    length: whale.bodyLength,
+  };
   whale.dash = approach(whale.dash, (controls.dash ?? 0) > 0 ? 1 : 0, dt, (controls.dash ?? 0) > 0 ? DASH_RISE : DASH_FALL);
   if (whale.leap) {
+    stepTailBeat(whale, { ...beat, usual: 1.2 }, dt);
     stepLeap(whale, whale.leap, controls, dt, floor);
     return;
   }
@@ -237,7 +259,7 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
   whale.verticalSpeed = vertical;
   whale.speed = speed;
   whale.roll = approach(whale.roll, clamp(whale.yawRate * 0.8, -0.6, 0.6), dt, 0.5);
-  whale.swimPhase += (0.8 + 1.4 * Math.min(1, speedRatio(speed)) + 1.8 * whale.dash) * dt;
+  stepTailBeat(whale, { ...beat, usual: 0.8 + 1.4 * Math.min(1, speedRatio(speed)) + 1.8 * whale.dash }, dt);
   limitTarget(whale);
   if (beforeY < 0 && whale.position.y >= 0 && vertical >= BREACH_VERTICAL && pitch > 0.2 && ground < 0) launch(whale, controls, floor);
 }
@@ -293,7 +315,6 @@ function stepLeap(
   whale.verticalSpeed = leap.y;
   whale.roll = approach(whale.roll, leapRoll(leap.y, leap.launch), dt, 0.3);
   whale.yawRate = 0;
-  whale.swimPhase += 1.2 * dt;
 
   const ground = floor(whale.position.x, whale.position.z);
   const swimAway = controls.climb > 0 && leap.y < SWIM_AWAY_SPEED;

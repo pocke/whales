@@ -2,6 +2,7 @@ import type { Individual } from '../whale/individual';
 import type { SpeciesId } from '../whale/species';
 import { CLOUD_TOP } from './clouds';
 import { MIN_SPEED, type FloorHeight } from './flight';
+import { stepTailBeat } from './kick';
 import { approach, clamp, smoothstep } from './math';
 import { hurrySkip, skipHours, stepClock, type Clock } from './time';
 import { rebase, stepSkies, type World } from './world';
@@ -112,7 +113,8 @@ export function restWorld(
   whale.speed = approach(whale.speed, speed, dt, blocked ? 0.3 : 1.5);
   whale.position.x += Math.cos(whale.yaw) * whale.speed * dt;
   whale.position.z += Math.sin(whale.yaw) * whale.speed * dt;
-  whale.swimPhase += 2 * restingPose(species, 0, 0).swimStrength * dt;
+  const usual = 2 * restingPose(species, 0, 0).swimStrength;
+  stepTailBeat(whale, { held: false, shortfall: 0, tempo: whale.tempo, length, usual }, dt);
   world.time += dt;
   const { hour, skip } = world.clock;
   stepClock(world.clock, dt);
