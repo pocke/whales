@@ -16,14 +16,21 @@ export const MAX_HOURS = 24;
 export const MORNING = 6;
 export const EVENING = 17.5;
 
+export interface Sleeper {
+  /** 定位置の番号。0 は定位置が無い */
+  slot: number;
+  /** 眠る姿勢の割合 (0〜1)。定位置に着いてから上がる */
+  rest: number;
+}
+
 export interface Sleep {
   phase: 'awake' | 'sleeping' | 'waking';
   /** 眠る姿勢の割合 (0〜1) */
   settled: number;
   /** 眠りに入ってからの秒数 */
   time: number;
-  /** 一緒に眠る仲間と、その定位置の番号。眠り始めの最初のフレームで決める */
-  company: Map<Individual, number> | null;
+  /** 一緒に眠る仲間。眠り始めの最初のフレームで決める */
+  company: Map<Individual, Sleeper> | null;
 }
 
 export const createSleep = (): Sleep => ({ phase: 'awake', settled: 0, time: 0, company: null });
@@ -133,14 +140,14 @@ export interface RestingPose {
 const SLOTS: Partial<Record<SpeciesId, [forward: number, right: number, up: number][]>> = {
   sperm: [
     [0.7, 1.1, 0.25],
-    [-0.5, -1.3, -0.15],
+    [-0.3, -1.35, -0.15],
     [1.4, -0.6, -0.3],
-    [-1.3, 0.8, 0.1],
+    [-1.3, 1.3, 0.1],
   ],
   orca: [
-    [0, 0.9, 0],
-    [0, -0.9, 0],
-    [0, 1.8, 0],
+    [-0.55, 1.15, -0.5],
+    [1.1, -0.8, 0.25],
+    [-1.35, -0.55, 0.6],
   ],
 };
 

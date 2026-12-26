@@ -189,13 +189,13 @@ describe('restingPose', () => {
     expect(Math.abs(pose('blue').pitch) + Math.abs(pose('blue').roll)).toBeLessThan(0.2);
   });
 
-  it('gathers sperm whales as pillars and orcas abreast', () => {
+  it('gathers sperm whales as pillars and orcas as a loose group', () => {
     for (let slot = 1; slot <= COMPANIONS.sperm; slot++) {
       expect(pose('sperm', slot).pitch).toBeCloseTo(Math.PI / 2, 1);
     }
-    const sides = Array.from({ length: COMPANIONS.orca }, (_, i) => pose('orca', i + 1));
-    expect(new Set(sides.map((p) => p.right)).size).toBe(COMPANIONS.orca);
-    expect(sides.every((p) => Math.abs(p.forward) < 0.2 && Math.abs(p.right) > 0.5)).toBe(true);
+    const others = Array.from({ length: COMPANIONS.orca }, (_, i) => pose('orca', i + 1));
+    expect(new Set([0, ...others.map((p) => p.forward)]).size).toBe(COMPANIONS.orca + 1);
+    expect(new Set([0, ...others.map((p) => p.right)]).size).toBe(COMPANIONS.orca + 1);
   });
 
   it('rises and falls slightly, as if breathing', () => {

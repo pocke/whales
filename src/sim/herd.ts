@@ -1,6 +1,7 @@
 import { calfOf, individualOf, type Individual } from '../whale/individual';
 import { DEFAULT_SPECIES, SPECIES, SPECIES_IDS, type SpeciesId } from '../whale/species';
 import { bodyPitch, CEILING, CRUISE_SPEED, type FloorHeight, type Vec3 } from './flight';
+import { stepDepart, type DepartBehavior } from './herdDepart';
 import { leapDue, mayLeap, stepLeap, type LeapBehavior } from './herdLeap';
 import type { World } from './world';
 import { createTrail, ECHO_DELAY, MATCH_SECONDS, recall, slotPosition, stepCompany, type Company, type Trail } from './company';
@@ -33,6 +34,8 @@ const HURRY_CLIMB = 12;
 const CALF_CHANCE = 0.3;
 /** この秒数クジラが近くに来なければ、群れを 1 つ会いに向かわせる */
 const LONELY_SECONDS = 70;
+/** 眠る仲間の枠を空けるときに、これより遠い群れを消せる (m) */
+const SLEEP_RETIRE_DISTANCE = 500;
 
 interface Motion {
   /** m/s */
@@ -65,7 +68,10 @@ export type Behavior =
   | { kind: 'swim' }
   /** side は母親の右 (1) か左 (-1)。until に playing が切り替わる */
   | { kind: 'calf'; mother: Npc; side: 1 | -1; playing: boolean; until: number }
-  | LeapBehavior;
+  | LeapBehavior
+  /** プレイヤーと眠る間。動きは sleepCompany が決める */
+  | { kind: 'sleeper' }
+  | DepartBehavior;
 
 /** プレイヤー以外の 1 頭。position は原点の移動に影響されないワールド座標 */
 export interface Npc {
@@ -120,6 +126,8 @@ export interface Pod {
   near: number;
   /** プレイヤーが隊形に加わっているあいだだけある */
   company?: Company;
+  /** 眠りから覚めて離れていく群れ。プレイヤーの隊形に入れない */
+  aloof?: boolean;
   whales: Npc[];
 }
 
@@ -210,6 +218,19 @@ function isInView({ view }: Surroundings, x: number, y: number, z: number) {
   return ox * view.dx + oy * view.dy + oz * view.dz > VIEW_COS * Math.hypot(ox, oy, oz);
 }
 
+export const cruiseOf = (species: SpeciesId) => MOTION[species].speed;
+
+/** 中心が p で半径 radius の球が、視界の円錐にまったく掛からないか */
+export function isHidden({ view }: Surroundings, p: Vec3, radius: number): boolean {
+  const ox = p.x - view.x;
+  const oy = p.y - view.y;
+  const oz = p.z - view.z;
+  const distance = Math.hypot(ox, oy, oz);
+  if (distance <= radius) return false;
+  const angle = Math.acos(clamp((ox * view.dx + oy * view.dy + oz * view.dz) / distance, -1, 1));
+  return angle - Math.asin(radius / distance) > Math.acos(VIEW_COS);
+}
+
 const lowestAt = (floor: FloorHeight, x: number, z: number, length: number) => floor(x, z) + floorClearance(length);
 
 /** 前後に互い違いに並べた定位置。どの 2 つも体長の 1.6 倍以上離れる */
@@ -231,8 +252,8 @@ function chooseSize(random: () => number, [min, max]: [number, number], room: nu
   return Math.min(size, room);
 }
 
-const countOf = (herd: Herd, kind: Behavior['kind'] = 'swim') =>
-  herd.pods.reduce((sum, pod) => sum + pod.whales.filter((w) => w.behavior.kind === kind).length, 0);
+const countOf = (herd: Herd, kind?: 'calf') =>
+  herd.pods.reduce((sum, pod) => sum + pod.whales.filter((w) => (w.behavior.kind === 'calf') === (kind === 'calf')).length, 0);
 
 interface Place {
   x: number;
@@ -265,6 +286,79 @@ function choosePlace(herd: Herd, around: Surroundings, speed: number, kind: Arri
 
 type Arrival = 'initial' | 'passing' | 'visitor';
 
+function createNpc(
+  herd: Herd,
+  individual: Individual,
+  position: Vec3,
+  yaw: number,
+  { slot = { x: 0, y: 0, z: 0 }, behavior = { kind: 'swim' } as Behavior, opacity = 1 } = {},
+): Npc {
+  const { random } = herd;
+  return {
+    id: herd.nextId++,
+    individual,
+    behavior,
+    position,
+    yaw,
+    pitch: 0,
+    roll: 0,
+    yawRate: 0,
+    speed: MOTION[individual.species].speed,
+    drift: { x: 0, y: 0, z: 0 },
+    evade: { x: 0, y: 0, z: 0 },
+    climb: 0,
+    slot,
+    swimPhase: random() * 2 * Math.PI,
+    swimStrength: 1,
+    opacity,
+    nextSpout: herd.time + spoutInterval(random) * random(),
+    lastSpout: 0,
+    answering: false,
+  };
+}
+
+/** npc だけの群れを足す。群れの中心は npc に重ねる */
+export function addPod(herd: Herd, npc: Npc): Pod {
+  const { position, yaw, speed } = npc;
+  const pod: Pod = {
+    species: npc.individual.species,
+    position: { ...position },
+    yaw,
+    course: yaw,
+    altitude: position.y,
+    offset: 0,
+    phase: herd.random() * 2 * Math.PI,
+    radius: 0,
+    leaving: false,
+    visiting: false,
+    drawnUntil: 0,
+    velocity: { x: Math.cos(yaw) * speed, z: Math.sin(yaw) * speed },
+    near: 0,
+    company: undefined,
+    whales: [npc],
+  };
+  herd.pods.push(pod);
+  return pod;
+}
+
+export const createPod = (herd: Herd, individual: Individual, position: Vec3, yaw: number): Pod =>
+  addPod(herd, createNpc(herd, individual, { ...position }, yaw));
+
+/** 大人をもう 1 頭足せるか。空きが無ければ、視界の外の遠い群れを 1 つ消して空ける */
+export function freeSlot(herd: Herd, around: Surroundings): boolean {
+  if (countOf(herd) < MAX_WHALES) return true;
+  let retired = -1;
+  let best = SLEEP_RETIRE_DISTANCE;
+  herd.pods.forEach((pod, i) => {
+    const distance = horizontalDistance(pod, around);
+    if (distance <= best || pod.company) return;
+    if (pod.whales.every((w) => isHidden(around, w.position, w.individual.length))) [retired, best] = [i, distance];
+  });
+  if (retired < 0) return false;
+  herd.pods.splice(retired, 1);
+  return countOf(herd) < MAX_WHALES;
+}
+
 function spawn(herd: Herd, around: Surroundings, floor: FloorHeight, kind: Arrival): void {
   const initial = kind === 'initial';
   const { random } = herd;
@@ -292,27 +386,8 @@ function spawn(herd: Herd, around: Surroundings, floor: FloorHeight, kind: Arriv
 
   const cos = Math.cos(course);
   const sin = Math.sin(course);
-  const create = (individual: Individual, slot: Vec3, position: Vec3, behavior: Behavior): Npc => ({
-    id: herd.nextId++,
-    individual,
-    behavior,
-    position,
-    yaw: course,
-    pitch: 0,
-    roll: 0,
-    yawRate: 0,
-    speed: motion.speed,
-    drift: { x: 0, y: 0, z: 0 },
-    evade: { x: 0, y: 0, z: 0 },
-    climb: 0,
-    slot,
-    swimPhase: random() * 2 * Math.PI,
-    swimStrength: 1,
-    opacity: initial ? 1 : 0,
-    nextSpout: herd.time + spoutInterval(random) * random(),
-    lastSpout: 0,
-    answering: false,
-  });
+  const create = (individual: Individual, slot: Vec3, position: Vec3, behavior: Behavior) =>
+    createNpc(herd, individual, position, course, { slot, behavior, opacity: initial ? 1 : 0 });
   const whales = slots.map((slot) =>
     create(
       individualOf(species, Math.floor(random() * 2 ** 31)),
@@ -775,6 +850,15 @@ const STEER: Record<Behavior['kind'], Steer> = {
   swim,
   calf: follow,
   leap: (_herd, _pod, npc, _around, dt) => stepLeap(npc, dt),
+  sleeper: () => {},
+  depart: (_herd, pod, npc, around, dt, floor) => {
+    const { position, individual } = npc;
+    if (stepDepart(npc, MOTION[pod.species].speed, floor, floorClearance(individual.length), dt)) npc.behavior = { kind: 'swim' };
+    Object.assign(pod.position, position);
+    pod.yaw = pod.course = npc.yaw;
+    pod.altitude = position.y;
+    pod.offset = position.y - around.player.y;
+  },
 };
 
 /** 重なった分だけ押し戻す。床や天井の際では上下に押しても戻されるので、水平に押す */
@@ -796,7 +880,11 @@ function push(
   let oz = position.z - z;
   const distance = Math.hypot(ox, oy, oz);
   if (distance >= gap) return;
-  const lowest = diving ? -Infinity : lowestAt(floor, position.x, position.z, npc.individual.length);
+  // 海の中で眠っていた仲間は床の高さより下にいる。床へ持ち上げると跳ね上がる
+  const sunk = npc.behavior.kind === 'sleeper' || npc.behavior.kind === 'depart';
+  const lowest = diving
+    ? -Infinity
+    : Math.min(lowestAt(floor, position.x, position.z, npc.individual.length), sunk ? position.y : Infinity);
   if ((oy < 0 && position.y - lowest < 1) || (oy > 0 && position.y > CEILING - 2)) oy = 0;
   // 上下へは少しずつ押す。大きく押すと、真下や真上へ跳ねて見える
   else if (ox !== 0 || oz !== 0) oy *= 0.3;
