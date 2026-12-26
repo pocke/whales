@@ -17,10 +17,10 @@ describe('createCellRing', () => {
       for (const { i, j } of cells) ring.receive(i, j, 1);
       asked.push(...keys(cells));
     }
-    // 中心から 150m 以内にある升目は、3×3 の 9 個と、その外の辺の 4 個
-    expect(asked).toHaveLength(13);
-    expect(new Set(asked).size).toBe(13);
-    expect([...ring.cells()]).toHaveLength(13);
+    // 中心の升目のどこからでも 150m 以内に入りうる升目は、5×5
+    expect(asked).toHaveLength(25);
+    expect(new Set(asked).size).toBe(25);
+    expect([...ring.cells()]).toHaveLength(25);
   });
 
   it('forgets cells left far behind', () => {
@@ -30,5 +30,14 @@ describe('createCellRing', () => {
     ring.want(10_050, 50);
     expect([...ring.cells()]).toEqual([]);
     expect(ring.version).toBeGreaterThan(version);
+  });
+});
+
+describe('createCellRing near a corner', () => {
+  it('asks for every cell that reaches into the radius', () => {
+    const ring = createCellRing<number>(100, 150, 100);
+    // (99, 99) から升目 '2,1' の手前の角までは 101 m
+    expect(keys(ring.want(99, 99))).toContain('2,1');
+    expect(keys(createCellRing<number>(100, 150, 100).want(-1, -1))).toContain('1,0');
   });
 });

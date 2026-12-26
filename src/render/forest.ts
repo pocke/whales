@@ -1,12 +1,13 @@
 import * as THREE from 'three';
-import { CANOPY_SIZE, CANOPY_TEXEL } from '../sim/canopy';
-import { GRASS_STRIDE, TREE_CELL, TREE_KINDS, TREE_STRIDE } from '../sim/forest';
+import { GRASS_STRIDE, TREE_KINDS, TREE_STRIDE } from '../sim/forest';
+import { createRefresh } from '../sim/refresh';
 import type { World } from '../sim/world';
 import type { CurrentQuality } from '../settings/quality';
 import { farShape, grassShape, treeShape } from './forestShapes';
 import { forestSource, GRASS_RADIUS } from './forestSource';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
+import { warmUpSamples } from './splashGeometry';
 import { styleDefines, type StyleId } from './style';
 import type { TerrainSource } from './terrainSource';
 
@@ -17,13 +18,8 @@ const NEAR_END = 400;
 const THIN = [500, 1300, 1450, 1750] as const;
 /** これだけカメラが動いたら、並べ直す。並べる範囲はこの分だけ広く取る */
 const REFILL = 40;
-/** 升目が届き続ける間に並べ直す間隔 (秒) */
-const ARRIVAL_WAIT = 0.25;
-const CANOPY_STEP = 128;
-/** 影の地図の一辺の半分 */
-const CANOPY_REACH = (CANOPY_SIZE * CANOPY_TEXEL) / 2;
-const NEAR_CAPACITY = 2600;
-const FAR_CAPACITY = 20_000;
+const NEAR_CAPACITY = 3000;
+const FAR_CAPACITY = 28_000;
 const GRASS_CAPACITY = 18_000;
 /** 木や草が避けるクジラの数。もう 1 つはカメラ */
 const BODIES = 8;
@@ -41,7 +37,7 @@ uniform vec4 bodies[${BODIES + 1}];
 uniform float forestTime, density;
 in vec3 puff;
 out vec3 vWorld, vColor, vNormal, vBase, vPuff, vObject;
-out float vUp, vSwap, vLeaf;
+out float vUp, vSwap;
 /** 塊ごとの乱数の種。カメラと一緒に模様が滑らないように、塊の位置から決める */
 out float vSeed;
 
@@ -58,8 +54,11 @@ vec3 dodge(vec3 base, float height) {
     float room = max(bodies[i].y - radius * .4 - base.y, height * .2);
     if (near <= 0. || room >= height) continue;
     scale = min(scale, mix(1., room / height, near));
-    lean += away / max(apart, .1) * near * (height - room) * .5;
+    // 真上を通るときに倒れる向きが反対へ跳ばないように、半径の内側では弱める
+    lean += away / max(apart, radius) * near * (height - room) * .5;
   }
+  // 何頭も重なっても、梢が伸びて見えるほどは倒さない
+  lean *= min(1., height * .5 / max(length(lean), 1e-3));
   return vec3(lean.x, scale, lean.y);
 }
 
@@ -85,7 +84,7 @@ void main() {
 #else
   float shown = step(dist, ${NEAR_END}.) * grown;
 #endif
-  float height = iPlace.w * (.3 + .7 * grown);
+  float height = iPlace.w * (.3 + .7 * grown) * smoothstep(0., .3, grown);
   vec3 bent = dodge(base, height);
   // 減らした分は、残る木を太らせて覆う
   float wide = 1. + smoothstep(${THIN[0]}., ${THIN[1]}., dist);
@@ -119,7 +118,6 @@ void main() {
   vWorld = base + local * step(.001, shown);
   vPuff = puff;
   if (puff.z > 0.) {
-    // 円板の頂点を、カメラの右と上へ広げる
     vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
     vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
     vWorld += (right * puff.x + up * puff.y) * puff.z * height * wide * mix(bent.y, 1., .4) * step(.001, shown);
@@ -128,7 +126,6 @@ void main() {
   vBase = base + vec3(0., height * .5, 0.);
   vNormal = n;
   vSwap = swap;
-  vLeaf = leaf;
   vec3 color = colors[KIND_OF_INSTANCE] * (.8 + .45 * fract(iForm.x * 13.7));
   // 同じ種類でも、黄色みの違いを付ける
   color *= mix(vec3(1.), vec3(1.25, 1.08, .7), smoothstep(.6, 1., fract(iForm.x * 5.3)));
@@ -147,6 +144,21 @@ ${PARS}
 uniform vec3 colors[4];
 /** xy: 地面の法線の x と z, z: 森の濃さ */
 in vec3 iGround;
+
+/** 草はクジラが降りられる高さより低いので、触れるのでなく、真下の風で寝かせる */
+vec2 downwash(vec3 base) {
+  vec2 push = vec2(0.);
+  for (int i = 0; i < ${BODIES}; i++) {
+    float radius = bodies[i].w;
+    if (radius <= 0.) continue;
+    vec2 away = base.xz - bodies[i].xz;
+    float apart = length(away);
+    float force = (1. - smoothstep(radius, radius * 2.5 + 10., apart)) * (1. - smoothstep(14., 40., bodies[i].y - base.y));
+    push += away / max(apart, 1.) * force;
+  }
+  return push / max(1., length(push));
+}
+
 void main() {
   vec3 base = iPlace.xyz;
   float dist = distance(base, cameraPosition);
@@ -160,12 +172,14 @@ void main() {
   local *= vec3(height, height * bent.y, height);
   // 風は、株ごとにずれて波のように渡る
   float gust = sin(forestTime * 2.1 - base.x * .11 - base.z * .07) * .6 + sin(forestTime * 4.3 + iForm.x * 30.) * .25;
-  local.xz += (vec2(.22, .15) * gust * height + bent.xz) * vUp * vUp;
+  vec2 wind = downwash(base);
+  float flutter = 1. + .25 * sin(forestTime * 11. + iForm.x * 40.);
+  local.y *= 1. - .5 * length(wind);
+  local.xz += (vec2(.22, .15) * gust * height + wind * flutter * height + bent.xz) * vUp * vUp;
   vWorld = base + local;
   vBase = base;
   vNormal = vec3(iGround.x, sqrt(max(0., 1. - dot(iGround.xy, iGround.xy))), iGround.y);
   vSwap = 0.;
-  vLeaf = 0.;
   vPuff = vec3(0.);
   vObject = vec3(0.);
   vSeed = 0.;
@@ -182,7 +196,7 @@ uniform float seaDarkness;
 uniform sampler2D canopyMap;
 uniform vec3 canopyFrame;
 in vec3 vWorld, vColor, vNormal, vBase, vPuff, vObject;
-in float vUp, vSwap, vLeaf, vSeed;
+in float vUp, vSwap, vSeed;
 out vec4 outColor;
 void main() {
   #include <logdepthbuf_fragment>
@@ -259,7 +273,7 @@ void main() {
 #elif STYLE == 2
   float bleed = noise3(vWorld * .23);
   color = mix(color, lin(vec3(.80, .60, .25)), smoothstep(.55, .8, bleed) * .6);
-  color = mix(color, lin(vec3(.18, .28, .62)), smoothstep(.45, .2, bleed) * .55);
+  color = mix(color, lin(vec3(.18, .28, .62)), (1. - smoothstep(.2, .45, bleed)) * .55);
   l = smoothstep(.1, .3, l + (noise3(vWorld * .9) - .5) * .7) * .8;
 #ifndef GRASS
   // 欠けた縁の内側に絵の具が溜まる
@@ -301,7 +315,7 @@ void main() {
   if (echoAim.w > 0.) outColor.rgb += ECHO_COLOR * echoBand(vWorld) * .4;
 }`;
 
-/** 地面の森の色。terrain.ts の草地と森の色の間で、遠い木を寄せる先 */
+/** 遠い木を寄せる先。地面の草地と森の間の色を、画風ごとに目で合わせた値 */
 const GROUND: Record<StyleId, THREE.Color> = {
   pictureBook: new THREE.Color(0x6e9f4c),
   lowPoly: new THREE.Color(0x3d9a3e),
@@ -309,7 +323,7 @@ const GROUND: Record<StyleId, THREE.Color> = {
   realistic: new THREE.Color().setRGB(0.035, 0.056, 0.02),
 };
 
-/** 草の色。terrain.ts の草地と森の色 (線形) */
+/** 地面に馴染む草の色。草地の所と森の所 */
 const GRASS_COLORS: Record<StyleId, [THREE.Color, THREE.Color]> = {
   pictureBook: [new THREE.Color().setRGB(0.66, 0.76, 0.27, THREE.SRGBColorSpace), new THREE.Color().setRGB(0.2, 0.54, 0.36, THREE.SRGBColorSpace)],
   lowPoly: [new THREE.Color().setRGB(0.5, 0.78, 0.18, THREE.SRGBColorSpace), new THREE.Color().setRGB(0.04, 0.52, 0.36, THREE.SRGBColorSpace)],
@@ -325,8 +339,6 @@ const PALETTES: Record<StyleId, number[]> = {
   realistic: [0x1a3020, 0x30431f, 0x424e28, 0x243c28],
 };
 
-/** 樹冠の半径の、木の高さに対する割合。TREE_KINDS の順 */
-const CROWN = [0.22, 0.36, 0.6, 0.3];
 
 function instanced(shape: THREE.BufferGeometry, capacity: number, grounded = false) {
   const geometry = new THREE.InstancedBufferGeometry();
@@ -366,19 +378,12 @@ export interface Body {
   length: number;
 }
 
-/** 中身か見る所が変わって、作り直す時かを覚えておく */
-function createRefresh(step: number) {
-  let done = { version: -1, x: Infinity, y: 0, z: Infinity, ox: 0, oz: 0, detail: 1, now: -Infinity };
-  return {
-    stale: (version: number) => version !== done.version,
-    due(version: number, at: Omit<typeof done, 'version'>) {
-      const moved =
-        Math.hypot(at.x - done.x, at.y - done.y, at.z - done.z) > step || at.ox !== done.ox || at.oz !== done.oz || at.detail !== done.detail;
-      if (!moved && (version === done.version || at.now - done.now < ARRIVAL_WAIT)) return false;
-      done = { ...at, version };
-      return true;
-    },
-  };
+/** 頂点シェーダーの keep と同じ式で、描かれる木かを見る。並べ直すまでに近づく分は、近いとみなす */
+function shown(rank: number, dist: number, detail: number) {
+  const d = Math.max(0, dist - REFILL);
+  const { smoothstep } = THREE.MathUtils;
+  const keep = (1 - 0.75 * smoothstep(d, THIN[0], THIN[1])) * (1 - smoothstep(d, THIN[2], THIN[3])) * detail;
+  return keep * 1.1 > rank;
 }
 
 export function createForest(lighting: Lighting, style: StyleId, terrain: TerrainSource, quality: CurrentQuality) {
@@ -423,33 +428,22 @@ export function createForest(lighting: Lighting, style: StyleId, terrain: Terrai
 
   const trees = createRefresh(REFILL);
   const tufts = createRefresh(REFILL);
-  // 影の地図は広いので、並べ直しより間を空けて描き直す
-  const shades = createRefresh(CANOPY_STEP);
-
-  /** 升目の 1 本目の木が reach より遠ければ、升目ごと飛ばせる */
-  function* nearCells(x: number, z: number, reach: number) {
-    for (const data of source.rings.trees.cells()) {
-      if (data.length && Math.hypot(data[0]! - x, data[1]! - z) <= reach + TREE_CELL * 1.5) yield data;
-    }
-  }
+  let placed = { x: 0, z: 0 };
 
   function fillTrees(x: number, y: number, z: number, origin: World['origin'], detail: number) {
     const low = style === 'lowPoly' ? 3 : 2;
     for (const batch of [...near, far]) batch.clear();
-    for (const data of nearCells(x, z, THIN[3] + REFILL)) {
+    // 近い升目から詰めるので、入りきらないときに落ちるのは遠い木になる
+    for (const data of source.nearCells(x, z, THIN[3] + REFILL)) {
       for (let at = 0; at < data.length; at += TREE_STRIDE) {
         const tx = data[at]!;
         const tz = data[at + 1]!;
-        const flat = Math.hypot(tx - x, tz - z);
-        if (flat > THIN[3] + REFILL) continue;
         const ground = data[at + low]!;
-        const dist = Math.hypot(flat, ground - y);
+        const dist = Math.hypot(tx - x, ground - y, tz - z);
         const [height, kind, tint, rank] = [data[at + 4]!, data[at + 5]!, data[at + 6]!, data[at + 7]!];
+        if (!shown(rank, dist, detail)) continue;
         if (dist < NEAR_END + REFILL) near[kind]!.add(tx - origin.x, ground, tz - origin.z, height, tint, rank);
-        const thinned = rank > 0.25 && dist > THIN[1] + REFILL;
-        if (dist > NEAR_START - REFILL && !thinned && rank <= detail * 1.1) {
-          far.add(tx - origin.x, ground, tz - origin.z, height, tint, kind + Math.min(rank, 0.999));
-        }
+        if (dist > NEAR_START - REFILL) far.add(tx - origin.x, ground, tz - origin.z, height, tint, kind + Math.min(rank, 0.999));
       }
     }
     for (const batch of [...near, far]) batch.flush();
@@ -469,38 +463,19 @@ export function createForest(lighting: Lighting, style: StyleId, terrain: Terrai
     grass.flush();
   }
 
-  function fillCanopy(x: number, z: number, origin: World['origin']) {
-    source.clearCanopy(x, z);
-    for (const data of nearCells(x, z, CANOPY_REACH)) {
-      for (let at = 0; at < data.length; at += TREE_STRIDE) {
-        if (Math.abs(data[at]! - x) > CANOPY_REACH || Math.abs(data[at + 1]! - z) > CANOPY_REACH) continue;
-        source.addCanopy(data[at]!, data[at + 1]!, data[at + 4]! * CROWN[data[at + 5]!]!);
-      }
-    }
-    source.flushCanopy(origin);
-  }
-
   return {
     object,
-    warmUpTargets() {
-      return object.children.map((child) => {
-        const mesh = child as THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
-        const geometry = mesh.geometry.clone();
-        geometry.instanceCount = 1;
-        const target = new THREE.Mesh(geometry, mesh.material);
-        target.frustumCulled = false;
-        return target;
-      });
-    },
+    warmUpTargets: () => warmUpSamples(object.children as THREE.Mesh[]),
     update(world: World, camera: THREE.Camera, whales: readonly Body[]) {
-      // 海に潜ると、陸は見えない
-      object.visible = camera.position.y > -3;
-      if (!object.visible) return;
       const { origin } = world;
       const x = camera.position.x + origin.x;
       const z = camera.position.z + origin.z;
       const y = camera.position.y;
+      // 潜っている間も読み込んで、浮上した岸に後から木が生えないようにする
       source.stream(x, z);
+      // 海に潜ると、陸は見えない
+      object.visible = y > -3;
+      if (!object.visible) return;
       uniforms.forestTime.value = world.time % 1000;
       const { detail } = quality();
       uniforms.density.value = detail;
@@ -512,14 +487,17 @@ export function createForest(lighting: Lighting, style: StyleId, terrain: Terrai
         else bodies[i]!.w = 0;
       }
       bodies[BODIES]!.set(camera.position.x, camera.position.y, camera.position.z, 6);
-      const now = performance.now() / 1000;
-      const at = { x, y, z, ox: origin.x, oz: origin.z, detail, now };
-      // 1 フレームに並べ直すのは 1 つだけにして、止まって見えないようにする
-      if (trees.due(source.rings.trees.version, at)) fillTrees(x, y, z, origin, detail);
-      else if (tufts.due(source.rings.grass.version, at)) fillGrass(x, z, origin, detail);
-      else if (shades.due(source.rings.trees.version, { ...at, y: 0 })) fillCanopy(x, z, origin);
-      // 止まった絵でも、届いた升目を並べ終えるまで描き直す
-      if (trees.stale(source.rings.trees.version) || tufts.stale(source.rings.grass.version)) terrain.onChange();
+      const at = { x, y, z, detail, now: performance.now() / 1000 };
+      // 並べた位置は原点からの相対なので、原点が移ったフレームで全部並べ直す
+      const rebased = origin.x !== placed.x || origin.z !== placed.z;
+      placed = { ...origin };
+      // ふだんは 1 フレームに 1 つだけ並べ直して、止まって見えないようにする
+      const fillsTrees = trees.due(source.rings.trees.version, at, rebased);
+      if (fillsTrees) fillTrees(x, y, z, origin, detail);
+      if ((!fillsTrees || rebased) && tufts.due(source.rings.grass.version, at, rebased)) fillGrass(x, z, origin, detail);
+      source.shade(at, origin);
+      // 止まった絵でも、届いた升目を並べ終えるまで描き直す。呼び出し元は描いた直後に要求を消すので、その後で頼む
+      if (trees.stale(source.rings.trees.version) || tufts.stale(source.rings.grass.version)) queueMicrotask(() => terrain.onChange());
     },
   };
 }

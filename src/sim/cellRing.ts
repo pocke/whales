@@ -3,11 +3,12 @@ export function createCellRing<T>(size: number, radius: number, limit: number) {
   const known = new Map<string, { i: number; j: number; value: T }>();
   const waiting = new Set<string>();
   // 中心の升目からの並び。近い順
-  const reach = Math.ceil(radius / size);
+  const reach = Math.ceil(radius / size) + 1;
   const offsets: [number, number][] = [];
   for (let di = -reach; di <= reach; di++) {
     for (let dj = -reach; dj <= reach; dj++) {
-      if (Math.hypot(di, dj) * size <= radius + size / 2) offsets.push([di, dj]);
+      // 点は中心の升目のどこにでもあるので、升目どうしの一番近い所で測る
+      if (Math.hypot(Math.max(Math.abs(di) - 1, 0), Math.max(Math.abs(dj) - 1, 0)) * size <= radius) offsets.push([di, dj]);
     }
   }
   offsets.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));

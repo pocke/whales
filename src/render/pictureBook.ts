@@ -6,11 +6,11 @@ import { PLAYER_BODY } from '../sim/gesture';
 import type { Herd, Npc } from '../sim/herd';
 import type { World } from '../sim/world';
 import type { Individual } from '../whale/individual';
+import { SPECIES } from '../whale/species';
 import type { WhaleMeshes } from '../whale/loadMesh';
 import { createAbilityFx } from './abilityFx';
 import { createClouds } from './clouds';
 import { createForest, type Body } from './forest';
-import { SPECIES } from '../whale/species';
 import { createGouache } from './gouache';
 import { createRestingWhales } from './restingWhales';
 import { createSleep, type Sleep } from '../sim/sleep';
@@ -132,7 +132,11 @@ export function createPictureBook(
       underwater.update(state, camera);
       rings.draw(hidesPlayer() ? ringsWithoutPlayer(chorus.rings) : chorus.rings, herd.time, state.origin, camera.position);
       bodies.length = list.length;
-      list.forEach((whale, i) => (bodies[i] = { position: whale.position, length: SPECIES[whale.individual.species].length }));
+      list.forEach((whale, i) => {
+        const body = (bodies[i] ??= { position: whale.position, length: 0 });
+        body.position = whale.position;
+        body.length = SPECIES[whale.individual.species].length;
+      });
       forest.update(state, camera, bodies);
       sky.update(state, herd);
       clouds.update(state);
