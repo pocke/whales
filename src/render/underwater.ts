@@ -120,7 +120,7 @@ void main() {
   body = pow(body, vec3(2.2));
 #endif
   // 背は濃く、腹は明るい
-  vColor = mix(body * .45, body * 1.3 + .05, smoothstep(.15, -.2, position.y));
+  vColor = mix(body * .45, body * 1.3 + .05, 1. - smoothstep(-.2, .15, position.y));
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.);
   #include <logdepthbuf_vertex>
 }`;

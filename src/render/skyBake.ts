@@ -119,7 +119,7 @@ void main() {
   // 散乱だけでは日が沈むと真っ黒になるので、月明かりの空を足す
   color += mix(vec3(.030, .058, .125), vec3(.006, .013, .042), pow(up, .5)) * night;
   // 一回散乱では薄明の空が実際より暗いので、青みを足す
-  color += mix(vec3(.05, .065, .13), vec3(.018, .03, .085), up) * smoothstep(.2, -.02, elevation) * (1. - night);
+  color += mix(vec3(.05, .065, .13), vec3(.018, .03, .085), up) * (1. - smoothstep(-.02, .2, elevation)) * (1. - night);
   color += vec3(.10, .15, .30) * pow(max(0., dot(d, moonDir)), 40.) * .35 * night * smoothstep(-.05, .1, moonDir.y);
   outColor = vec4(cloudOver(color), 1);
 }`;
