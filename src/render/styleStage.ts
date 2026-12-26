@@ -134,8 +134,8 @@ export function createStyleStage(options: StageOptions) {
       onChange();
     },
     /** 切り替えの間のクジラの操作。null ならプレイヤーの操作を使う */
-    drive(world: World, dt: number): Controls | null {
-      return driveWhale(rift, world.whale, world.origin, dt);
+    drive(world: World, dashHeld: number): Controls | null {
+      return driveWhale(rift, world.whale, world.origin, dashHeld);
     },
     /** 静止画でも、画がまとまるまでに描く回数 */
     get settleFrames() {

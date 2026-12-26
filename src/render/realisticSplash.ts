@@ -15,10 +15,12 @@ import { waveHeight } from '../sim/terrainWaves';
 import { WET_BODIES, type Splash, type WaterFx } from '../sim/waterFx';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
+import { PASS_PARS, passOf } from './passageGlsl';
 import { RIFT_CLIP_PARS } from './riftClip';
 import { writeSeaSplash } from './seaSplash';
 import { instances, particleGeometry, ringGrid, show, warmUpSamples } from './splashGeometry';
 import { styleDefines, type StyleId } from './style';
+import { createWaterDome } from './waterDome';
 
 /** detail 1 のときの 1 回の着水の滴の数 */
 const DROPLETS = 4200;
@@ -179,7 +181,9 @@ in float particle;
 in vec4 iPlace; // xyz: 起きた場所, w: 経った秒数
 in vec4 iForm; // x: 体長, y: 強さ, z: 種類, w: 乱数の種
 in vec4 iShare; // x: 濃さ
+in vec4 iPass; // 体の通り抜け方
 in vec4 iShape; // x: 届く高さ, y: 根元の半径, z: 届くまでの秒, w: 体の向き
+${PASS_PARS}
 out vec3 vWorld, vSunLight;
 out vec2 vUv;
 out float vAlpha, vGlint;
@@ -206,15 +210,23 @@ void main() {
   } else {
     // 先頭から何個で打ち切っても役が同じ割合で残り、描く数を変えても粒の役が変わらないように、番号を黄金比で散らす
     float role = fract(particle * .618034);
+    vec4 pass = iPass;
+    float span = abs(pass.x);
+    // 出るときは、先の端から弾ける粒と、尾びれが跳ね上げる粒を分ける
+    float part = hash2(ivec2(i + 601, seed));
+    bool head = kind > .5 && part < .2, tail = kind > .5 && part > .9;
+    float u = head ? 0. : tail ? 1. : hash2(ivec2(i + 503, seed));
+    float girth = passGirth(pass, u);
     if (role > .92) {
       // 水の中の泡
-      float sink = smoothstep(0., .45, age);
+      float since = max(age - u * span, 0.);
+      float sink = smoothstep(0., .45, since);
       float depth = size * (kind < .5 ? .42 : .16) * power * h2;
       vec2 around = vec2(cos(turn), sin(turn)) * spread * (.1 + .9 * h3 * h3) * (1. + .25 * age);
-      center.xz += forward * around.x + side * around.y * .7;
-      center.y = min(-depth * sink + (.6 + 2.2 * h4) * age, -.9) + sin(age * 5. + turn) * .08;
+      center.xz += forward * around.x + side * around.y * .7 + passAt(pass, u);
+      center.y = min(-depth * sink + (.6 + 2.2 * h4) * since, -.9) + sin(age * 5. + turn) * .08;
       radius = .025 + .11 * h5 * h5 * h5;
-      alpha = 1. - smoothstep(1.2 + 2. * h4, 2.6 + 2.6 * h4, age);
+      alpha = step(.001, since) * step(u * span, pass.w) * (1. - smoothstep(1.2 + 2. * h4, 2.6 + 2.6 * h4, since));
       vBubble = 1.;
     } else {
       // 同じ向きと勢いの滴をまとめて、筋のある王冠にする
@@ -222,22 +234,30 @@ void main() {
       float j1 = hash2(ivec2(int(jet) + 7, seed)), j2 = hash2(ivec2(int(jet) + 61, seed));
       turn = (jet + .5 + (h4 - .5) * 1.6) / 26. * 6.2832 + float(seed);
       bool column = role > .62 && role < .8 && kind < .5;
-      float delay = column ? rise * (.3 + .35 * h3) : rise * .35 * h3 * h3;
+      // 頭のまわりの水は、ひと固まりで弾ける
+      if (head) radius *= 1.7;
+      float delay = column ? span + rise * (.05 + .25 * h3) : u * span + rise * (head ? .05 : .2) * h3 * h3;
       float l = age - delay;
       float k = .55 + .7 * h2;
       float up = sqrt(19.6 * height * (column ? .3 + 1.2 * h2 : (.08 + .95 * j1) * (.35 + .65 * h2))) * 1.12;
       float out_ = spread / rise * (column ? .25 * h4 : (.35 + 1.5 * j2) * (.45 + .55 * h4) * (kind < .5 ? 1.35 : .7));
       if (role > .8) { up *= .45; out_ *= 1.8; }
+      if (kind > .5) {
+        up *= head ? 1.1 : sqrt(girth) * 1.15;
+        out_ *= head ? 2.4 : tail ? 1.8 : .5 + .5 * girth;
+      } else if (!column) {
+        out_ *= mix(1., .45 + .75 * u, passLong(pass));
+      }
       vec2 dir = vec2(cos(turn), sin(turn));
       vec2 flat_ = forward * dir.x * 1.3 + side * dir.y * .85;
       float t = max(l, 0.);
       float fade_ = exp(-k * t);
       float travel = (1. - fade_) / k;
-      float base_ = spread * (column ? .15 * h4 : .25 + .4 * h3);
-      center.xz += flat_ * (base_ + out_ * travel);
+      float base_ = column ? spread * .15 * h4 : kind < .5 ? spread * (.25 + .4 * h3) * mix(1., .45 + .75 * u, passLong(pass)) : size * GIRTH_RATIO * girth * (.8 + .4 * h3);
+      center.xz += flat_ * (base_ + out_ * travel) + (column ? vec2(0.) : passAt(pass, u));
       center.y += (up + 9.8 / k) * travel - 9.8 / k * t + .1;
       velocity = vec3(flat_.x * out_ * fade_, (up + 9.8 / k) * fade_ - 9.8 / k, flat_.y * out_ * fade_);
-      alpha = step(0., l) * (1. - smoothstep(1.6 + 1.2 * h4, 2.6 + 1.6 * h4, t / max(rise, .5))) * smoothstep(-.3, .3, center.y);
+      alpha = step(0., l) * step(delay, pass.w) * (1. - smoothstep(1.6 + 1.2 * h4, 2.6 + 1.6 * h4, t / max(rise, .5))) * smoothstep(-.3, .3, center.y);
       radius *= 1. - .35 * smoothstep(.5, 2.5, t);
     }
   }
@@ -384,16 +404,26 @@ ${SPRAY_PARS}
 /** x: 一周の中の位置、y: 根元 0 から先端 1、z: 0 は外の膜、1 は内の膜 */
 in vec3 grid;
 uniform float innerSheet;
-in vec4 iPlace, iForm, iShape, iShare;
+in vec4 iPlace, iForm, iShape, iShare, iPass;
+${PASS_PARS}
 out vec3 vWorld, vSunLight;
 out vec2 vGrid;
 out float vAge, vAlpha, vSeed;
 
 void main() {
-  float kind = iForm.z, seed = iForm.w;
+  float size = iForm.x, kind = iForm.z, seed = iForm.w;
   float height = iShape.x, spread = iShape.y, rise = iShape.z;
   float inner = grid.z;
-  float l = max(iPlace.w - inner * rise * .15, 0.);
+  vec4 pass = iPass;
+  float span = abs(pass.x);
+  bool leaving = kind > .5;
+  // 出るときの外の膜は胴の際に引き上げられる水、内の膜は先の端で弾ける王冠
+  bool skirt = leaving && inner < .5;
+  // 引き返した体では、そこで通り抜けが終わる
+  float end = min(span, pass.w);
+  float u = leaving && !skirt ? 0. : clamp(min(iPlace.w, pass.w) / max(span, .01), 0., 1.);
+  float grown = leaving || inner > .5 ? 1. : mix(1., .45 + .75 * u, passLong(pass));
+  float l = max(iPlace.w - (leaving ? 0. : inner * (span + rise * .15)), 0.);
   float v = grid.y;
   float a = grid.x * 6.2832;
   vec2 dir = vec2(cos(a), sin(a));
@@ -406,17 +436,31 @@ void main() {
   float base_ = spread * (inner > .5 ? .3 : .5) * (.55 + .9 * noise3(vec3(dir * 3.3, seed * 7.))) * (.8 + (kind < .5 ? 1. : .35) * out_);
   float flare = v * v * spread * (kind < .5 ? .45 : .12) * min(l / rise, 1.1) * (.6 + .7 * finger);
   float wobble = (noise3(vec3(dir * 4.5, v * 3. - l * 2. + seed)) - .5) * spread * .3 * v;
-  float radius = base_ + flare + wobble;
+  float radius = (base_ + flare + wobble) * grown;
+  float fade_ = 1. - smoothstep(.75, 1.5, l / rise);
+  float aged = l / rise;
+  if (skirt) {
+    float girth = passGirth(pass, u);
+    top = height * .6 * (.25 + finger * .6) * girth * smoothstep(0., .15, l) * (1. - smoothstep(end, end + .6, l));
+    radius = size * GIRTH_RATIO * girth * (1.05 + .25 * v + .8 * v * v) * (.85 + .25 * finger) + wobble * .4;
+    fade_ = step(.001, top) * (1. - smoothstep(end + .3, end + .6, l));
+    // 体が抜ける間は穴があかないまま、模様だけ流れ落ちる
+    aged = l / max(end, rise) * .35 + max(l - end, 0.) / rise;
+  } else if (leaving) {
+    radius *= .75;
+  }
   vec2 forward = vec2(cos(iShape.w), sin(iShape.w)), side = vec2(-forward.y, forward.x);
   vec2 flat_ = forward * dir.x * 1.35 + side * dir.y * (kind < .5 ? .85 : .6);
   float ground = .1;
-  vec3 world = iPlace.xyz + vec3(flat_.x * radius, ground + v * top, flat_.y * radius);
+  vec2 at = passAt(pass, u);
+  vec3 world = iPlace.xyz + vec3(flat_.x * radius + at.x, ground + v * top, flat_.y * radius + at.y);
   vWorld = world;
   vGrid = vec2(grid.x, v);
-  vAge = l / rise;
+  vAge = aged;
   vSeed = seed + inner * 3.7;
   // 頂点ごとに画面外へ飛ばすと、残る頂点との間に細長い三角形ができる。膜ごとまとめて消す
-  vAlpha = step(.001, l) * (1. - smoothstep(.75, 1.5, l / rise)) * iShare.x * (inner > .5 ? innerSheet : 1.);
+  if (!leaving && inner > .5) fade_ *= step(span, pass.w);
+  vAlpha = step(.001, l) * fade_ * iShare.x * (inner > .5 ? innerSheet : 1.);
   vSunLight = spraySun(world);
   gl_Position = vAlpha > 0. ? projectionMatrix * viewMatrix * vec4(world, 1.) : vec4(2., 2., 2., 1.);
   #include <logdepthbuf_vertex>
@@ -488,7 +532,7 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
   const puffs = instances(puffGeometry, ['iPlace', 'iLook', 'iShade', 'iMotion'], MAX_PUFFS);
   const written = new Float32Array(MAX_PUFFS * PUFF_STRIDE);
 
-  const names = ['iPlace', 'iForm', 'iShape', 'iShare'];
+  const names = ['iPlace', 'iForm', 'iShape', 'iShare', 'iPass'];
   const sheet = ringGrid(96, 14, 2);
   const sheets = instances(sheet, names, MAX_BURSTS);
   const spray = particleGeometry(DROPLETS);
@@ -517,7 +561,8 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
       uniforms.pixelAngle.value = 2 / (camera.projectionMatrix.elements[5]! * height);
     };
   });
-  const object = new THREE.Group().add(...meshes);
+  const dome = createWaterDome(lighting, style, fx);
+  const object = new THREE.Group().add(...meshes, dome.mesh);
 
   const scratch = { distance: new Float32Array(MAX_PUFFS), order: new Uint16Array(MAX_PUFFS) };
 
@@ -540,8 +585,12 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
         rise,
         splash.yaw,
         share,
+        0,
+        0,
+        0,
+        ...passOf(splash),
       ],
-      index * 16,
+      index * names.length * 4,
     );
   };
 
@@ -564,9 +613,10 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
 
   return {
     object,
-    warmUpTargets: () => warmUpSamples(meshes),
+    warmUpTargets: () => warmUpSamples([...meshes, dome.mesh]),
     draw(origin: { x: number; z: number }, time: number, eye: { x: number; y: number; z: number }) {
       const share = follow();
+      dome.draw(origin, time);
       writeSeaSplash(lighting, fx, origin);
       let dripCount = 0;
       for (const splash of fx.splashes) {
@@ -612,7 +662,7 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
         const body = fx.wet[i]!;
         const x = body.x - origin.x;
         const z = body.z - origin.z;
-        streams.array.set([x, body.y, z, fx.time % 600, body.length, body.amount, body.yaw, body.pitch, body.vx, body.vy, body.vz, body.since, body.show, 0, 0, 0], i * 16);
+        streams.array.set([x, body.y, z, fx.time % 600, body.length, body.amount, body.yaw, body.pitch, body.vx, body.vy, body.vz, body.since, body.show, 0, 0, 0], i * names.length * 4);
         lighting.wetBody.value[i]!.set(x, body.y, z, body.length);
       }
       lighting.wetAmount.value.set(wet > 0 ? fx.wet[0]!.amount * fx.wet[0]!.show : 0, wet > 1 ? fx.wet[1]!.amount * fx.wet[1]!.show : 0);

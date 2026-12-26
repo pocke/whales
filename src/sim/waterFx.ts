@@ -1,4 +1,5 @@
-import { clamp } from './math';
+import { clamp, smoothstep } from './math';
+import { bodyExtent, CALM_SPEED, domeOf, GIRTH, girthAt, passageOf, type Dome, type Passage } from './passage';
 import { FOOTPRINT_LIFE, RETIRE_SECONDS, visibility, type Footprint } from './seaReaction';
 import { splashShape } from './spray';
 
@@ -16,6 +17,10 @@ export interface Body {
   speed: number;
   /** 体の濃さ。現れる途中と消える途中は 1 より小さい */
   opacity?: number;
+  /** 鼻先の上に張り出す頭の高さ。体長との比 */
+  brow?: number;
+  /** 水の抵抗を受ける体だけが持つ。水面に出て抵抗が抜けたときの上下の速さ */
+  clearVy?: number;
 }
 
 /** 体が水面を横切っている場所。水の盛り上がりを描く */
@@ -30,6 +35,8 @@ export interface Crossing {
   /** 0〜1。速く動くほど泡立つ */
   churn: number;
   opacity: number;
+  /** 0〜1。上へ抜けていく体ほど、際の水が引き上げられる */
+  lift: number;
 }
 
 export type SplashKind = 'enter' | 'exit' | 'drip';
@@ -49,6 +56,15 @@ export interface Splash {
   /** 起きた時刻。負なら空き */
   start: number;
   seed: number;
+  /** 体が水面を通り抜ける秒数。水はこの間、続けて上がる */
+  span: number;
+  /** 通り抜ける間に、水面を切る場所が動く量。x, z はその中ほど */
+  dx: number;
+  dz: number;
+  /** 頭から通るか */
+  headFirst: boolean;
+  /** 体が途中で引き返した秒。これより後に生まれるはずの水は飛ばさない */
+  stop: number;
 }
 
 export interface SplashEvent {
@@ -75,6 +91,10 @@ const MARK_KEEP = 0.3;
 const WAKE_SPEED = 4;
 /** 水面をかすめている間に繰り返さないための間隔 */
 const REPEAT = 0.8;
+/** 水面に浮いて上下する体が、出入りの音と波を交互に立て続けないための間隔 */
+const CALM_REPEAT = 3;
+/** 引き返していない体の stop。シェーダーの float にそのまま渡せる大きさにする */
+const NEVER = 1000;
 const DRIP_SECONDS = 4;
 const DRIP_INTERVAL = 0.25;
 /** 体の水が現れる秒数と、水に沈んで消える秒数 */
@@ -82,34 +102,45 @@ const WET_RISE = 0.25;
 const WET_SINK = 0.25;
 /** 同時に水を流せる体の数 */
 export const WET_BODIES = 2;
-/** 体の太さの半径。体長との比 */
-const GIRTH = 0.1;
 const LEVEL_SLOPE = 0.1;
 
 export function surfaceCrossing(body: Body): Crossing | null {
   const radius = body.length * GIRTH;
   const half = body.length / 2;
   const slope = Math.sin(body.pitch);
-  const reach = Math.abs(slope) * half + radius;
+  const extent = bodyExtent(body);
+  const reach = body.y >= 0 ? extent.bottom : extent.top;
   if (Math.abs(body.y) >= reach) return null;
   // -y / slope は水平の前後で符号ごと跳ぶので、水平に近づくと 0 へ寄せる
   const along = clamp((-body.y * slope) / (slope ** 2 + LEVEL_SLOPE ** 2), -half, half);
   const forward = along * Math.cos(body.pitch);
+  const girth = 1 - (1 - girthAt(0.5 - along / body.length)) * Math.abs(slope);
   return {
     id: body.id,
     x: body.x + Math.cos(body.yaw) * forward,
     z: body.z + Math.sin(body.yaw) * forward,
     yaw: body.yaw,
-    long: clamp(radius / Math.max(Math.abs(slope), 0.01), radius, body.length * 0.35),
-    wide: radius,
+    long: clamp(radius / Math.max(Math.abs(slope), 0.01), radius, body.length * 0.35) * girth,
+    wide: radius * girth,
     churn: clamp(body.speed / 20, 0.15, 1),
     opacity: (1 - (body.y / reach) ** 2) * (body.opacity ?? 1),
+    lift: smoothstep((body.vy - 1.5) / 10),
   };
 }
 
 interface Track {
   y: number;
+  /** 体のいちばん高い所と低い所 */
+  top: number;
+  bottom: number;
+  /** 水しぶきと音を出し終えた向き。体が戻るまで繰り返さない */
+  passed: 'enter' | 'exit' | null;
+  /** 弾けずに始まった */
+  quiet: boolean;
+  /** 体の中心がまだ水面を越えていないしぶき */
+  pending: { splash: Splash; seed: number; kind: 'enter' | 'exit' } | null;
   lastSplash: number;
+  lastBurst: number;
   dripUntil: number;
   nextDrip: number;
   seen: number;
@@ -150,6 +181,8 @@ export interface WaterFx {
   splashes: Splash[];
   /** 毎ステップ作り直す */
   collars: Crossing[];
+  /** 毎ステップ作り直す */
+  domes: Dome[];
   wet: WetBody[];
   time: number;
   tracks: Map<number, Track>;
@@ -171,8 +204,14 @@ export const createWaterFx = (): WaterFx => ({
     strength: 0,
     start: -1,
     seed: 0,
+    stop: NEVER,
+    span: 0,
+    dx: 0,
+    dz: 0,
+    headFirst: true,
   })),
   collars: [],
+  domes: [],
   wet: [],
   time: 0,
   tracks: new Map(),
@@ -181,14 +220,19 @@ export const createWaterFx = (): WaterFx => ({
   viewer: { x: 0, z: 0 },
 });
 
-function emit(fx: WaterFx, kind: SplashKind, body: Pick<Body, 'x' | 'z' | 'length' | 'yaw'>, y: number, strength: number) {
+type Emitter = Pick<Body, 'length' | 'yaw'> & Passage;
+
+function emit(fx: WaterFx, kind: SplashKind, { x, z, dx, dz, span, headFirst, yaw, length }: Emitter, y: number, strength: number) {
   const slot = fx.splashes[fx.next % POOL];
-  Object.assign(slot, { kind, x: body.x, y, z: body.z, yaw: body.yaw, size: body.length, strength, start: fx.time, seed: fx.next % 997 });
+  Object.assign(slot, { kind, x, y, z, dx, dz, span, headFirst, yaw, size: length, strength, start: fx.time, seed: fx.next % 997, stop: NEVER });
   fx.next++;
-  if (kind === 'drip') return;
+  if (kind === 'drip') return slot;
   const { radius } = splashShape(slot);
-  mark(fx, 0, SPLASH_MARKS, { x: body.x, z: body.z, yaw: body.yaw, radius, strength, start: fx.time, wave: true });
+  mark(fx, 0, SPLASH_MARKS, { x, z, yaw, radius, strength, start: fx.time, wave: true });
+  return slot;
 }
+
+const still = (x: number, z: number) => ({ x, z, dx: 0, dz: 0, span: 0, headFirst: true });
 
 /** from 番目から count 個の枠へ跡を置き、次の跡のために 1 枠を薄くし始める */
 function mark(fx: WaterFx, from: number, count: number, print: Omit<Footprint, 'retired'>) {
@@ -224,7 +268,7 @@ function wake(fx: WaterFx, track: Track, body: Body, crossing: Crossing) {
 
 /** 水面の上に出た尾びれから落ちる滴。span は尾びれの幅 */
 export function dripFrom(fx: WaterFx, x: number, y: number, z: number, span: number): void {
-  emit(fx, 'drip', { x, z, length: span, yaw: 0 }, y, 1);
+  emit(fx, 'drip', { ...still(x, z), length: span, yaw: 0 }, y, 1);
 }
 
 export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): SplashEvent[] {
@@ -232,6 +276,7 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
   const events: SplashEvent[] = [];
   fx.collars.length = 0;
   fx.wet.length = 0;
+  fx.domes.length = 0;
   let first = true;
   for (const body of bodies) {
     if (first) fx.viewer = { x: body.x, z: body.z };
@@ -242,7 +287,13 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
     if (!track) {
       track = {
         y: body.y,
+        top: body.y + bodyExtent(body).top,
+        bottom: body.y - bodyExtent(body).bottom,
+        passed: null,
+        quiet: false,
+        pending: null,
         lastSplash: -Infinity,
+        lastBurst: -Infinity,
         dripUntil: 0,
         nextDrip: 0,
         seen: 0,
@@ -258,26 +309,69 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
       fx.tracks.set(body.id, track);
     }
     if (crossing) wake(fx, track, body, crossing);
-    const kind = track.y >= 0 && body.y < 0 ? 'enter' : track.y < 0 && body.y >= 0 ? 'exit' : null;
+    const extent = bodyExtent(body);
+    const top = body.y + extent.top;
+    const bottom = body.y - extent.bottom;
+    const centre = track.y >= 0 && body.y < 0 ? 'enter' : track.y < 0 && body.y >= 0 ? 'exit' : null;
+    // 体の中心を待たずに、先の端が触れた時に始める
+    const leading =
+      body.vy > 0 && body.y < 0 && track.top < 0 && top >= 0
+        ? 'exit'
+        : body.vy < 0 && body.y >= 0 && track.bottom >= 0 && bottom < 0
+          ? 'enter'
+          : null;
+    // 鼻先が出る時はまだ水の抵抗で遅く、中心が出る頃には速くなるので、弾けるかと強さは抵抗が抜けた後の速さで決める
+    const vy = leading === 'exit' ? (body.clearVy ?? body.vy) : body.vy;
+    const calm = Math.abs(vy) < CALM_SPEED;
+    // 端がゆっくり触れた後で勢いがついたら、中心が越える時に弾ける
+    const kind = leading ?? (centre !== track.passed || (track.quiet && !calm) ? centre : null);
+    if (centre === 'enter') track.dripUntil = 0;
     if (dt > 0) track.velocity = { vx: (body.x - track.x) / dt, vy: (body.y - track.y) / dt, vz: (body.z - track.z) / dt };
     track.x = body.x;
     track.z = body.z;
     track.y = body.y;
+    track.top = top;
+    track.bottom = bottom;
     track.seen = fx.time;
-    if (kind && fx.time - track.lastSplash >= REPEAT) {
+    track.passed = leading ?? centre ?? track.passed;
+    if ((track.passed === 'exit' && top < 0) || (track.passed === 'enter' && bottom >= 0)) track.passed = null;
+    const dome = domeOf(body, track.velocity);
+    if (dome) fx.domes.push(dome);
+    const pending = track.pending;
+    if (pending && centre === pending.kind) track.pending = null;
+    else if (pending && body.vy * (pending.kind === 'exit' ? 1 : -1) < 0.5) {
+      if (pending.splash.seed === pending.seed) pending.splash.stop = fx.time - pending.splash.start;
+      // 水面で止まった体は、次に中心が勢いよく越える時にまた弾ける
+      track.quiet = true;
+      track.pending = null;
+    }
+    // 音を省いた静かな端触れの後も、勢いがつけば中心で弾ける
+    if (leading) track.quiet = true;
+    // 弾ける間隔は、静かな音からではなく前に弾けた時から測る
+    if (kind && (calm ? fx.time - track.lastSplash >= CALM_REPEAT : fx.time - track.lastBurst >= REPEAT)) {
+      track.quiet = calm;
+      if (!calm) track.lastBurst = fx.time;
       track.lastSplash = fx.time;
-      const strength = clamp(Math.abs(body.vy) / 16, 0.08, 1);
-      emit(fx, kind, body, 0, strength);
-      events.push({ id: body.id, kind, strength, x: body.x, z: body.z });
-      track.dripUntil = kind === 'exit' && strength > 0.2 ? fx.time + DRIP_SECONDS : 0;
+      // 立てた体は水を切って入るので、横向きより水を押しのけない。出るときは体が水を持ち上げる
+      const cleave = kind === 'enter' ? 1.2 - 0.4 * Math.abs(Math.sin(body.pitch)) : 1.15;
+      const strength = clamp((Math.abs(vy) / 16) * cleave, 0.08, 1);
+      const passage = passageOf(body, kind, track.velocity, !leading);
+      if (!calm) {
+        const splash = emit(fx, kind, { ...passage, length: body.length, yaw: body.yaw }, 0, strength);
+        if (leading) track.pending = { splash, seed: splash.seed, kind };
+      } else mark(fx, 0, SPLASH_MARKS, { x: passage.x, z: passage.z, yaw: body.yaw, radius: body.length * 0.1, strength: 0.05, start: fx.time, wave: true });
+      events.push({ id: body.id, kind, strength, x: passage.x, z: passage.z });
+      // 入る体は、中心が越えるまで胴の大半が水の上にあって、水が流れ続ける
+      if (kind === 'exit' || !leading) track.dripUntil = kind === 'exit' && !calm && strength > 0.2 ? fx.time + DRIP_SECONDS : 0;
       track.nextDrip = fx.time + DRIP_INTERVAL;
-      if (track.dripUntil > 0) track.leftAt = fx.time;
+      if (kind === 'exit' && track.dripUntil > 0) track.leftAt = fx.time;
     }
     if (fx.time < track.dripUntil && fx.time >= track.nextDrip && body.y > 0) {
       track.nextDrip = fx.time + DRIP_INTERVAL;
-      emit(fx, 'drip', body, body.y, (track.dripUntil - fx.time) / DRIP_SECONDS);
+      emit(fx, 'drip', { ...still(body.x, body.z), length: body.length, yaw: body.yaw }, body.y, (track.dripUntil - fx.time) / DRIP_SECONDS);
     }
-    const wet = fx.time < track.dripUntil && body.y > 0;
+    // 水から出た所からは、体の中心が出る前から水が流れ落ちる
+    const wet = fx.time < track.dripUntil && (body.y > 0 || (track.passed === 'exit' && top > 0));
     if (wet) track.amount = (track.dripUntil - fx.time) / DRIP_SECONDS;
     // 空きを待つ体は現れないでいて、空いてから徐々に現れる
     const room = track.show > 0 || [...fx.tracks.values()].filter((t) => t.show > 0).length < WET_BODIES;
@@ -288,7 +382,7 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
     }
   }
   for (const [id, track] of fx.tracks) if (track.seen !== fx.time) fx.tracks.delete(id);
-  for (const splash of fx.splashes) if (splash.start >= 0 && fx.time - splash.start > SPLASH_LIFE) splash.start = -1;
+  for (const splash of fx.splashes) if (splash.start >= 0 && fx.time - splash.start > SPLASH_LIFE + splash.span) splash.start = -1;
   for (const f of fx.footprints) {
     if (f.start >= 0 && (fx.time - f.start > FOOTPRINT_LIFE || fx.time - f.retired >= RETIRE_SECONDS)) f.start = -1;
   }

@@ -536,7 +536,7 @@ function start() {
       stepChorus(chorus, herd, surroundings, dt);
       relayVoices(chorus.sounds, dt);
       stepWildlife(wildlife, world, herd, player.length, dt, floor);
-      for (const sound of stepWaterStage(water, world, herd, player.length, dt, null, ability.abilities.gestures)) audio.playEffect(sound.name, sound);
+      for (const sound of stepWaterStage(water, world, herd, player.length, dt, null, ability.abilities.gestures, player.species)) audio.playEffect(sound.name, sound);
       needsRender = true;
     } else if (name === 'playing' || name === 'title' || name === 'sleeping' || (name === 'settings' && from === 'title')) {
       const { mouseSensitivity, touchSensitivity, invertY } = settings.values;
@@ -554,7 +554,7 @@ function start() {
       const played = rifts.busy || held ? IDLE_INPUT : cruise.drive(name, read, dt);
       applyPlayerInput(world.whale, camera, played);
       // 波と天気は止めずに、クジラと時計だけを止める
-      stepWorld(world, rifts.drive(world, dt) ?? played, held ? 0 : dt, seabed);
+      stepWorld(world, rifts.drive(world, read.dash ?? 0) ?? played, held ? 0 : dt, seabed);
       if (held) {
         world.time += dt;
         stepSkies(world, dt, seabed);
@@ -573,7 +573,7 @@ function start() {
       world.whale.position.z += herd.nudge.z;
       rifts.step(world, herd, camera, player.length, dt);
       stepWildlife(wildlife, world, herd, player.length, dt, floor);
-      for (const sound of stepWaterStage(water, world, herd, player.length, dt, rifts.busy || held ? null : played, ability.abilities.gestures)) audio.playEffect(sound.name, sound);
+      for (const sound of stepWaterStage(water, world, herd, player.length, dt, rifts.busy || held ? null : played, ability.abilities.gestures, player.species)) audio.playEffect(sound.name, sound);
       ui.tick(dt);
       needsRender = true;
     } else if (name === 'select') {

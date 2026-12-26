@@ -1,7 +1,8 @@
 import type { StyleId } from '../render/style';
 import { AIM_HEIGHT, ELEVATION, stepCamera, type CameraState } from './camera';
-import { MAX_DT, PITCH_LIMIT, stepWhale, type Controls, type FloorHeight, type Vec3, type WhaleState } from './flight';
-import { approach, clamp, smoothstep, wrapAngle } from './math';
+import { createWhale, MAX_DT, PITCH_LIMIT, stepWhale, type Controls, type FloorHeight, type Vec3, type WhaleState } from './flight';
+import { kickSeconds } from './kick';
+import { clamp, smoothstep, wrapAngle } from './math';
 
 /**
  * 画風を切り替える裂け目の進行。
@@ -53,9 +54,9 @@ export const OPEN_SECONDS = 0.7;
 export const CLOSE_SECONDS = 0.5;
 /** カメラが裂け目に届かなくても、この秒数で切り替える */
 const DIVE_LIMIT = 8;
-const DIVE_SPEED = 34;
-/** 頭の先から裂け目までの距離 */
-const LEAD = 28;
+/** 蹴り出しのうち、頭が裂け目に入るまでに打つ割合 */
+const KICK_SHOWN = 0.8;
+const DIVE: Readonly<Controls> = { turn: 0, climb: 0, throttle: 0, dash: 1 };
 /** 床の近くではクジラが自分で浮き上がるので、この高さにいるものとして裂け目を置く */
 const LOW_FLIGHT = 18;
 /** カメラの面がこれより裂け目に近づくと近クリップ面で欠けるので、その前に切り替える */
@@ -114,11 +115,12 @@ const passedThrough = (pose: RiftPose, whale: Vec3, camera: Vec3, length: number
 /** 裂け目へ向かうクジラと後ろのカメラを先に動かして、面を越えるときのそれぞれの高さを調べる */
 function predictCrossing(pose: RiftPose, { whale, camera, length, floor }: RiftInput) {
   const swimmer = structuredClone(whale);
-  swimmer.leap = null;
   const follower = structuredClone(camera);
   let whaleAt: number | null = null;
   for (let t = 0; t < DIVE_LIMIT; t += PREDICT_STEP) {
-    const controls = diveWhale(pose, swimmer, { x: 0, z: 0 }, PREDICT_STEP);
+    // driveWhale と同じく跳ねさせない
+    swimmer.leap = null;
+    const controls = diveWhale(pose, swimmer, { x: 0, z: 0 });
     stepWhale(swimmer, controls, PREDICT_STEP, floor);
     stepCamera(follower, swimmer, { freeLook: false, title: false }, PREDICT_STEP, floor);
     if (whaleAt === null && riftDistance(pose, swimmer.position) >= 0) whaleAt = swimmer.position.y;
@@ -127,12 +129,31 @@ function predictCrossing(pose: RiftPose, { whale, camera, length, floor }: RiftI
   return { whale: whaleAt ?? swimmer.position.y, camera: follower.position.y };
 }
 
+/** クジラの今の状態からダッシュで seconds 秒進む距離。地面は避けない */
+function dashDistance(start: Partial<WhaleState>, seconds: number): number {
+  const probe = { ...createWhale(), ...structuredClone(start) };
+  const from = probe.position.x;
+  probe.yaw = probe.targetYaw = 0;
+  for (let t = 0; t < seconds; t += PREDICT_STEP) stepWhale(probe, DIVE, PREDICT_STEP, () => -Infinity);
+  return probe.position.x - from;
+}
+
+/** 頭の先から裂け目までの距離。巡航の速さから蹴り出して、尾を打つ間に進む分 */
+function leadFor({ position, speed, dash, kick, bodyLength, tempo }: WhaleState): number {
+  const body = { position, bodyLength, tempo };
+  return Math.max(
+    dashDistance(body, KICK_SHOWN * kickSeconds(tempo, bodyLength)),
+    // 速く泳いでいると上の距離を開き切る前に泳ぎ切るので、開く間に進む分は空ける
+    dashDistance({ ...body, speed, dash, kick }, OPEN_SECONDS),
+  );
+}
+
 function placeRift(input: RiftInput): RiftPose {
   const { position, yaw } = input.whale;
   const { length, camera, floor } = input;
   const rise = cameraRise(camera);
   const baseHeight = Math.max(length * 0.45 + 6, (rise / 2 + 4) / 0.65);
-  const distance = length / 2 + LEAD;
+  const distance = length / 2 + leadFor(input.whale);
   const forward = { x: Math.cos(yaw), z: Math.sin(yaw) };
   const x = position.x + forward.x * distance;
   const z = position.z + forward.z * distance;
@@ -211,25 +232,25 @@ export function stepRift(rift: Rift, input: RiftInput, frameTime: number): RiftE
 export const holdsControls = (rift: Rift) => rift.phase !== 'idle' && rift.phase !== 'preparing';
 
 /**
- * 切り替えの間はクジラを裂け目へ向かわせて、stepWorld に渡す操作を返す。
- * 裂け目が開いていなければ何もせず null を返す。
+ * 切り替えの間はクジラを裂け目へダッシュで向かわせて、stepWorld に渡す操作を返す。
+ * 裂け目が開いていなければ何もせず null を返す。dashHeld はプレイヤーが押しているダッシュの操作量。
  */
 export function driveWhale(
   rift: Rift,
   whale: WhaleState,
   origin: { x: number; z: number },
-  dt: number,
+  dashHeld: number,
 ): Controls | null {
   const { pose, phase } = rift;
   if (!pose || phase === 'idle' || phase === 'preparing') return null;
   // 跳ねている途中で開いた裂け目にも、泳いで向かう
   whale.leap = null;
-  if (phase !== 'closing') return diveWhale(pose, whale, origin, dt);
+  if (phase !== 'closing') return diveWhale(pose, whale, origin);
   whale.targetPitch = 0;
-  return hurry(whale, dt);
+  return { turn: 0, climb: 0, throttle: 0, dash: dashHeld > 0 ? 1 : 0 };
 }
 
-function diveWhale(pose: RiftPose, whale: WhaleState, origin: { x: number; z: number }, dt: number): Controls {
+function diveWhale(pose: RiftPose, whale: WhaleState, origin: { x: number; z: number }): Controls {
   const dx = pose.x - origin.x - whale.position.x;
   const dz = pose.z - origin.z - whale.position.z;
   const remaining = dx * Math.cos(pose.yaw) + dz * Math.sin(pose.yaw);
@@ -237,12 +258,7 @@ function diveWhale(pose: RiftPose, whale: WhaleState, origin: { x: number; z: nu
   whale.targetYaw = whale.yaw + wrapAngle(heading - whale.yaw);
   const dy = pose.whaleY - whale.position.y;
   whale.targetPitch = remaining > 0 ? clamp(Math.atan2(dy, Math.max(12, remaining)), -PITCH_LIMIT, PITCH_LIMIT) : 0;
-  return hurry(whale, dt);
-}
-
-function hurry(whale: WhaleState, dt: number): Controls {
-  whale.speed = approach(whale.speed, DIVE_SPEED, Math.min(dt, MAX_DT), 0.5);
-  return { turn: 0, climb: 0, throttle: 1 };
+  return DIVE;
 }
 
 /** 裂け目の開き具合。0 で閉じている */
