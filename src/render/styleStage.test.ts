@@ -135,9 +135,10 @@ describe('giving up after the preparation has finished', () => {
 
 describe('giving up on a style', () => {
   it.each([
-    ['during the preparation', 8],
-    ['after it has been prepared', 120],
-  ])('gives back its buffers (%s)', async (_, waited) => {
+    ['during the preparation', 8, 'pictureBook'],
+    ['after it has been prepared', 120, 'pictureBook'],
+    ['for yet another style', 120, 'watercolor'],
+  ] as const)('gives back its buffers (%s)', async (_, waited, chosen) => {
     const release = new Map<string, ReturnType<typeof vi.fn>>();
     const { stage, frames } = setup((view, style) => {
       release.set(style, (view.release = vi.fn()));
@@ -145,7 +146,7 @@ describe('giving up on a style', () => {
     stage.requestStyle('realistic');
     stage.step(createWorld(), createHerd(1), createCamera(createWorld().whale), 14, 1 / 60);
     await frames(waited);
-    stage.requestStyle('pictureBook');
+    stage.requestStyle(chosen);
     await frames(20);
     expect(release.get('realistic')).toHaveBeenCalled();
     expect(release.get('pictureBook')).not.toHaveBeenCalled();

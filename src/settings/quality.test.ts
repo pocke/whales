@@ -255,7 +255,13 @@ describe('automatic quality for each style', () => {
 });
 
 describe('MSAA', () => {
-  it('keeps four samples for the high picture and takes two below it', () => {
+  it('keeps four samples while only the resolution goes down', () => {
+    const storage = createStorage();
+    const seen = [0, 1, 2, 3, 4].map((step) => {
+      storage().setItem('whales.quality.steps', JSON.stringify({ pictureBook: step }));
+      return auto(storage).current.samples;
+    });
+    expect(seen).toEqual([4, 4, 4, 2, 2]);
     expect([QUALITY.high, QUALITY.medium, QUALITY.low].map((q) => q.samples)).toEqual([4, 2, 2]);
   });
 });
