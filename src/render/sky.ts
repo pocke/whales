@@ -259,10 +259,10 @@ function writeSeaGlow(lighting: Lighting, state: World, herd: Herd, eye: { x: nu
       lighting.seaGlow.value[count++]!.set(x, z, radius, strength);
     }
   };
-  // 低く泳ぐクジラの下は、高いほど広くぼんやり光る。真下は画面の外になりやすいので広めにする
+  // 低く泳ぐクジラの下は、高いほど広くぼんやり光る
   const under = (x: number, z: number, altitude: number, opacity: number) => {
     const low = skimStrength(altitude);
-    if (low > 0) add(x, z, 25 + Math.max(0, altitude) * 1.8, low * opacity * 0.6);
+    if (low > 0) add(x, z, 13 + Math.max(0, altitude) * 1.2, low * opacity * 0.6);
   };
   const { position } = state.whale;
   under(position.x, position.z, position.y - SEA_LEVEL, 1);
@@ -270,7 +270,7 @@ function writeSeaGlow(lighting: Lighting, state: World, herd: Herd, eye: { x: nu
   const wake = (others: boolean) => {
     for (const point of state.sky.trail) {
       if (!!point.other !== others) continue;
-      add(point.x - origin.x, point.z - origin.z, 24 + point.age * 2, point.strength * (1 - point.age / TRAIL_LIFE));
+      add(point.x - origin.x, point.z - origin.z, 11 + point.age * 2, point.strength * (1 - point.age / TRAIL_LIFE));
     }
   };
   wake(false);

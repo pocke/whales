@@ -335,6 +335,34 @@ describe('changing to another whale while the rift is open', () => {
   });
 });
 
+describe('choosing again while the next style is being prepared', () => {
+  const preparing = () => {
+    const rift = createRift('pictureBook');
+    requestStyle(rift, 'realistic');
+    return rift;
+  };
+
+  it('changes where the rift will lead', () => {
+    const rift = preparing();
+    requestStyle(rift, 'watercolor');
+    expect(rift).toMatchObject({ style: 'pictureBook', phase: 'preparing', next: 'watercolor', queued: null });
+  });
+
+  it('gives up the switch when the current style is chosen', () => {
+    const rift = preparing();
+    requestStyle(rift, 'pictureBook');
+    expect(rift).toMatchObject({ style: 'pictureBook', phase: 'idle', next: null, queued: null });
+  });
+
+  it('still queues the choice once the rift has opened', () => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'realistic');
+    step(sim);
+    requestStyle(sim.rift, 'pictureBook');
+    expect(sim.rift).toMatchObject({ phase: 'opening', next: 'realistic', queued: 'pictureBook' });
+  });
+});
+
 describe('cancelRift', () => {
   it('drops the switch and takes the next request', () => {
     const rift = createRift('pictureBook');

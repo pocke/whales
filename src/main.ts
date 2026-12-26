@@ -18,6 +18,7 @@ import { createStyleStage } from './render/styleStage';
 import { createTerrainSource } from './render/terrainSource';
 import { cameraScaleFor, createCamera, stepCamera } from './sim/camera';
 import { MAX_DT } from './sim/flight';
+import { createDrawPace, frameTimes } from './sim/pace';
 import { createHerd, createSurroundings, observe, stepHerd } from './sim/herd';
 import { createSettings } from './settings/settings';
 import { applyPlayerInput, IDLE_INPUT, tuneInput } from './sim/input';
@@ -31,6 +32,7 @@ import { findStart, overrideStart, placeAt } from './sim/terrainStart';
 import { setHour } from './sim/time';
 import { gatherSleepers } from './sim/sleepCompany';
 import { cameraFloorAt } from './sim/water';
+import { createWildlife, stepWildlife } from './sim/wildlife';
 import { createWaterStage, stepWaterStage } from './sim/waterStage';
 import { waveHeight } from './sim/terrainWaves';
 import { chooseWeather, rainAt } from './sim/weather';
@@ -68,7 +70,7 @@ function requestStyle(next: StyleId) {
   if (!stage || screen.name === 'bed' || screen.name === 'sleeping') return;
   stage.requestStyle(next);
   shownStyle = next;
-  riftHint(stage.rift.phase === 'preparing');
+  riftHint(stage.rift.phase);
   saveStyle(storage, next);
   ui.showStyle(next);
 }
@@ -85,6 +87,7 @@ const cameraFloor = (x: number, z: number) => cameraFloorAt(terrain.height(x + w
 /** 泳ぐ床。海の上では海底まで潜れる */
 const seabed = (x: number, z: number) => terrain.height(x, z);
 const water = createWaterStage(seabed);
+const wildlife = createWildlife(Number(query.get('herd') ?? Date.now()));
 if (options.hour !== null) setHour(world.clock, options.hour);
 if (shared) setHour(world.clock, shared.hour);
 if (options.speed !== null) world.clock.speed = options.speed;
@@ -111,7 +114,7 @@ const ability = createAbilityControls({
   isPlaying: () => screen.name === 'playing',
   voice: () => choice.seed,
 });
-if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, chorus, abilities: ability.abilities, requestStyle, styles: STYLES } });
+if (query.has('debug')) Object.assign(window, { whales: { world, camera, herd, chorus, wildlife, abilities: ability.abilities, requestStyle, styles: STYLES } });
 const meshes = createWhaleMeshes();
 /** 初めて描くクジラで止まらないように済ませておく準備 */
 let warmed: Promise<unknown> = Promise.resolve();
@@ -332,7 +335,10 @@ function start() {
   const terrainSource = createTerrainSource(terrain, renderer.maxTextureLayers);
   let settling = 0;
   if (options.debug) debugPanel = createDebugPanel(world, () => (needsRender = true));
+  /** 大きさを変えると画面が消えるので、次の 1 回は必ず描く */
+  let resized = false;
   const resize = () => {
+    resized = true;
     renderer.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 1.5));
     needsRender = true;
   };
@@ -350,7 +356,7 @@ function start() {
   const rifts = (stage = createStyleStage({
     renderer,
     createView: (next) =>
-      createPictureBook(() => player, meshes, terrainSource, next, water, chorus, ability.abilities, () => photo.hidesWhale, bedtime.sleep),
+      createPictureBook(() => player, meshes, terrainSource, next, water, chorus, ability.abilities, () => photo.hidesWhale, bedtime.sleep, wildlife),
     load: (next) => meshes.load(player.species, player.variant, next === 'lowPoly' ? 'lowPoly' : 'near'),
     initial: style,
     floor: seabed,
@@ -401,7 +407,9 @@ function start() {
   const started = performance.now();
   let last = performance.now();
   let drawn = -Infinity;
-  const frame = (now: number) => {
+  const pace = createDrawPace();
+  /** final でない呼び出しは、時間だけを進めて描かない */
+  const frame = (now: number, final: boolean) => {
     const elapsed = Math.max(0, now - last) / 1000;
     const dt = Math.min(elapsed, MAX_DT);
     last = now;
@@ -414,6 +422,7 @@ function start() {
       wakeHerd(world, herd, floor);
       stepChorus(chorus, herd, surroundings, dt);
       relayVoices(chorus.sounds, dt);
+      stepWildlife(wildlife, world, herd, player.length, dt, floor);
       for (const sound of stepWaterStage(water, world, herd, player.length, dt, null, ability.abilities.gestures)) audio.playEffect(sound.name, sound);
       needsRender = true;
     } else if (name === 'playing' || name === 'title' || name === 'sleeping' || (name === 'settings' && from === 'title')) {
@@ -450,6 +459,7 @@ function start() {
       world.whale.position.y += herd.nudge.y;
       world.whale.position.z += herd.nudge.z;
       rifts.step(world, herd, camera, player.length, dt);
+      stepWildlife(wildlife, world, herd, player.length, dt, floor);
       for (const sound of stepWaterStage(water, world, herd, player.length, dt, rifts.busy || held ? null : played, ability.abilities.gestures)) audio.playEffect(sound.name, sound);
       ui.tick(dt);
       needsRender = true;
@@ -461,7 +471,7 @@ function start() {
       stepCamera(preview.camera, world.whale, { freeLook: true, title: false }, dt, cameraFloor);
       needsRender = true;
     }
-    riftHint(rifts.rift.phase === 'preparing');
+    riftHint(rifts.rift.phase, screen.name !== 'photo' && screen.name !== 'select');
     terrainSource.stream(world, camera);
     if (!terrainReady && terrainSource.isReady()) {
       terrainReady = true;
@@ -485,16 +495,29 @@ function start() {
       listener: { position: { x: x + origin.x, y, z: z + origin.z }, yaw: camera.yaw + camera.lookYaw },
     });
     photo.step(dt);
+    if (!final) return;
     if (needsRender) settling = rifts.settleFrames;
-    if (settling > 0 && now - drawn >= drawInterval) {
+    // 選択画面と写真モードは画を見て操作するので、用意の間も描く回数を減らさない
+    const thinning = rifts.warming && screen.name !== 'photo' && screen.name !== 'select';
+    if (settling > 0 && now - drawn >= drawInterval && (resized || pace.shouldDraw(now / 1000, interval, thinning))) {
+      resized = false;
       drawn = now;
       draw();
       needsRender = false;
       settling--;
     }
-    requestAnimationFrame(frame);
   };
-  requestAnimationFrame(frame);
+  let interval = 0;
+  const tick = (now: number) => {
+    interval = Math.max(0, now - last) / 1000;
+    // 眠りは経過した時間をそのまま受け取る。裂け目が閉じるまでは、まだ眠り始めない
+    const split = screen.name !== 'sleeping' || rifts.rift.phase !== 'idle';
+    const { from, times } = split ? frameTimes(last, now, rifts.rift.phase) : { from: last, times: [now] };
+    last = from;
+    times.forEach((time, i) => frame(time, i === times.length - 1));
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
 }
 
 const selector = createSelector<Individual>({
