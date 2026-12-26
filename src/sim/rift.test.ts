@@ -6,6 +6,7 @@ import {
   createRift,
   driveWhale,
   holdsControls,
+  isDrawn,
   requestStyle,
   riftDistance,
   riftOpenness,
@@ -403,6 +404,26 @@ describe('the opening over a sea bed', () => {
     runUntil(sim, idle(sim), 1 / 60, 40);
     expect(sim.world.whale.leap).toBeNull();
     expect(sim.rift.style).toBe('lowPoly');
+  });
+});
+
+describe('isDrawn', () => {
+  it('keeps the shown style while another one is only being prepared', () => {
+    const rift = createRift('lowPoly');
+    requestStyle(rift, 'realistic');
+
+    expect(isDrawn(rift, 'lowPoly')).toBe(true);
+    expect(isDrawn(rift, 'realistic')).toBe(false);
+  });
+
+  it('includes the style seen through an open rift', () => {
+    const rift = createRift('realistic');
+    requestStyle(rift, 'lowPoly');
+    for (const phase of ['opening', 'diving'] as const) {
+      rift.phase = phase;
+      expect(isDrawn(rift, 'lowPoly')).toBe(true);
+      expect(isDrawn(rift, 'realistic')).toBe(true);
+    }
   });
 });
 
