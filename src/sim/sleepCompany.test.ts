@@ -6,10 +6,10 @@ import { SPECIES } from '../whale/species';
 import { cameraScaleFor, createCamera, stepCamera } from './camera';
 import { createHerd, createPod, createSurroundings, isHidden, MAX_WHALES, observe, stepHerd, type Npc } from './herd';
 import { wrapAngle } from './math';
-import { COMPANIONS, createSleep, startSleep, wake } from './sleep';
+import { COMPANIONS, createSleep, startSleep, stepSleep, wake } from './sleep';
 import { steerSleepCamera } from './sleepCamera';
-import { eyeAfterWaking, gatherSleepers, rehearse } from './sleepCompany';
-import { createClock } from './time';
+import { arrivalSeconds, eyeAfterWaking, gatherSleepers, rehearse } from './sleepCompany';
+import { createClock, stepClock } from './time';
 import { createWorld } from './world';
 
 const DT = 1 / 30;
@@ -27,7 +27,8 @@ function scene({ species = 'orca' as SpeciesId, y = 100, ground = -200 as number
   // main と同じく、群れには海面より下を床にしない
   const floor: FloorHeight = (x, z) => Math.max(0, seabed(x, z));
   const sleep = createSleep();
-  startSleep(sleep, createClock(), 8);
+  const clock = createClock();
+  startSleep(sleep, clock, 8);
   const whales = () => herd.pods.flatMap((pod) => pod.whales);
   const world = createWorld();
   const swimmer = world.whale;
@@ -60,7 +61,7 @@ function scene({ species = 'orca' as SpeciesId, y = 100, ground = -200 as number
   };
   const add = (seed: number, x: number, z: number, kind: SpeciesId = species) =>
     createPod(herd, individualOf(kind, seed), { x, y, z }, 0).whales[0]!;
-  return { herd, around, player, sleep, whales, run, add };
+  return { herd, around, player, sleep, clock, whales, run, add };
 }
 
 /** 1 フレームごとの位置と向きの変化の最大値 */
@@ -87,6 +88,45 @@ function track(whales: () => Npc[]) {
 }
 
 describe.each(['orca', 'sperm'] as const)('the company which comes to a sleeping %s', (species) => {
+  it.each<[number, number?]>([[0.1], [0.5], [4], [5], [9], [1, 8], [1, 9.5]])('does not wake before the last one has arrived, pressed after %s and %s seconds', (seconds, again) => {
+    const { sleep, clock, whales, run } = scene({ species });
+    const tick = () => {
+      stepClock(clock, DT);
+      stepSleep(sleep, clock, DT, arrivalSeconds(sleep, species));
+    };
+    let speeds: number[] | undefined;
+    const watch = () => {
+      tick();
+      if (sleep.phase !== 'sleeping') speeds ??= whales().map((npc) => npc.speed);
+    };
+    run(seconds, tick);
+    wake(sleep, clock, arrivalSeconds(sleep, species));
+    if (again !== undefined) {
+      run(again - seconds, watch);
+      wake(sleep, clock, arrivalSeconds(sleep, species));
+    }
+    run(20, watch);
+
+    expect(speeds).toHaveLength(COMPANIONS[species]);
+    expect(Math.max(...speeds!)).toBeLessThan(1);
+  });
+
+  it('waits on for the last one when it takes longer than first reckoned', () => {
+    const { sleep, clock, whales, run } = scene({ species });
+    let speeds: number[] | undefined;
+    const tick = () => {
+      stepClock(clock, DT);
+      stepSleep(sleep, clock, DT, arrivalSeconds(sleep, species));
+      if (sleep.phase !== 'sleeping') speeds ??= whales().map((npc) => npc.speed);
+    };
+    run(0.65, tick);
+    wake(sleep, clock, 1);
+    run(30, tick);
+
+    expect(speeds).toHaveLength(COMPANIONS[species]);
+    expect(Math.max(...speeds!)).toBeLessThan(1);
+  });
+
   it('appears out of sight, and never by fading', () => {
     const { around, player, whales, run } = scene({ species });
     const known = new Set<Npc>();

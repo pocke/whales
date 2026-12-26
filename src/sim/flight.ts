@@ -233,7 +233,9 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
   const speed = Math.max(MIN_SPEED, nextSpeed(whale, controls, idleBefore, dt));
   whale.dash = approach(whale.dash, (controls.dash ?? 0) > 0 ? 1 : 0, dt, (controls.dash ?? 0) > 0 ? DASH_RISE : DASH_FALL);
   // 弧の最後のステップで泳ぎに戻すと、弧の上下の速さが残ったまま傾きに足されて、頭が 1 ステップだけ下がる
-  const leap = whale.leap && !endLeap(whale, whale.leap, controls, floor) ? whale.leap : null;
+  const arc = whale.leap;
+  const ended = arc !== null && endLeap(whale, arc, controls, floor);
+  const leap = ended ? null : arc;
   // 跳ねている間は速くならないので打たない。押したまま着水すると、その時の速さに見合う強さで打つ
   const beat = {
     held: (controls.dash ?? 0) > 0 && !leap,
@@ -280,8 +282,14 @@ export function stepWhale(whale: WhaleState, controls: Controls, frameTime: numb
   const needed = climbNeeded(whale, yaw, speed * drag, floor);
   // vertical を needed で置き換えると下降中の速度が 1 ステップで消えるので、足りない分を徐々に足す
   const shortfall = needed > 0 ? Math.max(0, needed - vertical) : 0;
-  const avoid = approach(whale.avoid, shortfall, dt, shortfall > whale.avoid ? 0.3 : 0.8);
+  let avoid = approach(whale.avoid, shortfall, dt, shortfall > whale.avoid ? 0.3 : 0.8);
   vertical += avoid;
+  // 浮き上がりは一度に掛かるので、上っている弧から戻るコマでは打ち消して、avoid が戻るのに合わせて少しずつ出す。
+  // lift に持たせても、地面の近くでは下向きの速さが絞られて消える。下りの弧で打ち消すと、地面へ向かう速さが残って深く沈む
+  if (ended && arc.y > 0 && vertical > arc.y) {
+    avoid -= vertical - arc.y;
+    vertical = arc.y;
+  }
 
   const beforeY = whale.position.y;
   const midYaw = (whale.yaw + yaw) / 2;

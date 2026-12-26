@@ -1,16 +1,23 @@
 /** 水面より下の体に深度を書く面の高さの下限 (m) */
 export const SEE_THROUGH_LEVEL = 0.65;
 
+/** 水面より下の体に深度を書く面の高さ。絵本の仕上げも、この高さの画素を海面と区別するのに使う */
+export const SEE_THROUGH_HEIGHT = /* glsl */ `
+float seeThroughLevel(float reach, float cameraHeight, float water) {
+  // 波の一番高い所より上に置かないと、波の山に隠れる。カメラが低いときは、その少し下
+  return max(min(max(reach, ${SEE_THROUGH_LEVEL}), cameraHeight - .05), water + .02);
+}`;
+
 /**
  * 海面は不透明に描くので、水面のすぐ下の体は、水面の深度を書いて海の手前に出し、水の色を重ねる。
  * applyFog の前に呼んで、返った位置で霧を掛ける。呼ぶ main は、どの画素でも先に #include <logdepthbuf_fragment> をしておく
  */
 export const SEE_THROUGH = /* glsl */ `
 uniform mat4 projectionMatrix;
+${SEE_THROUGH_HEIGHT}
 vec3 seeThroughSurface(vec3 p, inout vec3 color) {
   vec3 shown = p;
-  // 波の一番高い所より上に置かないと、波の山に隠れる。カメラが低いときは、その少し下
-  float level = max(min(max(waveReach, ${SEE_THROUGH_LEVEL}), cameraPosition.y - .05), waterLevel + .02);
+  float level = seeThroughLevel(waveReach, cameraPosition.y, waterLevel);
   // 水面より少し上の体も波の山に隠れるので、同じように手前へ出す
   if (p.y < level && !underwaterPixel(p)) {
     vec3 ray = p - cameraPosition;

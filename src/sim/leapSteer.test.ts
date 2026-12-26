@@ -241,6 +241,23 @@ describe('land which the arc was not checked against', () => {
   });
 });
 
+describe('handing an arc back to swimming low over high land', () => {
+  const plateau: FloorHeight = () => 60;
+
+  it.each([0.5, 1.5, 2.5])('keeps the %f m/s it was rising at, though the ground lifts the whale', (rising) => {
+    const whale = createWhale(74);
+    whale.speed = 24;
+    whale.leap = { x: 24, y: rising, z: 0, launch: 40 };
+    stepWhale(whale, { ...NO_CONTROLS, climb: 1 }, DT, plateau);
+
+    expect(whale.leap).toBeNull();
+    expect(Math.abs(whale.verticalSpeed - rising)).toBeLessThan(1);
+    const seen = jolts(whale);
+    fly(whale, 2, { climb: 1 }, seen.watch, plateau);
+    expect(seen.worst.vertical).toBeLessThan(1.5);
+  });
+});
+
 describe('arcs beside real coasts', () => {
   const terrain = createTerrain(1);
   const floor: FloorHeight = (x, z) => terrain.height(x, z);

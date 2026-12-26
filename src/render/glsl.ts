@@ -1,4 +1,5 @@
 import { PATTERN_PERIOD, SWELLS } from '../sim/terrainWaves';
+import { SEE_THROUGH_LEVEL } from './seeThrough';
 
 /** underwaterRay の中身。forward はカメラの向き。viewMatrix がカメラと違うパスは、これを直接使う */
 export const STARTS_UNDER_WATER = /* glsl */ `
@@ -184,8 +185,8 @@ vec3 surfaceAhead(vec3 d) {
   return mix(waterMid * waterLight() * 1.3, mirrored, .55);
 }
 bool hiddenBySurface(vec3 p) {
-  // しきい値は波の谷より下。浅くすると、空から見た海面まで塗りつぶす。uniform を渡さないシェーダーは 0.65 m
-  return cameraPosition.y < waterLevel + 3. && p.y < -max(waveReach, .65);
+  // しきい値は波の谷より下。浅くすると、空から見た海面まで塗りつぶす。uniform を渡さないシェーダーは SEE_THROUGH_LEVEL
+  return cameraPosition.y < waterLevel + 3. && p.y < -max(waveReach, ${SEE_THROUGH_LEVEL});
 }
 
 /** 水中かどうかは worldPosition の画素ごとに決め、空気中のもやの距離と向きは hazeAt で決める */

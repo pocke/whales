@@ -51,7 +51,7 @@ export function createPictureBook(
   const scene = new THREE.Scene();
   const clip = createRiftClip();
   const lighting = { ...createLighting(style), ...clip };
-  const gouache = style === 'pictureBook' ? createGouache(quality, lighting.waterLevel) : null;
+  const gouache = style === 'pictureBook' ? createGouache(quality, lighting.waterLevel, lighting.waveReach) : null;
   const whales = createWhaleView(lighting, style, meshes);
   const spouts = createSpouts(lighting, style);
   const rings = createRings(lighting, style);

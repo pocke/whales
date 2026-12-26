@@ -33,7 +33,7 @@ import { loadWorld } from './share/worldSeed';
 import { createTerrain, SEA_LEVEL } from './sim/terrain';
 import { overrideStart, placeAt } from './sim/terrainStart';
 import { createStartControl, relocate } from './sim/startPlace';
-import { chooseSwimmer, createSwap, stepSwap } from './sim/swap';
+import { chooseSwimmer, createSwap, openHeading, stepSwap } from './sim/swap';
 import { setHour } from './sim/time';
 import { gatherSleepers } from './sim/sleepCompany';
 import { lowPolyGround } from './sim/lowPolyGround';
@@ -146,7 +146,7 @@ let warmed: Promise<unknown> = Promise.resolve();
 // メニューや設定の画面では世界が止まっているので、何かが変わったときだけ描き直す
 let needsRender = true;
 /** 選択画面でクジラの周りを回るカメラと、出入りするクジラ。プレイ中のカメラは動かさずに残す */
-let preview = { camera, swap: createSwap(player, { lookYaw: 0, swimPhase: 0 }) };
+let preview = { yaw: 0, camera, swap: createSwap(player, { lookYaw: 0, swimPhase: 0 }) };
 /** 泳いでいてメニューを開いた時刻。Esc の判定に使う */
 let menuOpened = 0;
 /** 続けて押した 2 回目とみなす間隔 (ミリ秒) */
@@ -228,7 +228,10 @@ const dispatch = (event: ScreenEvent) => {
   if (screen.name === 'menu' && previous === 'playing') menuOpened = performance.now();
   if (screen.name !== previous) screenShown = performance.now();
   if (screen.name === 'select') {
-    preview = { camera: createCamera(world.whale, camera.scale), swap: createSwap(player, { lookYaw: -2.3, swimPhase: world.whale.swimPhase }) };
+    const { position, yaw } = world.whale;
+    const { yaw: facing, side } = openHeading(yaw, position.y, (angle, along) =>
+      seabed(position.x + world.origin.x + Math.cos(angle) * along, position.z + world.origin.z + Math.sin(angle) * along));
+    preview = { yaw: facing, camera: createCamera({ ...world.whale, yaw: facing }, camera.scale), swap: createSwap(player, { lookYaw: side > 0 ? 2.3 : -2.3, swimPhase: world.whale.swimPhase, calm: reducedMotion.matches, seaward: side }) };
     preview.camera.lookYaw = preview.swap.lookYaw;
   }
   if (event === 'toTitle' || (screen.name === 'select' && screen.from === 'menu')) showCurrentPlace();
@@ -480,7 +483,7 @@ function start() {
     const { whale } = world;
     // 選択画面ではクジラと時計を止めたまま、泳ぐ動きと雨や波だけを進める。泳ぎと出入りは preview.swap が持つ
     const viewed = name === 'photo' ? photo.camera(whale, photoFloor) : name === 'select' ? preview.camera : camera;
-    const swimming = { ...whale, roll: 0, yawRate: 0, speed: Math.min(whale.speed, MAX_SPEED), dash: 0, kick: createKick() };
+    const swimming = { ...whale, yaw: name === 'select' ? preview.yaw : whale.yaw, roll: 0, yawRate: 0, speed: Math.min(whale.speed, MAX_SPEED), dash: 0, kick: createKick() };
     // 選択画面と写真は、止めた画を落ち着いて見る
     renderer.widen(name === 'select' || name === 'photo' ? 0 : dashWidening(whale.dash, reducedMotion.matches, kickSurge(whale, whale.tempo)));
     renderer.setFraming(name === 'photo' ? photo.framing() : ui.framing());
@@ -580,15 +583,20 @@ function start() {
       needsRender = true;
     } else if (name === 'select') {
       const halfTan = sideHalfTan(verticalFov(innerWidth / innerHeight), innerWidth, innerHeight, ui.framing());
-      const { position, yaw } = world.whale;
-      const ahead = forwardVector(yaw, bodyPitch(world.whale));
-      stepSwap(preview.swap, dt, halfTan, (along) =>
-        seabed(position.x + ahead.x * along + world.origin.x, position.z + ahead.z * along + world.origin.z) - position.y - ahead.y * along);
+      const { position } = world.whale;
+      const ahead = forwardVector(preview.yaw, bodyPitch(world.whale));
+      stepSwap(
+        preview.swap,
+        dt,
+        halfTan,
+        (along) => seabed(position.x + ahead.x * along + world.origin.x, position.z + ahead.z * along + world.origin.z) - position.y - ahead.y * along,
+        (along) => -position.y - ahead.y * along,
+      );
       // 雨や波は world.time の経過秒で動く
       world.time += dt;
       preview.camera.lookYaw = preview.swap.lookYaw;
       preview.camera.scale = preview.swap.scale;
-      stepCamera(preview.camera, { ...world.whale, dash: 0, kick: createKick() }, { freeLook: true, title: false }, dt, cameraFloor);
+      stepCamera(preview.camera, { ...world.whale, yaw: preview.yaw, dash: 0, kick: createKick() }, { freeLook: true, title: false }, dt, cameraFloor);
       needsRender = true;
     }
     riftHint(rifts.rift.phase, screen.name !== 'photo' && screen.name !== 'select');

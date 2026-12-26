@@ -85,6 +85,25 @@ describe('sleep', () => {
   });
 });
 
+describe('起こされて仲間を待つ', () => {
+  it('仲間がいつまでも着かなくても、眠り始めから 30 秒で起き始める', () => {
+    const sleep = createSleep();
+    const clock = createClock(20);
+    startSleep(sleep, clock, 10);
+    wake(sleep, clock, 100);
+    const run = (seconds: number) => {
+      for (let i = 0; i < seconds * 10; i++) {
+        stepClock(clock, 0.1);
+        stepSleep(sleep, clock, 0.1, 100);
+      }
+    };
+    run(29);
+    expect(sleep.phase).toBe('sleeping');
+    run(2);
+    expect(sleep.phase).toBe('waking');
+  });
+});
+
 describe('a night through to the waking', () => {
   const sleepThrough = (world: World, hours: number, pressed: number) => {
     const sleep = createSleep();
