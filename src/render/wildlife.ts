@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RIVER_POINTS, RIVER_STEP, riverWake } from '../sim/river';
+import { FADE_FROM, FADE_TO, RIVER_POINTS, RIVER_STEP, riverWake, WAKE_POINTS } from '../sim/river';
 import { BIRDS, NEAR, type Wildlife } from '../sim/wildlife';
 import { QUALITY, type CurrentQuality } from '../settings/quality';
 import { smoothstep } from '../sim/math';
@@ -12,8 +12,6 @@ import { styleDefines, type StyleId } from './style';
 
 /** 画質が高いときの、川 1 本の魚の数 */
 const FISH = 200;
-/** riverWake の点の数 */
-const WAKE_POINTS = 14;
 
 const lightingPars = /* glsl */ `
 ${COMMON}
@@ -153,7 +151,8 @@ void main() {
   vec3 turned = vec3(p.x * c - p.z * s, p.y, p.x * s + p.z * c);
   // 追い越すときにカメラの目の前を通る鳥は、画面を覆わないように縮める
   float range = distance(iPlace.xyz, cameraPosition);
-  float far = clamp(range / 48., 1., 2.6) * smoothstep(5., 18., range);
+  // 遠くの鳥は、大きさが 0 になる距離の手前で拡大をやめて、点のように小さくしておく
+  float far = mix(clamp(range / 48., 1., 2.6), 1., smoothstep(150., ${FADE_FROM}., range)) * smoothstep(5., 18., range);
   vec4 world = vec4(iPlace.xyz + turned * far * iShow, 1.);
   vWorld = world.xyz;
 #if STYLE == 0
@@ -247,14 +246,24 @@ vec3 swim(vec4 h, vec4 k, float later, out float along) {
   // 縁の数匹は、はぐれてまた戻る
   if (k.x > .92) {
     float out_ = pow(max(sin(t * .17 + k.y * 30.), 0.), 3.) * 8.;
-    lane += sign(side) * out_;
-    lift += sign(rise) * out_ * .3;
+    // side や rise は 0 をまたぐので、はぐれる向きは魚ごとに変わらない angle で決める
+    lane += sign(cos(angle)) * out_;
+    lift += sign(sin(angle)) * out_ * .3;
   }
   return center + right * lane + up * lift;
 }
 
+/**
+ * 線や体の軸からのずれ off を、外へ reach だけ広げる向き。off の向きをそのまま正規化すると、
+ * 線の上を通る魚が反対側へ跳ぶので、上下の逃げ先 up を足して、中心の近くはなだらかにする
+ */
+vec3 aside(vec3 off, float up, float reach) {
+  vec3 d = off + vec3(0., up * reach * .5, 0.);
+  return d / sqrt(dot(d, d) + reach * reach * .12) * reach;
+}
+
 /** プレイヤーの通り道と、ほかのクジラの体からよける */
-vec3 dodge(vec3 p, vec3 bias) {
+vec3 dodge(vec3 p, float up) {
   float strength = 0., sum = 0.;
   vec3 from = vec3(0.);
   for (int i = 0; i < ${WAKE_POINTS - 1}; i++) {
@@ -268,22 +277,15 @@ vec3 dodge(vec3 p, vec3 bias) {
     sum += share;
     strength = max(strength, f);
   }
-  if (sum > 0.) {
-    vec3 away = from / sum + bias * room * .3;
-    p += away / max(length(away), 1e-3) * room * strength;
-  }
-  // カメラとクジラの間にいる魚は、視線の外へずれる
-  vec3 sight = wake[1].xyz - cameraPosition;
-  vec3 blocked = p - cameraPosition - sight * clamp(dot(p - cameraPosition, sight) / max(dot(sight, sight), 1e-4), 0., 1.);
-  p += blocked / max(length(blocked), 1e-3) * room * .7 * exp(-dot(blocked, blocked) / (room * room * .5));
+  if (sum > 0.) p += aside(from / sum, up, room) * strength;
   for (int i = 0; i < ${NEAR}; i++) {
     float size = whales[i].w;
     if (size <= 0.) continue;
     vec3 axis = vec3(axes[i].x, 0., axes[i].y);
     vec3 off = p - whales[i].xyz;
     off -= axis * clamp(dot(off, axis), -size * .5, size * .5);
-    float gap = length(off), keep = size * .3 + 2.5;
-    p += off / max(gap, 1e-3) * keep * exp(-gap * gap / (keep * keep));
+    float keep = size * .3 + 2.5;
+    p += aside(off, up, keep) * exp(-dot(off, off) / (keep * keep));
   }
   return p;
 }
@@ -298,11 +300,11 @@ void main() {
   forward = normalize(forward + vec3(sin(time * .9 + k.x * 40.), .4 * sin(time * .7 + k.y * 40.), cos(time * .8 + k.z * 40.)) * .13);
   vec3 side = normalize(cross(forward, vec3(0., 1., 0.)) + vec3(0., 0., 1e-4));
   vec3 up = cross(side, forward);
-  vec3 center = dodge(here, k.xyz * 2. - 1.);
+  vec3 center = dodge(here, k.z < .5 ? -1. : 1.);
   vec3 p = position;
   float away = distance(center, cameraPosition);
   // プレイヤーから遠くの魚は点より小さくする。sim はこの先で川を置き直す
-  float size = (1.8 + 1.3 * k.y * k.y + .2 * k.w) * clamp(away / 30., 1., 2.2) * smoothstep(3., 12., away) * (1. - smoothstep(300., 420., distance(center, wake[1].xyz)));
+  float size = (1.8 + 1.3 * k.y * k.y + .2 * k.w) * mix(clamp(away / 30., 1., 2.2), 1., smoothstep(150., ${FADE_FROM}., away)) * smoothstep(3., 12., away) * (1. - smoothstep(${FADE_FROM}., ${FADE_TO}., distance(center, wake[1].xyz)));
 #if STYLE == 3
   float wave = time * (6. + 2. * h.y) + h.y * 6.2832 + p.x * 6.;
   float reach = .5 - p.x;
@@ -502,7 +504,7 @@ export function createWildlifeView(lighting: Lighting, style: StyleId, wildlife:
       for (const flock of wildlife.flocks) {
         for (const bird of flock.birds) {
           // プレイヤーから遠くの鳥は点より小さくする。sim はこの先で群れを置き直す
-          shows.setX(at, 1 - smoothstep((Math.hypot(bird.x - player.x, bird.y - player.y, bird.z - player.z) - 300) / 120));
+          shows.setX(at, 1 - smoothstep((Math.hypot(bird.x - player.x, bird.y - player.y, bird.z - player.z) - FADE_FROM) / (FADE_TO - FADE_FROM)));
           places.setXYZW(at++, bird.x - origin.x, bird.y, bird.z - origin.z, flock.yaw);
         }
       }

@@ -171,6 +171,20 @@ describe('a river of fish', () => {
     expect(longest).toBeLessThan(240);
   });
 
+  it.each([1, 2, 3, 4])('reaches a whale which keeps circling (seed %i)', (seed) => {
+    const wildlife = createWildlife(seed);
+    const player = whale();
+    let fish = 0;
+    let birds = 0;
+    cruise(wildlife, player, 900, 14, () => {
+      player.yaw = wrapAngle(player.yaw + 0.25 * DT);
+      if (wildlife.rivers.some((river) => gap(river, player) < 60)) fish += DT;
+      if (wildlife.flocks.some((f) => f.birds.some((b) => Math.hypot(b.x - player.x, b.y - player.y, b.z - player.z) < 60))) birds += DT;
+    });
+    expect(fish).toBeGreaterThan(60);
+    expect(birds).toBeGreaterThan(30);
+  });
+
   it('flows past on a different heading from time to time', () => {
     const angles: number[] = [];
     for (const seed of [1, 2, 3, 4, 5, 6]) {

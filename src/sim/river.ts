@@ -17,6 +17,9 @@ const CLEARANCE = 16;
 const HALF_WIDTH = 18;
 /** プレイヤーからこれより遠い魚や鳥は、置き直しても見えない。消える距離は render/wildlife.ts */
 export const HIDDEN = 460;
+/** 魚と鳥は、プレイヤーからこの間の距離で大きさが 0 になる */
+export const FADE_FROM = 300;
+export const FADE_TO = 420;
 /** 出会うまでの秒数の下限と上限、2 本の川の到着をずらす秒数 */
 const SOON = 20;
 const LATE = 100;
@@ -32,9 +35,7 @@ export interface River {
   from: number;
   /** 帯の先頭の弧長 */
   head: number;
-  /** 帯の長さ */
   length: number;
-  /** 流れる速さ */
   speed: number;
   /** 置き直すたびに増える */
   born: number;
@@ -201,6 +202,10 @@ function aimAt(river: River, player: Vec3, drift: Vec3, wait: number, ground: Fl
     y: heightAt(player, drift, wait),
     z: player.z + drift.z * wait + Math.cos(heading) * river.aside,
   };
+  // 地面を調べるのは重いので、平らな地面で引いても見えてしまう候補は先に捨てる
+  const flat = { ...river };
+  lay(flat, meet, heading + river.angle, wait, () => -Infinity);
+  if (!hidden(flat, player)) return false;
   const trial = { ...river };
   lay(trial, meet, heading + river.angle, wait, ground);
   if (!hidden(trial, player)) return false;
@@ -272,6 +277,8 @@ export interface Wake {
 
 /** 通り道を覚えておく点の数と間隔。覚えている間をかけて、魚は流れへ戻る */
 const SAMPLES = 12;
+/** riverWake の点の数 */
+export const WAKE_POINTS = SAMPLES + 2;
 const INTERVAL = 0.4;
 const FADE = SAMPLES * INTERVAL - INTERVAL;
 /** この秒数だけ先の場所から、魚はよけ始める */
