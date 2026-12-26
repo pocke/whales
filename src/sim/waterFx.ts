@@ -1,4 +1,6 @@
 import { clamp } from './math';
+import { FOOTPRINT_LIFE, type Footprint } from './seaReaction';
+import { splashShape } from './spray';
 
 /** 水面を横切ったかを調べるクジラ。位置はワールド座標 */
 export interface Body {
@@ -60,6 +62,13 @@ export interface SplashEvent {
 /** しぶきと波紋が消えるまでの秒数 */
 export const SPLASH_LIFE = 6;
 const POOL = 48;
+/** 海面に残る跡のうち、着水と飛び出しの枠と、引き波の枠 */
+const SPLASH_MARKS = 6;
+const WAKE_MARKS = 10;
+/** 引き波の跡を置く間隔。体長との比 */
+const WAKE_SPACING = 0.45;
+/** これより遅い体は泡を引かない (m/s) */
+const WAKE_SPEED = 4;
 /** 水面をかすめている間に繰り返さないための間隔 */
 const REPEAT = 0.8;
 const DRIP_SECONDS = 4;
@@ -95,6 +104,9 @@ interface Track {
   dripUntil: number;
   nextDrip: number;
   seen: number;
+  /** 最後に引き波の跡を置いた場所 */
+  wakeX: number;
+  wakeZ: number;
 }
 
 export interface WaterFx {
@@ -105,6 +117,10 @@ export interface WaterFx {
   time: number;
   tracks: Map<number, Track>;
   next: number;
+  /** 前の SPLASH_MARKS 個は着水と飛び出し、残りは引き波 */
+  footprints: Footprint[];
+  nextMark: number;
+  nextWake: number;
 }
 
 export const createWaterFx = (): WaterFx => ({
@@ -123,12 +139,33 @@ export const createWaterFx = (): WaterFx => ({
   time: 0,
   tracks: new Map(),
   next: 0,
+  footprints: Array.from({ length: SPLASH_MARKS + WAKE_MARKS }, () => ({ x: 0, z: 0, yaw: 0, radius: 0, strength: 0, start: -1, wave: false })),
+  nextMark: 0,
+  nextWake: 0,
 });
 
 function emit(fx: WaterFx, kind: SplashKind, body: Pick<Body, 'x' | 'z' | 'length' | 'yaw'>, y: number, strength: number) {
   const slot = fx.splashes[fx.next % POOL];
   Object.assign(slot, { kind, x: body.x, y, z: body.z, yaw: body.yaw, size: body.length, strength, start: fx.time, seed: fx.next % 997 });
   fx.next++;
+  if (kind === 'drip') return;
+  const { radius } = splashShape(slot);
+  Object.assign(fx.footprints[fx.nextMark++ % SPLASH_MARKS]!, { x: body.x, z: body.z, yaw: body.yaw, radius, strength, start: fx.time, wave: true });
+}
+
+function wake(fx: WaterFx, track: Track, body: Body, crossing: Crossing) {
+  if (body.speed < WAKE_SPEED || Math.hypot(crossing.x - track.wakeX, crossing.z - track.wakeZ) < body.length * WAKE_SPACING) return;
+  track.wakeX = crossing.x;
+  track.wakeZ = crossing.z;
+  Object.assign(fx.footprints[SPLASH_MARKS + (fx.nextWake++ % WAKE_MARKS)]!, {
+    x: crossing.x,
+    z: crossing.z,
+    yaw: crossing.yaw,
+    radius: body.length * 0.16,
+    strength: crossing.churn * crossing.opacity * 0.4,
+    start: fx.time,
+    wave: false,
+  });
 }
 
 /** 水面の上に出た尾びれから落ちる滴。span は尾びれの幅 */
@@ -145,8 +182,9 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
     if (crossing) fx.collars.push(crossing);
     let track = fx.tracks.get(body.id);
     if (!track) {
-      fx.tracks.set(body.id, (track = { y: body.y, lastSplash: -Infinity, dripUntil: 0, nextDrip: 0, seen: 0 }));
+      fx.tracks.set(body.id, (track = { y: body.y, lastSplash: -Infinity, dripUntil: 0, nextDrip: 0, seen: 0, wakeX: Infinity, wakeZ: Infinity }));
     }
+    if (crossing) wake(fx, track, body, crossing);
     const kind = track.y >= 0 && body.y < 0 ? 'enter' : track.y < 0 && body.y >= 0 ? 'exit' : null;
     track.y = body.y;
     track.seen = fx.time;
@@ -165,5 +203,6 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
   }
   for (const [id, track] of fx.tracks) if (track.seen !== fx.time) fx.tracks.delete(id);
   for (const splash of fx.splashes) if (splash.start >= 0 && fx.time - splash.start > SPLASH_LIFE) splash.start = -1;
+  for (const mark of fx.footprints) if (mark.start >= 0 && fx.time - mark.start > FOOTPRINT_LIFE) mark.start = -1;
   return events;
 }

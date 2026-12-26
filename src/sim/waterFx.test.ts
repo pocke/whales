@@ -56,6 +56,36 @@ describe('stepWaterFx', () => {
   });
 });
 
+describe('the marks left on the sea', () => {
+  const marks = (fx: WaterFx) => fx.footprints.filter((f) => f.start >= 0);
+
+  it('stay long after the splash is gone', () => {
+    const fx = createWaterFx();
+    follow(fx, [1, -1], -12);
+    for (let i = 0; i < 200; i++) stepWaterFx(fx, [body(-30)], 0.1);
+    expect(marks(fx).map((f) => f.wave)).toContain(true);
+    for (let i = 0; i < 200; i++) stepWaterFx(fx, [body(-30)], 0.1);
+    expect(marks(fx)).toEqual([]);
+  });
+
+  it('are wider for a longer whale', () => {
+    const radius = (length: number) => {
+      const fx = createWaterFx();
+      for (const y of [1, -1]) stepWaterFx(fx, [body(y, -12, length)], 0.1);
+      return marks(fx)[0]!.radius;
+    };
+    expect(radius(26)).toBeGreaterThan(radius(4.6) * 3);
+  });
+
+  it('trail behind a body which swims along the surface, without waves', () => {
+    const fx = createWaterFx();
+    for (let i = 0; i < 100; i++) stepWaterFx(fx, [{ ...body(0.3), x: i * 0.8, speed: 8 }], 0.1);
+    const wake = marks(fx).filter((f) => !f.wave);
+    expect(wake.length).toBeGreaterThan(3);
+    expect(wake.length).toBeLessThan(fx.footprints.length);
+  });
+});
+
 describe('surfaceCrossing', () => {
   const pitched = (y: number, pitch: number, speed = 8): Body => ({ ...body(y), pitch, speed });
 
