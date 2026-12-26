@@ -15,7 +15,7 @@ const SLOPE = 5;
 const CLEARANCE = 16;
 /** 帯の厚みの外側にいる魚の分だけ、地面は横にも見る */
 const HALF_WIDTH = 18;
-/** プレイヤーからこれより遠い魚や鳥は、置き直しても見えない。消える距離は render/wildlife.ts */
+/** プレイヤーからこれより遠い魚や鳥は、置き直しても見えない */
 export const HIDDEN = 460;
 /** 魚と鳥は、プレイヤーからこの間の距離で大きさが 0 になる */
 export const FADE_FROM = 300;

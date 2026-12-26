@@ -185,6 +185,46 @@ describe('a river of fish', () => {
     expect(birds).toBeGreaterThan(30);
   });
 
+  it('still reaches a whale which turns very gently', () => {
+    let meetings = 0;
+    for (let seed = 1; seed <= 4; seed++) {
+      const wildlife = createWildlife(seed);
+      const player = whale();
+      cruise(wildlife, player, 900, 14, (t) => {
+        player.yaw = wrapAngle(player.yaw + 0.05 * DT);
+        // 泳ぎ始めに置く川は数えない
+        if (t > 300 && wildlife.rivers.some((river) => gap(river, player) < 100)) meetings += DT;
+      });
+    }
+    expect(meetings).toBeGreaterThan(60);
+  });
+
+  it.each([
+    ['turns back every minute', (t: number) => (Math.floor(t / 60) % 2 ? Math.PI : 0), () => 14],
+    ['dashes now and then', () => 0, (t: number) => (t % 40 < 8 ? DASH_SPEED : 14)],
+  ])('keeps meeting a whale which %s', (_, heading, speed) => {
+    const gaps: number[] = [];
+    for (let seed = 1; seed <= 6; seed++) {
+      const wildlife = createWildlife(seed);
+      const player = whale();
+      let last = 0;
+      let longest = 0;
+      for (let t = 0; t < 900; t += DT) {
+        // U ターンは 0.6 rad/s で回る
+        const turn = wrapAngle(heading(t) - player.yaw);
+        player.yaw = wrapAngle(player.yaw + Math.max(-0.6 * DT, Math.min(0.6 * DT, turn)));
+        player.x += Math.cos(player.yaw) * speed(t) * DT;
+        player.z += Math.sin(player.yaw) * speed(t) * DT;
+        moveWildlife(wildlife, player, [], flat, DT);
+        if (wildlife.rivers.some((river) => gap(river, player) < 100)) last = t;
+        longest = Math.max(longest, t - last);
+      }
+      gaps.push(longest);
+    }
+    gaps.sort((a, b) => a - b);
+    expect(gaps[3]).toBeLessThan(240);
+  });
+
   it('flows past on a different heading from time to time', () => {
     const angles: number[] = [];
     for (const seed of [1, 2, 3, 4, 5, 6]) {

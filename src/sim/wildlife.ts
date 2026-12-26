@@ -1,6 +1,6 @@
 import { cameraScaleFor } from './camera';
 import { CRUISE_SPEED, type FloorHeight, type Vec3 } from './flight';
-import { approach, clamp, createRandom } from './math';
+import { approach, clamp, createRandom, wrapAngle } from './math';
 import {
   AIM,
   createRivers,
@@ -20,8 +20,9 @@ export const BIRDS = 7;
 const FLOCKS = 2;
 /** プレイヤーの速度をならす時定数 (秒) */
 const DRIFT_TAU = 4;
-/** 旋回を続けているかを見分ける、速度を長くならす時定数 (秒) */
-const COURSE_TAU = 30;
+/** 向きが TURN_RATE (rad/s) より速く、同じ側へ CIRCLE 秒より長く変わり続けたら旋回中とみなす */
+const TURN_RATE = 0.03;
+const CIRCLE = 12;
 /** 定位置へ寄る速さの上限。群れの速さ以上にすると後ろ向きに飛ぶ */
 const SHIFT_SPEED = 9;
 /** 出会うまでの秒数の下限と上限、2 つの群れの到着をずらす秒数 */
@@ -96,8 +97,10 @@ export interface Wildlife {
   wake: Wake[];
   /** 川を置く先を見積もるのに使う、プレイヤーのならした速度 */
   drift: Vec3;
-  /** drift より長くならした速度。旋回を続けると打ち消し合って小さくなる */
-  course: Vec3;
+  /** ならした向きの変化 (rad/s) と、それが続いている秒数 */
+  turn: number;
+  turning: number;
+  yaw: number;
   /** 川や群れを向ける先の見積もりに使う速度 */
   heading: Vec3;
   velocity: Vec3;
@@ -136,7 +139,9 @@ export function createWildlife(seed: number): Wildlife {
     near: [],
     wake: [],
     drift: { x: 0, y: 0, z: 0 },
-    course: { x: 0, y: 0, z: 0 },
+    turn: 0,
+    turning: 0,
+    yaw: 0,
     heading: { x: 0, y: 0, z: 0 },
     velocity: { x: 0, y: 0, z: 0 },
     length: 14,
@@ -374,7 +379,7 @@ export function moveWildlife(
   if (!wildlife.placed) {
     wildlife.placed = true;
     Object.assign(wildlife.last, { x: player.x, y: player.y, z: player.z });
-    for (const v of [wildlife.drift, wildlife.course, wildlife.heading]) {
+    for (const v of [wildlife.drift, wildlife.heading]) {
       Object.assign(v, { x: Math.cos(player.yaw ?? 0) * CRUISE_SPEED, y: 0, z: Math.sin(player.yaw ?? 0) * CRUISE_SPEED });
     }
     startFlocks(wildlife, player, ground);
@@ -391,14 +396,15 @@ export function moveWildlife(
   wildlife.velocity = velocity;
   wildlife.length = player.length;
   followWake(wildlife.wake, player, jumped, dt);
-  const { drift, course, heading: aim } = wildlife;
+  const { drift, heading: aim } = wildlife;
   const cruise = { x: Math.cos(player.yaw ?? 0) * CRUISE_SPEED, y: 0, z: Math.sin(player.yaw ?? 0) * CRUISE_SPEED };
-  for (const [average, tau] of [[drift, DRIFT_TAU], [course, COURSE_TAU]] as const) {
-    for (const k of ['x', 'y', 'z'] as const) average[k] = jumped ? cruise[k] : approach(average[k], velocity[k], dt, tau);
-  }
+  for (const k of ['x', 'y', 'z'] as const) drift[k] = jumped ? cruise[k] : approach(drift[k], velocity[k], dt, DRIFT_TAU);
+  const turned = jumped ? 0 : wrapAngle((player.yaw ?? 0) - wildlife.yaw) / Math.max(dt, 1e-3);
+  wildlife.yaw = player.yaw ?? 0;
+  wildlife.turn = jumped ? 0 : approach(wildlife.turn, turned, dt, 1);
+  wildlife.turning = Math.abs(wildlife.turn) > TURN_RATE ? wildlife.turning + dt : 0;
   // 旋回を続けるクジラは先へ進まないので、今の向きの先ではなく、今いるあたりで出会うようにする
-  const circling = Math.hypot(course.x, course.z) < Math.hypot(drift.x, drift.z) * 0.5;
-  Object.assign(aim, circling ? { x: 0, y: drift.y, z: 0 } : drift);
+  Object.assign(aim, wildlife.turning > CIRCLE ? { x: 0, y: drift.y, z: 0 } : drift);
   stepRivers(wildlife.rivers, player, aim, ground, dt);
   for (const flock of wildlife.flocks) aimFlock(wildlife, flock, player, ground, dt);
   wildlife.near = nearest(others, wildlife.rivers);
