@@ -389,6 +389,26 @@ describe('山の近くでの入れ替わり', () => {
     }
   });
 
+  it.each([
+    ['humpback', 'blue'],
+    ['narwhal', 'blue'],
+    ['orca', 'humpback'],
+  ] as [SpeciesId, SpeciesId][])('%s から %s へ替わる間に縦の画面を横に回しても、見えているクジラは山を通らない', (from, to) => {
+    const [upright, sideways] = [0.36, 1.03];
+    for (const turned of [0.3, 0.6, 0.9]) {
+      const swap = start(whale(from));
+      chooseSwimmer(swap, whale(to));
+      let lowest = Infinity;
+      for (let t = 0; t < 3; t += DT) {
+        stepSwap(swap, DT, t < turned ? upright : sideways, walls);
+        for (const member of swap.members) {
+          if (member.opacity > 0.3) lowest = Math.min(lowest, member.lift - walls(member.offset));
+        }
+      }
+      expect(lowest, `${turned}s`).toBeGreaterThan(0);
+    }
+  });
+
   it('地面が下にあれば、まっすぐ出入りする', () => {
     const swap = start(whale('humpback'));
     chooseSwimmer(swap, whale('orca'));

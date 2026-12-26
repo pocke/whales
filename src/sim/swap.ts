@@ -81,6 +81,8 @@ const CLEARANCE = 0.35;
 const STEEPEST_PITCH = 0.8;
 /** 去るクジラが測った後に、画面が広がって reach が延びる分の余裕 */
 const WIDENING = 1.2;
+/** 縦の画面を横に回すと halfTan が 3 倍近くになるので、21:9 の画面の値より狭くは測らない */
+const WIDEST = 1.1;
 
 /** 定位置から体の向きに along 進んだ所の地面の、定位置の体の中心から見た高さ */
 export type Ground = (along: number) => number;
@@ -103,7 +105,7 @@ function climb(m: SwapMember, ground: Ground, halfTan: number) {
   // 地面の起伏をなぞると頭が何度も上下するので、前と後ろでそれぞれ 1 本の坂にする
   const { length } = m.individual;
   // 去った後に大きい種を選び直すと reach が延びるので、前は一番大きい種が来たときの距離まで測る
-  const farthest = (DEFAULT_DISTANCE * LARGEST * halfTan + MARGIN * length) * WIDENING;
+  const farthest = (DEFAULT_DISTANCE * LARGEST * Math.max(halfTan, WIDEST) + MARGIN * length) * WIDENING;
   const height =
     m.offset < 0
       ? (m.behind ??= heightToClear(ground, -1, m.reach, length))
