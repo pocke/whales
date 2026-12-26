@@ -9,7 +9,7 @@ import type { StyleId } from './style';
 
 const MESHES = 20;
 
-function setup() {
+function setup(configure: (view: StyleView, style: StyleId) => void = () => {}) {
   /** 温めるためにコンパイルした物の画風を、順に並べる */
   const compiled: string[] = [];
   const webgl = {
@@ -27,7 +27,7 @@ function setup() {
       mesh.name = style;
       scene.add(mesh);
     }
-    return {
+    const view: StyleView = {
       scene,
       clipped: new THREE.Group(),
       clip: createRiftClip(),
@@ -36,6 +36,8 @@ function setup() {
       preload() {},
       update() {},
     };
+    configure(view, style);
+    return view;
   };
   const stage = createStyleStage({
     renderer: { depthMode: 'reversed', camera: new THREE.PerspectiveCamera(), webgl } as never,
@@ -128,6 +130,25 @@ describe('giving up after the preparation has finished', () => {
     expect(stage.rift.phase).toBe('preparing');
     await step(10);
     expect(compiled.length).toBeGreaterThan(prepared);
+  });
+});
+
+describe('giving up on a style', () => {
+  it.each([
+    ['during the preparation', 8],
+    ['after it has been prepared', 120],
+  ])('gives back its buffers (%s)', async (_, waited) => {
+    const release = new Map<string, ReturnType<typeof vi.fn>>();
+    const { stage, frames } = setup((view, style) => {
+      release.set(style, (view.release = vi.fn()));
+    });
+    stage.requestStyle('realistic');
+    stage.step(createWorld(), createHerd(1), createCamera(createWorld().whale), 14, 1 / 60);
+    await frames(waited);
+    stage.requestStyle('pictureBook');
+    await frames(20);
+    expect(release.get('realistic')).toHaveBeenCalled();
+    expect(release.get('pictureBook')).not.toHaveBeenCalled();
   });
 });
 

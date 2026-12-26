@@ -29,6 +29,8 @@ export interface CloudsView {
   warmUp?(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera): Promise<void>;
   update(world: World): void;
   prepare(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera): void;
+  /** 描かない間は持たなくてよいバッファを手放す */
+  release?(): void;
   composite?(
     renderer: THREE.WebGLRenderer,
     camera: THREE.PerspectiveCamera,
