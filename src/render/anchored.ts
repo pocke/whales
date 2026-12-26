@@ -2,7 +2,7 @@
 // Bénard et al. "Dynamic Solid Textures for Real-Time Coherent Stylization" (https://artis.inrialpes.fr/Publications/2009/BBT09)
 // の、距離に応じて 2 の冪の段を混ぜて画面での大きさを保つやり方
 import * as THREE from 'three';
-import { SPECIES } from '../whale/species';
+import { shapeOf, SPECIES } from '../whale/species';
 import { bodyHull, HULL_SLICES, type BodyHull } from './bodyHull';
 import { orientBody } from './orientation';
 import type { WhaleInstance } from './whale';
@@ -247,8 +247,9 @@ export function createAnchor(swell = false) {
       const { x, y, z } = whale.position;
       const distance = Math.hypot(x - viewpoint.x, y - viewpoint.y, z - viewpoint.z);
       sphere.center.set(x, y, z);
-      // 体を囲む形は作るのに数 ms かかるので、画面に入るかはイッカクの牙まで入る大まかな球で調べる
-      sphere.radius = whale.individual.length * 1.5;
+      // 体を囲む形は作るのに数 ms かかるので、画面に入るかは大まかな球で調べる。牙は体長ほど前に伸びる
+      const { species, variant, length } = whale.individual;
+      sphere.radius = length * (shapeOf(species, variant).tusk ? 1.3 : 0.85);
       if (!frustum.intersectsSphere(sphere)) continue;
       // 大きさが拮抗する 2 頭がコマごとに入れ替わると模様が飛ぶので、選んでいた方を優先する
       const held = previous.has(whale) ? 1.2 : 1;

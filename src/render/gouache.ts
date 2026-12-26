@@ -155,8 +155,10 @@ void main() {
   // 手前の紙の縁は、かすれた濃い線で締める
   float rim = smoothstep(.25, .6, -bend);
   // 水中では海面の裏と海底が遠くで合わさり、その折れ目も面の切れ目に見える。水に溶けて見えない距離には影も縁も付けない
-  // 水面をまたぐ画面では、水上に見える雲や山の縁は残す
-  float submerged = smoothstep(-.1, .3, waterLevel - cameraMatrix[3].y) * (1. - smoothstep(2., 4., surface.p.y - waterLevel));
+  float depth = waterLevel - cameraMatrix[3].y;
+  // 水面が画面を横切る浅さでは、水上に見える雲や山の縁を残す。深い所でも残すと、海面の裏の端と海底の間に細く見える空が線になる
+  float overWater = smoothstep(2., 4., surface.p.y - waterLevel) * (1. - smoothstep(2., 3., depth));
+  float submerged = smoothstep(-.1, .3, depth) * (1. - overWater);
   shaded *= 1. - submerged * smoothstep(100., 200., 1. / above);
   rim *= 1. - submerged * smoothstep(100., 200., 1. / here);
 

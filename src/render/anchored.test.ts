@@ -120,6 +120,14 @@ describe('体として扱うクジラ', () => {
     expect(follow(createAnchor(), [own, behind, beside, seen], own)).toEqual([40, 600]);
   });
 
+  it('画面の端から体長ぶん外にいるクジラは、体の枠を使わない', () => {
+    const own = whaleAt(35, 0, 0);
+    const half = Math.atan(Math.tan(Math.PI / 6) * (16 / 9));
+    const length = own.individual.length;
+    const beside = [30, 32, 34].map((x) => whaleAt(x, 0, x * Math.tan(half) + length / Math.cos(half), 1));
+    expect(follow(createAnchor(), [own, ...beside, whaleAt(400, 0, 0, 2)], own)).toEqual([35, 400]);
+  });
+
   it('体を囲む形は、選んだクジラの分だけ作る', () => {
     vi.mocked(bodyHull).mockClear();
     const own = whaleAt(40, 0, 0);
