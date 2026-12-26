@@ -256,30 +256,32 @@ void main() {
   float glint = (1. - vExtra.z) * onSide * (1. - smoothstep(eyeRadius * .3 - aa, eyeRadius * .3 + aa, length(at + vec2(eyeRadius * .3, -eyeRadius * .35))));
   if (vFin.w > .5) color = scarColor * (.82 + .18 * noise3(q * vec3(40., 200., 200.)));
 
+  float lit = 1. - cloudShadow(vWorld);
+  vec3 sun = sunColor * lit;
   float l = dot(N, sunDir);
   float up = N.y * .5 + .5;
 #if STYLE == 0
   float toon = smoothstep(.02, .12, l) * .7 + smoothstep(.5, .62, l) * .3;
-  color *= sunColor * toon * .85 + ambientColor * mix(.75, 1.05, up);
+  color *= sun * toon * .85 + ambientColor * mix(.75, 1.05, up);
   float rim = pow(clamp(1. - dot(N, V), 0., 1.), 3.);
   color += skyColor(vec3(0., .3, .95)) * smoothstep(.35, .5, rim) * .28;
 #elif STYLE == 1
-  color *= sunColor * max(l, 0.) * .85 + ambientColor * mix(.75, 1.05, up);
+  color *= sun * max(l, 0.) * .85 + ambientColor * mix(.75, 1.05, up);
 #elif STYLE == 2
-  color *= sunColor * smoothstep(-.3, .75, l) * .8 + ambientColor * mix(.95, 1.2, up);
+  color *= sun * smoothstep(-.3, .75, l) * .8 + ambientColor * mix(.95, 1.2, up);
   float rim = pow(clamp(1. - dot(N, V), 0., 1.), 2.);
   color = mix(color, skyColor(vec3(0., .2, .97)), rim * .4);
 #else
   float occlusion = mix(.55, 1., smoothstep(-1., .4, N.y));
-  color *= sunColor * max(l, 0.) + ambientColor * mix(.35, 1., up);
+  color *= sun * max(l, 0.) + ambientColor * mix(.35, 1., up);
   vec3 H = normalize(V + sunDir);
   float fresnel = .03 + .6 * pow(clamp(1. - dot(N, V), 0., 1.), 5.);
   vec3 R = reflect(-V, N);
   color += skyColor(normalize(vec3(R.x, abs(R.y) + .02, R.z))) * fresnel * .5 * occlusion;
   float nh = max(dot(N, H), 0.);
-  color += sunColor * step(0., l) * (pow(nh, 45.) * .08 + pow(nh, 160.) * .07);
+  color += sun * step(0., l) * (pow(nh, 45.) * .08 + pow(nh, 160.) * .07);
 #endif
-  color = mix(color, sunColor * .4 + ambientColor * .5, eye * glint);
+  color = mix(color, sun * .4 + ambientColor * .5, eye * glint);
 #if SPECIES == 0
   if (vExtra.x > 0.) {
     // 開いた口の中は暗く、ひげ板の筋が並ぶ
@@ -292,12 +294,12 @@ void main() {
 #else
     vec3 baleen = mix(vec3(.05, .02, .025), vec3(.3, .24, .2), step(.5, fract(s * 150.)));
 #endif
-    color = mix(color, baleen * (sunColor * .6 + ambientColor), inside);
+    color = mix(color, baleen * (sun * .6 + ambientColor), inside);
   }
 #endif
   color += ECHO_COLOR * echoBand(vWorld) * (.4 + 2.4 * pow(clamp(1. - dot(N, V), 0., 1.), 2.));
   color = mix(color, vec3(.3, .9, 1.) * 1.8, vExtra.y * step(.5, vFin.w));
-  if (vWorld.y < 0.) color *= 1. + caustic(vWorld) * (1. - cloudShadow(vWorld)) * 1.6 * clamp(N.y, 0., 1.);
+  if (vWorld.y < 0.) color *= 1. + caustic(vWorld) * lit * 1.6 * clamp(N.y, 0., 1.);
   float kept = riftKept(vWorld);
   vec3 shown = seeThroughSurface(vWorld, color);
   outColor = vec4(applyFog(color, shown) + riftGlow(kept), 1);
