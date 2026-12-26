@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { NO_CONTROLS } from './flight';
+import { createGestures } from './gesture';
 import { createHerd } from './herd';
 import { createWaterFx, stepWaterFx, surfaceCrossing, type Body, type WaterFx } from './waterFx';
 import { createWaterStage, stepWaterStage } from './waterStage';
@@ -110,7 +112,7 @@ describe('stepWaterStage', () => {
     return heights.flatMap((y) => {
       world.whale.position.y = y;
       world.whale.verticalSpeed = vy;
-      return stepWaterStage(stage, world, herd, 14, 1 / 60).map((sound) => sound.name);
+      return stepWaterStage(stage, world, herd, 14, 1 / 60, NO_CONTROLS, createGestures()).map((sound) => sound.name);
     });
   };
 
@@ -124,13 +126,28 @@ describe('stepWaterStage', () => {
     const world = createWorld();
     Object.assign(world.whale, { yaw: 0, pitch: 0, speed: 8, verticalSpeed: 8 });
     world.whale.position.y = -2;
-    stepWaterStage(stage, world, createHerd(1), 14, 1 / 60);
+    stepWaterStage(stage, world, createHerd(1), 14, 1 / 60, NO_CONTROLS, createGestures());
     expect(stage.fx.collars[0].x).toBeGreaterThan(world.whale.position.x + world.origin.x + 2);
+  });
+
+  it('drips from the flukes while they stand out of the water', () => {
+    const stage = createWaterStage();
+    const world = createWorld();
+    const herd = createHerd(1);
+    const controls = { turn: 0, climb: 0, throttle: 0 };
+    const gestures = createGestures();
+    world.whale.position.y = -0.5;
+    for (let i = 0; i < 180; i++) {
+      controls.climb = i < 60 ? 0 : -1;
+      herd.time += 1 / 30;
+      stepWaterStage(stage, world, herd, 14, 1 / 30, controls, gestures);
+    }
+    expect(stage.fx.splashes.some((s) => s.start >= 0 && s.kind === 'drip' && s.y > 2)).toBe(true);
   });
 
   it('tells the whale how long it is, so that longer bodies jump higher', () => {
     const world = createWorld();
-    stepWaterStage(createWaterStage(), world, createHerd(1), 25, 1 / 60);
+    stepWaterStage(createWaterStage(), world, createHerd(1), 25, 1 / 60, NO_CONTROLS, createGestures());
     expect(world.whale.bodyLength).toBe(25);
   });
 });

@@ -235,6 +235,7 @@ const defaultContext = (): BaseAudioContext => {
 export function createAudio({ createContext = defaultContext, musicSeed = Date.now() }: AudioOptions = {}) {
   let engine: ReturnType<typeof start> | undefined;
   let failed = false;
+  let prepared: BaseAudioContext | undefined;
   let volumes = { ...DEFAULT_VOLUMES };
   let muted = false;
   let muffled = false;
@@ -256,7 +257,8 @@ export function createAudio({ createContext = defaultContext, musicSeed = Date.n
   const visibilityChanged = () => call(hidden() ? 'suspend' : 'resume');
 
   function start() {
-    const context = createContext();
+    const context = prepared ?? createContext();
+    prepared = undefined;
     try {
       const graph = buildGraph(context);
       return { context, graph, synth: createSynth(context, graph.noise) };
@@ -389,6 +391,15 @@ export function createAudio({ createContext = defaultContext, musicSeed = Date.n
   }
 
   return {
+    /** context の生成は秒単位でメインスレッドを止める環境があるので、操作の前に済ませる */
+    prepare() {
+      if (failed || engine) return;
+      try {
+        prepared ??= createContext();
+      } catch (error) {
+        disable(error);
+      }
+    },
     /** ブラウザの自動再生の制限があるので、クリックやタップの処理の中で呼ぶ */
     unlock() {
       if (failed) return;
