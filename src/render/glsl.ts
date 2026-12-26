@@ -143,6 +143,11 @@ vec3 applyFog(vec3 color, vec3 worldPosition) {
   float l = length(d);
   d /= l;
   float f = 1. - exp(-pow(l * fogParams.x, 1.35) * 1.5);
+#if defined(STYLE) && STYLE == 1
+  // 霧は段で濃くなり、遠くの山の形を残す
+  f = (floor(f * 4.) + smoothstep(.42, .58, fract(f * 4.))) * .25;
+  f *= .82;
+#endif
   color = mix(color, skyColor(normalize(vec3(d.x, max(d.y, fogParams.y), d.z))), f);
   if (mist.x > 0.) color = mix(color, mistColor(d), mistAmount(cameraPosition, d, l));
   // 遠くでの白さを空と同じ cameraCloud にして、水平線に段を作らない

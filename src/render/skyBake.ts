@@ -36,8 +36,8 @@ void main() {
   vec3 horizon = vec3(.80, .94, .97), middle = vec3(.45, .78, .95), zenith = vec3(.16, .47, .83);
   vec3 nightHorizon = vec3(.24, .37, .61), nightMiddle = vec3(.12, .21, .46), nightZenith = vec3(.05, .09, .28);
 #elif STYLE == 1
-  vec3 horizon = vec3(.86, .95, .93), middle = vec3(.52, .82, .90), zenith = vec3(.25, .60, .82);
-  vec3 nightHorizon = vec3(.27, .42, .58), nightMiddle = vec3(.15, .26, .46), nightZenith = vec3(.07, .12, .30);
+  vec3 horizon = vec3(.78, .96, .88), middle = vec3(.26, .78, .88), zenith = vec3(.06, .36, .80);
+  vec3 nightHorizon = vec3(.12, .42, .58), nightMiddle = vec3(.10, .12, .44), nightZenith = vec3(.05, .03, .22);
 #else
   vec3 horizon = vec3(.96, .95, .88), middle = vec3(.68, .85, .90), zenith = vec3(.42, .66, .82);
   vec3 nightHorizon = vec3(.40, .48, .66), nightMiddle = vec3(.24, .31, .54), nightZenith = vec3(.14, .19, .40);
@@ -54,6 +54,11 @@ void main() {
   duskZenith = mix(duskZenith, vec3(.75, .75, .9), .35);
 #endif
 
+#if STYLE == 1
+  duskHorizon = mix(mix(vec3(.98, .50, .55), vec3(1., .60, .12), side), mix(vec3(.70, .66, .92), vec3(1., .80, .40), side), morning);
+  duskMiddle = mix(mix(vec3(.55, .22, .64), vec3(.95, .25, .36), side), mix(vec3(.50, .62, .95), vec3(1., .46, .56), side), morning);
+  duskZenith = mix(vec3(.18, .08, .42), vec3(.20, .34, .78), morning);
+#endif
   horizon = mix(mix(horizon, duskHorizon, dusk), nightHorizon, night);
   middle = mix(mix(middle, duskMiddle, dusk), nightMiddle, night);
   zenith = mix(mix(zenith, duskZenith, dusk), nightZenith, night);
