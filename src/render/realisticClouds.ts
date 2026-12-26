@@ -1,6 +1,7 @@
 // 写実の雲。雲の配置を焼いた 3D テクスチャを低い解像度でレイマーチングし、前のフレームと混ぜてから合成する
 import * as THREE from 'three';
 import {
+  BULK,
   CLOUD_FADE,
   createRebuildCheck,
   DISTANCE_RANGE,
@@ -46,7 +47,7 @@ const marchShader = /* glsl */ `
 ${COMMON}
 precision highp sampler3D;
 ${SCENE_DISTANCE}
-uniform sampler3D volumeMap, noiseMap;
+uniform sampler3D volumeMap, bulkMap, noiseMap;
 uniform sampler2D skipDistanceMap, cloudBaseMap;
 uniform mat4 cameraMatrix;
 uniform vec4 lens;
@@ -84,13 +85,16 @@ float puffs(vec3 p, float h, float spacing) {
 }
 
 /** detail は細かい凹凸を読むときの刻み。近くは 0 にして一番細かい段を読む */
-float density(vec3 p, float sd, float h, float bump, float spacing, float detail) {
+float density(vec3 p, float sd, float h, float bulk, float bump, float spacing, float detail) {
   vec4 fine = noiseAt(p, ${NOISE_PERIOD.detail}., detail);
-  float erosion = billows(p, h, spacing) + bump
+  float erosion = billows(p, h, spacing) * bulk + bump
     + ((fine.a - .45) * 60. + (fine.g - .5) * 30.) * mix(.3, 1., smoothstep(0., 150., h));
   // 焼いた距離は内側へ ${-DISTANCE_RANGE.min}m で頭打ちなので、削りすぎると芯まで抜けて穴になる
   float edge = -sd + max(erosion, -38.);
-  return clamp(edge / mix(60., 16., smoothstep(50., 350., h)), 0., 1.) * smoothstep(-10., 40., h);
+  // 焼いた距離の升目より小さい雲は、輪郭に升目の角が出るので、縁のぼけた薄いちぎれ雲にする
+  float solid = smoothstep(.3, .9, bulk);
+  float soft = mix(110., mix(60., 16., smoothstep(50., 350., h)), solid);
+  return clamp(edge / soft, 0., 1.) * smoothstep(-10., 40., h) * mix(.1, 1., solid);
 }
 
 /**
@@ -174,14 +178,16 @@ void main() {
       continue;
     }
     float fade = 1. - smoothstep(${CLOUD_FADE.start}., ${CLOUD_FADE.end}., length(p.xz - ro.xz));
-    float base = 0., h = 0., bump = 0., dense = 0.;
+    float base = 0., bulk = 1., h = 0., bump = 0., dense = 0.;
     if (fade > 0.) {
-      base = textureLod(cloudBaseMap, (p.xz - volumeCorner) / ${VOLUME.size}., 0.).r * ${VOLUME.top - VOLUME.bottom}. + ${VOLUME.bottom}.;
+      vec2 at = (p.xz - volumeCorner) / ${VOLUME.size}.;
+      base = textureLod(cloudBaseMap, at, 0.).r * ${VOLUME.top - VOLUME.bottom}. + ${VOLUME.bottom}.;
+      bulk = textureLod(bulkMap, vec3(at.x, (p.y - ${VOLUME.bottom}.) / ${VOLUME.top - VOLUME.bottom}., at.y), 0.).r;
       h = p.y - base;
       // 底より下は密度が 0 になるので、ノイズを読まない
       if (h > -10.) {
-        bump = puffs(p, h, step);
-        dense = density(p, sd, h, bump, step, step * smoothstep(3000., 8000., t)) * fade;
+        bump = puffs(p, h, step) * bulk;
+        dense = density(p, sd, h, bulk, bump, step, step * smoothstep(3000., 8000., t)) * fade;
       }
     }
     if (dense > .004) {
@@ -194,9 +200,9 @@ void main() {
         float above = q.y - base;
         float edge = -surface(q);
         // 一番遠い点は粗い形で足りるので、ノイズを読まない
-        if (k < 3) edge += billows(q, above, max(step, span));
+        if (k < 3) edge += billows(q, above, max(step, span)) * bulk;
         // 近くの 1 点は小さいこぶも数え、こぶの間に陰を落とす
-        if (k == 1) edge += puffs(q, above, step);
+        if (k == 1) edge += puffs(q, above, step) * bulk;
         depth += clamp(edge / 60., 0., 1.) * smoothstep(-10., 40., above) * span;
       }
       float powder = 1. - exp(-depth * .03 - dense * 2.5) * .5;
@@ -377,6 +383,15 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
   skip.magFilter = skip.minFilter = THREE.LinearFilter;
   const bases = new THREE.DataTexture(new Uint8Array(SKIP.texels * SKIP.texels), SKIP.texels, SKIP.texels, THREE.RedFormat);
   bases.magFilter = bases.minFilter = THREE.LinearFilter;
+  const bulks = new THREE.Data3DTexture(
+    new Uint8Array(BULK.columns * BULK.layers * BULK.columns).fill(255),
+    BULK.columns,
+    BULK.layers,
+    BULK.columns,
+  );
+  bulks.format = THREE.RedFormat;
+  bulks.magFilter = bulks.minFilter = THREE.LinearFilter;
+  bulks.unpackAlignment = 1;
   const outdated = createRebuildCheck(REBUILD_DISTANCE);
   const volumeCenter = { x: 0, z: 0 };
   let baking = false;
@@ -393,7 +408,7 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
     baking = true;
     cloudBaker.bake(
       { kind: 'volume', field: world.clouds, x, z },
-      ([distances, sideways, floors]) => {
+      ([distances, sideways, floors, sizes]) => {
         baking = false;
         built = true;
         volume.image.data = distances!;
@@ -402,6 +417,8 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
         skip.needsUpdate = true;
         bases.image.data = floors!;
         bases.needsUpdate = true;
+        bulks.image.data = sizes!;
+        bulks.needsUpdate = true;
         volumeCenter.x = x;
         volumeCenter.z = z;
       },
@@ -424,6 +441,7 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
     volumeMap: { value: volume },
     skipDistanceMap: { value: skip },
     cloudBaseMap: { value: bases },
+    bulkMap: { value: bulks },
     noiseMap: { value: noiseTexture() },
     volumeCorner: { value: new THREE.Vector2() },
     noiseShift: { value: new THREE.Vector3() },

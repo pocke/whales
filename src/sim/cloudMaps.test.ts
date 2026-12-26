@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addCloud, ADDED_CLOUD_TOP, CLOUD_SWELL, createCloudField } from './clouds';
-import { baseMap, CLOUD_FADE, createRebuildCheck, decodeBase, decodeSkip, NOISE_PERIOD, REBUILD_DISTANCE, SKIP, skipMap, distanceVolume, decodeDistance, shadowMap, SHADOW, snapShadowCenter, VOLUME } from './cloudMaps';
+import { baseMap, BULK, bulkVolume, FULL_PUFF, CLOUD_FADE, createRebuildCheck, decodeBase, decodeSkip, NOISE_PERIOD, REBUILD_DISTANCE, SKIP, skipMap, distanceVolume, decodeDistance, shadowMap, SHADOW, snapShadowCenter, VOLUME } from './cloudMaps';
 import { CEILING } from './flight';
 
 function single() {
@@ -108,6 +108,31 @@ describe('the map of cloud bases', () => {
     const map = baseMap(field, 0, 0);
     close(read(map, -3000, 2000), 1500);
     close(read(map, 1000, -500), 900);
+  });
+});
+
+describe('how big the cloud at each point is', () => {
+  const bulk = (data: Uint8Array, x: number, y: number, z: number) => {
+    const i = column(x, 0, VOLUME.size, BULK.columns);
+    const k = column(z, 0, VOLUME.size, BULK.columns);
+    const j = Math.floor(((y - VOLUME.bottom) / (VOLUME.top - VOLUME.bottom)) * BULK.layers);
+    return data[(k * BULK.layers + j) * BULK.columns + i]! / 255;
+  };
+
+  it('is smaller for a small cloud, so that noise does not inflate it', () => {
+    const field = single();
+    addCloud(field, { x: -3000, z: 2000, base: 1400, puffs: [{ x: 0, y: 1430, z: 0, radius: 33 }] });
+    const data = bulkVolume(field, 0, 0);
+    expect(bulk(data, 1000, 1000, -500)).toBe(1);
+    expect(bulk(data, -3000, 1430, 2000)).toBeCloseTo(33 / FULL_PUFF, 2);
+  });
+
+  it('keeps a small cloud apart from a big one below it', () => {
+    const field = single();
+    addCloud(field, { x: 1000, z: -500, base: 1700, puffs: [{ x: 0, y: 1730, z: 0, radius: 33 }] });
+    const data = bulkVolume(field, 0, 0);
+    expect(bulk(data, 1000, 1730, -500)).toBeCloseTo(33 / FULL_PUFF, 2);
+    expect(bulk(data, 1000, 1000, -500)).toBe(1);
   });
 });
 

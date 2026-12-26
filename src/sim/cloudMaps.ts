@@ -148,6 +148,57 @@ export function baseMap(field: CloudField, centerX: number, centerZ: number): Ui
   return data;
 }
 
+/** 一番大きい球の半径がこれ以上の雲は、ノイズの凹凸を全部乗せる。それより小さい雲は半径に比例して弱める */
+export const FULL_PUFF = 110;
+/** 雲の大きさを持つ格子。VOLUME と同じ範囲を粗く覆う */
+export const BULK = { columns: 128, layers: 20 };
+/** 表面からこの距離までの点が、その雲の大きさを持つ */
+const BULK_REACH = 450;
+
+/**
+ * 一番近い雲の大きさ (FULL_PUFF に対する比)。並びは distanceVolume と同じで、近くに雲の無い所は 1。
+ * 低い大きな雲の上に小さな雲が浮かぶことがあるので、真上から見た地図ではなく高さごとに持つ
+ */
+export function bulkVolume(field: CloudField, centerX: number, centerZ: number): Uint8Array<ArrayBuffer> {
+  const { columns, layers } = BULK;
+  const texel = VOLUME.size / columns;
+  const layer = (VOLUME.top - VOLUME.bottom) / layers;
+  const left = centerX - VOLUME.size / 2;
+  const back = centerZ - VOLUME.size / 2;
+  const data = new Uint8Array(columns * layers * columns).fill(255);
+  const nearest = new Float32Array(data.length).fill(BULK_REACH);
+  for (const { cloud, strength } of cloudsNear(field, centerX, centerZ, VOLUME_RADIUS)) {
+    const puffs = cloud.puffs.map((puff) => placedPuff(cloud, puff, strength));
+    const bulk = Math.round(clamp(Math.max(...puffs.map((puff) => puff.radius)) / FULL_PUFF, 0, 1) * 255);
+    for (const { x: px, y, z: pz, radius } of puffs) {
+      const x = px - left;
+      const z = pz - back;
+      const extent = radius + BULK_REACH;
+      const i0 = Math.max(0, Math.floor((x - extent) / texel));
+      const i1 = Math.min(columns - 1, Math.ceil((x + extent) / texel));
+      const k1 = Math.min(columns - 1, Math.ceil((z + extent) / texel));
+      const j0 = Math.max(0, Math.floor((y - extent - VOLUME.bottom) / layer));
+      const j1 = Math.min(layers - 1, Math.ceil((y + extent - VOLUME.bottom) / layer));
+      for (let k = Math.max(0, Math.floor((z - extent) / texel)); k <= k1; k++) {
+        const dz = (k + 0.5) * texel - z;
+        for (let j = j0; j <= j1; j++) {
+          const dy = (VOLUME.bottom + (j + 0.5) * layer - y) / PUFF_SQUASH;
+          for (let i = i0; i <= i1; i++) {
+            const dx = (i + 0.5) * texel - x;
+            const outside = Math.max(0, Math.sqrt(dx * dx + dy * dy + dz * dz) - radius);
+            const o = (k * layers + j) * columns + i;
+            if (outside < nearest[o]! || (outside === nearest[o] && bulk > data[o]!)) {
+              nearest[o] = outside;
+              data[o] = bulk;
+            }
+          }
+        }
+      }
+    }
+  }
+  return data;
+}
+
 /** 真上から見た雲の濃さ。端の 1 列は、範囲の外を影にしないように 0 のままにする */
 export function shadowMap(
   field: CloudField,
