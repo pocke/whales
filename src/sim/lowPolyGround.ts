@@ -25,6 +25,15 @@ function vertex(height: Height, i: number, j: number) {
   return h - clamp(h * 0.5, 0, 10);
 }
 
+/** 近くのローポリの地面が色を決める点。平らな三角形の中心 */
+export function lowPolyFaceCenter(x: number, z: number): [number, number] {
+  const face = CELL * 2;
+  const i = Math.floor(x / face);
+  const j = Math.floor(z / face);
+  const third = x / face - i + (z / face - j) < 1 ? 1 / 3 : 2 / 3;
+  return [(i + third) * face, (j + third) * face];
+}
+
 /** カメラの近くで描かれている、ローポリの地面の高さ。陸は本当の地面より高い所がある */
 export function lowPolyGround(height: Height, x: number, z: number) {
   const i = Math.floor(x / CELL);
