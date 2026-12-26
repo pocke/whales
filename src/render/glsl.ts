@@ -57,13 +57,24 @@ float hash2(ivec2 p) {
   return float(n >> 8) / 16777215.;
 }
 float hash3(ivec3 p) { return hash2(ivec2(p.x + p.z * 7919, p.y + p.z * 104729)); }
+// noise3 で hash3 を 8 回呼ぶと、D3D のコンパイラは呼び出しを全部展開して遅くなるので、4 隅ずつまとめて計算する
+vec4 hash2x4(ivec4 x, ivec4 y) {
+  uvec4 n = uvec4(x) * 1597334677u ^ uvec4(y) * 3812015801u;
+  n = (n ^ (n >> 15)) * 2246822519u;
+  n ^= n >> 13;
+  n *= 3266489917u;
+  n ^= n >> 16;
+  return vec4(n >> 8) / 16777215.;
+}
 float noise3(vec3 x) {
   ivec3 i = ivec3(floor(x));
   vec3 f = fract(x);
   f = f * f * (3. - 2. * f);
+  ivec4 a = i.x + i.z * 7919 + ivec4(0, 1, 0, 1), b = i.y + i.z * 104729 + ivec4(0, 0, 1, 1);
+  vec4 near = hash2x4(a, b), far = hash2x4(a + 7919, b + 104729);
   return mix(
-    mix(mix(hash3(i), hash3(i + ivec3(1, 0, 0)), f.x), mix(hash3(i + ivec3(0, 1, 0)), hash3(i + ivec3(1, 1, 0)), f.x), f.y),
-    mix(mix(hash3(i + ivec3(0, 0, 1)), hash3(i + ivec3(1, 0, 1)), f.x), mix(hash3(i + ivec3(0, 1, 1)), hash3(i + ivec3(1, 1, 1)), f.x), f.y),
+    mix(mix(near.x, near.y, f.x), mix(near.z, near.w, f.x), f.y),
+    mix(mix(far.x, far.y, f.x), mix(far.z, far.w, f.x), f.y),
     f.z);
 }
 float fbm3(vec3 p, int octaves) {

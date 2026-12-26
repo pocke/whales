@@ -6,6 +6,7 @@ import { createWorld } from '../sim/world';
 import { createRiftClip } from './riftClip';
 import { createStyleStage, type StyleView } from './styleStage';
 import type { StyleId } from './style';
+import type { SpeciesId } from '../whale/species';
 
 const MESHES = 20;
 
@@ -21,6 +22,8 @@ function setup(
 ) {
   const canvas = new EventTarget();
   const screen = { still: true };
+  /** 名前を入れた物は、open を呼ぶまでコンパイルが終わらない */
+  const gate = { held: new Set<string>(), waiting: [] as (() => void)[], broken: new Set<string>() };
   /** 温めるためにコンパイルした物の画風を、順に並べる */
   const compiled: string[] = [];
   /** 描画先にした物 */
@@ -34,13 +37,17 @@ function setup(
     getContext: () => ({ RENDERER: 1, getExtension: () => null, getParameter: () => `ANGLE (GPU ${driver})` }),
     setRenderTarget: (target: unknown) => void targets.push(target),
     setClearAlpha() {},
-    render: (object: THREE.Object3D) => void log.push(`draw ${object.name}`),
+    render(object: THREE.Object3D) {
+      if (gate.broken.has(object.name)) throw new Error('broken');
+      log.push(`draw ${object.name}`);
+    },
     compile() {},
     getDrawingBufferSize: (size: THREE.Vector2) => size.set(8, 8),
     compileAsync: async (object: THREE.Object3D) => {
       if (stall) vi.setSystemTime(Date.now() + stall);
       compiled.push(object.name);
       log.push(`compile ${object.name}`);
+      if (gate.held.has(object.name)) await new Promise<void>((resolve) => gate.waiting.push(resolve));
     },
   };
   const createView = (style: StyleId): StyleView => {
@@ -87,7 +94,11 @@ function setup(
     }
   };
   const count = (style: StyleId) => compiled.filter((name) => name === style).length;
-  return { stage, world, herd, step, frames, compiled, count, targets, log, canvas, screen };
+  const open = () => {
+    gate.held.clear();
+    for (const resolve of gate.waiting.splice(0)) resolve();
+  };
+  return { stage, world, herd, step, frames, compiled, count, targets, log, canvas, screen, gate, open };
 }
 
 beforeEach(() => {
@@ -663,5 +674,191 @@ describe('a context restored halfway through the preparation ahead', () => {
     stage.prewarm(world, herd);
     await frames(600);
     expect(count('lowPoly')).toBe(MESHES);
+  });
+});
+
+describe('a context restored while the last step of the preparation ahead waits', () => {
+  it.each([
+    ['succeeds', false],
+    ['fails', true],
+  ])('does not count the style when the step %s', async (_, fails) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let finish = () => {};
+    let first = true;
+    const { stage, world, herd, frames, canvas, count } = setup((view, style) => {
+      if (style !== 'lowPoly') return;
+      view.warmUp = () => {
+        if (!first) return Promise.resolve();
+        first = false;
+        return new Promise((resolve, reject) => (finish = () => (fails ? reject(new Error('lost')) : resolve())));
+      };
+    });
+    stage.prewarm(world, herd);
+    while (first) await frames(1);
+    canvas.dispatchEvent(new Event('webglcontextrestored'));
+    finish();
+    await frames(600);
+    expect(count('lowPoly')).toBe(2 * MESHES);
+  });
+});
+
+describe('the shaders of whales which are not on the screen', () => {
+  /** humpback と orca の材質を持つ場面。今の画面にいる種は seen */
+  function withWhales(seen: Set<SpeciesId>, parallel = true, driver = 'Direct3D11', variants: [SpeciesId, string][] = [['humpback', 'humpback'], ['orca', 'orca']]) {
+    const held = new Map<string, ReadonlySet<SpeciesId>>();
+    /** lowPoly の場面を合わせた時点で止めていた種 */
+    const updates: SpeciesId[][] = [];
+    const set = setup((view, style) => {
+      const whales = variants.map(([species, name]) => {
+        const mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
+        mesh.name = `${style} ${name}`;
+        return { species, mesh };
+      });
+      view.warmUpTargets = () => new THREE.Group().add(...whales.map(({ mesh }) => Object.assign(new THREE.Mesh(mesh.geometry, mesh.material), { name: mesh.name })));
+      view.whales = {
+        drawnSpecies: () => seen,
+        speciesOf: (material) => whales.find(({ mesh }) => mesh.material === material)?.species,
+        samples: () => whales,
+        hold: (species) => void held.set(style, new Set(species)),
+      };
+      if (style === 'lowPoly') view.update = () => void updates.push([...(held.get(style) ?? [])]);
+    }, undefined, 0, parallel, driver);
+    const holds = (style: StyleId) => {
+      set.stage.update(set.world, set.herd, new THREE.PerspectiveCamera());
+      return [...(held.get(style) ?? [])];
+    };
+    const until = async (phase: string) => {
+      for (let i = 0; i < 600 && set.stage.rift.phase !== phase; i++) await set.step();
+      expect(set.stage.rift.phase).toBe(phase);
+    };
+    return { ...set, holds, updates, until };
+  }
+
+  it('are not waited for, and their whales are held back until they are done', async () => {
+    const { stage, frames, log, gate, open, holds, until } = withWhales(new Set(['humpback']));
+    gate.held.add('lowPoly orca');
+    stage.requestStyle('lowPoly');
+    await until('opening');
+    expect(holds('pictureBook')).toEqual(['orca']);
+    await until('idle');
+    expect(log).toContain('draw lowPoly humpback');
+    expect(log).not.toContain('draw lowPoly orca');
+    expect(holds('lowPoly')).toEqual(['orca']);
+    expect(stage.prewarmWorking).toBe(true);
+    open();
+    await frames(60);
+    expect(log).toContain('draw lowPoly orca');
+    expect(holds('lowPoly')).toEqual([]);
+    expect(stage.prewarmWorking).toBe(false);
+  });
+
+  it('are drawn for the first time after the rift has closed', async () => {
+    const { stage, step, log, until } = withWhales(new Set(['humpback']));
+    stage.requestStyle('lowPoly');
+    await until('diving');
+    expect(log).not.toContain('draw lowPoly orca');
+    await until('idle');
+    await step(10);
+    expect(log).toContain('draw lowPoly orca');
+  });
+
+  it.each([
+    ['without the parallel compile', false, 'Direct3D11'],
+    ['outside Direct3D', true, 'OpenGL'],
+  ])('are waited for %s', async (_, parallel, driver) => {
+    const { stage, step, log, gate, open, until } = withWhales(new Set(['humpback']), parallel, driver);
+    gate.held.add('lowPoly orca');
+    stage.requestStyle('lowPoly');
+    await step(60);
+    expect(stage.rift.phase).toBe('preparing');
+    open();
+    await until('opening');
+    expect(log).toContain('draw lowPoly orca');
+  });
+
+  it('are let go when their shader cannot be drawn', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { stage, step, gate, holds, until } = withWhales(new Set(['humpback']));
+    gate.broken.add('lowPoly orca');
+    stage.requestStyle('lowPoly');
+    await until('idle');
+    await step(10);
+    expect(console.error).toHaveBeenCalled();
+    expect(holds('lowPoly')).toEqual([]);
+  });
+
+  it('keep the other styles from being prepared while they are drawn', async () => {
+    const { stage, world, herd, step, log, gate, until } = withWhales(new Set(['humpback']));
+    gate.held.add('lowPoly orca');
+    // 先回りが別の画風を作っている途中で切り替える
+    stage.prefer('realistic');
+    stage.prewarm(world, herd);
+    await step(8);
+    stage.requestStyle('lowPoly');
+    // 切り替えが終わる瞬間に動き出す先回りも調べるので、終わる前から記録する
+    await until('diving');
+    const before = log.length;
+    await until('idle');
+    await step(40);
+    expect(log.slice(before).filter((entry) => /realistic|watercolor/.test(entry))).toEqual([]);
+  });
+
+  it('draws the rest of a species after one of its shaders fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { stage, step, log, gate, until } = withWhales(new Set(['humpback']), true, 'Direct3D11', [['humpback', 'humpback'], ['orca', 'orca'], ['orca', 'orca calf']]);
+    gate.broken.add('lowPoly orca');
+    stage.requestStyle('lowPoly');
+    await until('idle');
+    await step(10);
+    expect(log).toContain('draw lowPoly orca calf');
+  });
+
+  it('are not held back on the screen after the switch is given up', async () => {
+    const { stage, step, frames, holds } = withWhales(new Set(['humpback']));
+    stage.requestStyle('lowPoly');
+    await step();
+    await frames(120);
+    stage.requestStyle('pictureBook');
+    stage.requestStyle('lowPoly');
+    expect(holds('pictureBook')).toEqual([]);
+  });
+
+  it('leaves only them out of the last drawing before the rift opens', async () => {
+    const { stage, updates, until } = withWhales(new Set(['humpback']));
+    stage.requestStyle('lowPoly');
+    await until('opening');
+    expect(updates).toContainEqual(['orca']);
+  });
+
+  it('waits again for the whales on the screen when the context is restored', async () => {
+    const { stage, step, log, gate, open, canvas, until } = withWhales(new Set(['humpback', 'orca']));
+    gate.held.add('lowPoly orca');
+    stage.requestStyle('lowPoly');
+    await step(30);
+    expect(log).toContain('draw lowPoly humpback');
+    const before = log.length;
+    canvas.dispatchEvent(new Event('webglcontextrestored'));
+    open();
+    await until('opening');
+    expect(log.slice(before)).toContain('draw lowPoly humpback');
+    expect(log.slice(before)).toContain('draw lowPoly orca');
+  });
+
+  it('are waited for when a whale of them comes onto the screen during the preparation', async () => {
+    const seen = new Set<SpeciesId>(['humpback']);
+    const { stage, step, gate, open, log } = withWhales(seen);
+    gate.held.add('lowPoly orca');
+    gate.held.add('lowPoly humpback');
+    stage.requestStyle('lowPoly');
+    await step(30);
+    seen.add('orca');
+    gate.held.delete('lowPoly humpback');
+    for (const resolve of gate.waiting.splice(1)) resolve();
+    await step(30);
+    expect(stage.rift.phase).toBe('preparing');
+    open();
+    await step(60);
+    expect(stage.rift.phase).not.toBe('preparing');
+    expect(log).toContain('draw lowPoly orca');
   });
 });
