@@ -34,7 +34,7 @@ void wallSample(float u, vec3 along, float weight, float h, vec2 du, vec2 dv, fl
 }
 
 Ground realisticGround(vec2 p, vec3 at, float h, vec3 n, float nz, float woods, float dist) {
-  vec3 sand = vec3(.36, .30, .20), grass = vec3(.078, .108, .032), forest = vec3(.020, .038, .014);
+  vec3 sand = vec3(.36, .29, .19), grass = vec3(.078, .108, .032), forest = vec3(.020, .038, .014);
   float sl = n.y;
   // 分岐の中では微分が定まらないので、先に求める
   vec3 dx = dFdx(at), dy = dFdy(at);
@@ -96,7 +96,24 @@ Ground realisticGround(vec2 p, vec3 at, float h, vec3 n, float nz, float woods, 
     bump = mix(bump, drift + wall * .15 * steep, cover);
   }
 
-  color = mix(sand, color, smoothstep(3., 10., h + (nz - .5) * 8.));
+  // 砂浜。草との境は、まばらな株で入り組ませる
+  float inland = h + (nz - .5) * 8. + (canopy.r - .5) * 5. + (grain.r - .5) * 6. + (pebble.r - .5) * 3. * closeUp;
+  float turf = smoothstep(4.5, 10., inland);
+  float tufts = smoothstep(2.5, 7., inland) * smoothstep(.55, .8, grain.g + (pebble.g - .5) * .7 * closeUp);
+  float sandy = 1. - max(turf, tufts * .85);
+  if (sandy > 0.) {
+    vec3 shore = sand * (.86 + .28 * grain.g) * (.9 + .2 * canopy.g) * (1. + (pebble.r - .5) * .35 * closeUp);
+    // 打ち上げられた物の筋
+    float strand = smoothstep(.35, .05, abs(h - 2.4 - (canopy.g - .5) * 1.8)) * smoothstep(.42, .66, grain.r);
+    shore = mix(shore, vec3(.10, .075, .045), strand * .7 * near);
+    color = mix(color, shore, sandy);
+    // 風紋
+    bump = mix(bump, vec3((grain.ba - .5) * .25 * exp(-dist / 500.) + (pebble.ba - .5) * .2 * closeUp, 0.).xzy, sandy);
+  }
+
+  float wet = 1. - smoothstep(.8, 1.5, h - (canopy.r - .5) * 1.4 - (grain.g - .5) * .6);
+  color *= mix(1., .48, wet * sandy);
+  bump *= 1. - .8 * wet * sandy;
   color = mix(color, sand * .55, smoothstep(0., 40., -h));
-  return Ground(color, normalize(n - bump), 0.);
+  return Ground(color, normalize(n - bump), wet * sandy * smoothstep(-.4, .2, h));
 }`;
