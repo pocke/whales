@@ -38,6 +38,7 @@ import { applyWeatherOptions, cloudDensityAt, createWorld, stepWorld, stepSkies,
 import { createAutoCruise } from './ui/autoCruise';
 import { createBedtime } from './ui/bedtime';
 import { createSharing } from './ui/sharing';
+import { createRiftHint } from './ui/riftHint';
 import { loadStyle, saveStyle, styleOfKey } from './styleChoice';
 import { createDebugPanel } from './ui/debug';
 import { loadDrawInterval, parseOptions } from './ui/debugOptions';
@@ -54,6 +55,7 @@ const storage = () => window.localStorage;
 const shared = decodeScene(query.get(PARAM));
 const terrainSeed = loadWorld(storage, query, shared?.world ?? null);
 const terrain = createTerrain(terrainSeed);
+const riftHint = createRiftHint(canvas);
 const options = parseOptions(location.search);
 const drawInterval = loadDrawInterval(storage);
 // デバッグ中は、天気と夜の並びを毎回同じにする
@@ -66,6 +68,7 @@ function requestStyle(next: StyleId) {
   if (!stage || screen.name === 'bed' || screen.name === 'sleeping') return;
   stage.requestStyle(next);
   shownStyle = next;
+  riftHint(stage.rift.phase === 'preparing');
   saveStyle(storage, next);
   ui.showStyle(next);
 }
@@ -313,6 +316,7 @@ ui.show(screen);
 function start() {
   const renderer = createRenderer(canvas);
   document.body.dataset.depth = renderer.depthMode;
+  audio.prepare();
   const terrainSource = createTerrainSource(terrain, renderer.maxTextureLayers);
   let settling = 0;
   if (options.debug) debugPanel = createDebugPanel(world, () => (needsRender = true));
@@ -443,6 +447,7 @@ function start() {
       stepCamera(preview.camera, world.whale, { freeLook: true, title: false }, dt, cameraFloor);
       needsRender = true;
     }
+    riftHint(rifts.rift.phase === 'preparing');
     terrainSource.stream(world, camera);
     if (!terrainReady && terrainSource.isReady()) {
       terrainReady = true;
