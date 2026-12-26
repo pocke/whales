@@ -11,7 +11,9 @@ export function splatCanopy(map: Uint8Array, x: number, z: number, radius: numbe
   const highZ = Math.min(CANOPY_SIZE - 1, Math.floor((z + reach) / CANOPY_TEXEL));
   for (let j = lowZ; j <= highZ; j++) {
     for (let i = lowX; i <= highX; i++) {
-      const apart = Math.hypot((i + 0.5) * CANOPY_TEXEL - x, (j + 0.5) * CANOPY_TEXEL - z);
+      const dx = (i + 0.5) * CANOPY_TEXEL - x;
+      const dz = (j + 0.5) * CANOPY_TEXEL - z;
+      const apart = Math.sqrt(dx * dx + dz * dz);
       const value = Math.round(255 * Math.min(1, Math.max(0, (radius + CANOPY_TEXEL / 2 - apart) / CANOPY_TEXEL)));
       const at = j * CANOPY_SIZE + i;
       if (value > map[at]!) map[at] = value;

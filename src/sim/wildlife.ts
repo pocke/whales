@@ -304,9 +304,7 @@ function stepFlock(
       const ex = target.x - from.x;
       const ez = target.z - from.z;
       const dy = target.y - from.y;
-      const ahead = Math.hypot(dx, dy, dz);
-      const here = Math.hypot(ex, dy, ez);
-      const distance = Math.min(ahead, here);
+      const distance = Math.sqrt(Math.min(dx * dx + dy * dy + dz * dz, ex * ex + dy * dy + ez * ez));
       if (distance >= reach) continue;
       const push = (reach - distance) / Math.max(distance, reach * 0.5);
       px += ex * push * 0.5;
@@ -414,9 +412,14 @@ function nearest(whales: readonly Swimmer[], rivers: readonly River[]) {
   const points = rivers.flatMap((river) =>
     Array.from({ length: 1 + Math.floor(river.length / RIVER_STEP) }, (_, i) => riverPoint(river, river.head - i * RIVER_STEP)),
   );
-  const gap = (w: Swimmer) => Math.min(...points.map((p) => Math.hypot(w.x - p.x, w.y - p.y, w.z - p.z)));
+  const gapSquared = (w: Swimmer) => {
+    // Math.hypot と配列は呼ぶたびに確保するので、点とクジラの組み合わせだけ回るここでは使わない
+    let least = Infinity;
+    for (const p of points) least = Math.min(least, (w.x - p.x) ** 2 + (w.y - p.y) ** 2 + (w.z - p.z) ** 2);
+    return least;
+  };
   return whales
-    .map((whale) => ({ whale, gap: gap(whale) }))
+    .map((whale) => ({ whale, gap: gapSquared(whale) }))
     .sort((a, b) => a.gap - b.gap)
     .slice(0, NEAR)
     .map((entry) => entry.whale);
