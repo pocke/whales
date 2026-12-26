@@ -26,6 +26,9 @@ uniform vec2 patternOffset;
 out vec3 vWorld;
 out vec2 vTexel;
 flat out int vLayer;
+#if STYLE == 1
+flat out float vSpacing;
+#endif
 void main() {
   Chunk c = chunk();
   vec2 xz = c.offset + position.xy * c.size / ${TEXELS}.;
@@ -34,6 +37,9 @@ void main() {
   float y = fade > 0. ? waveHeight(xz + patternOffset) * fade : 0.;
   vWorld = vec3(xz.x, y, xz.y);
   vTexel = position.xy;
+#if STYLE == 1
+  vSpacing = c.size / ${TEXELS}.;
+#endif
   vLayer = c.layer;
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.);
   #include <logdepthbuf_vertex>
@@ -53,6 +59,9 @@ uniform int seaGlowCount;
 in vec3 vWorld;
 in vec2 vTexel;
 flat in int vLayer;
+#if STYLE == 1
+flat in float vSpacing;
+#endif
 out vec4 outColor;
 
 // テクスチャの繰り返しの幅が PATTERN_PERIOD を割り切れば、原点の移動で模様は動かない
@@ -78,10 +87,10 @@ float bob(ivec2 id, int columns) {
 }
 
 /**
- * 頂点が上下する三角形の網の、1 枚の面の傾き。1 段ごとに半分ずらして並べる。
+ * 頂点が上下する三角形の網の、1 枚の面の傾き (xy) と中心 (zw)。1 段ごとに半分ずらして並べる。
  * 隣の面と頂点を共有するので、升目ではなく波打つ面に見える。size は PATTERN_PERIOD を偶数回で割り切る長さにする
  */
-vec2 facet(vec2 p, float size) {
+vec4 facet(vec2 p, float size) {
   int columns = int(${PATTERN_PERIOD}. / size + .5);
   vec2 q = p / size;
   int row = int(floor(q.y));
@@ -91,21 +100,22 @@ vec2 facet(vec2 p, float size) {
   ivec2 bottom = ivec2(i, row), top = ivec2(i + (row & 1), row + 1);
   if (x >= y * .5 && x <= 1. - y * .5) {
     float left = bob(bottom, columns), right = bob(bottom + ivec2(1, 0), columns);
-    return vec2(right - left, bob(top, columns) - (left + right) * .5);
+    return vec4(right - left, bob(top, columns) - (left + right) * .5, vec2(float(i) + shift + .5, float(row) + 1. / 3.) * size);
   }
   // 下向きの三角形は、上の段の 2 頂点と下の段の 1 頂点
   int side = x < .5 ? 0 : 1;
   float left = bob(top + ivec2(side - 1, 0), columns), right = bob(top + ivec2(side, 0), columns);
-  return vec2(right - left, (left + right) * .5 - bob(bottom + ivec2(side, 0), columns));
+  return vec4(right - left, (left + right) * .5 - bob(bottom + ivec2(side, 0), columns),
+    vec2(float(i) + shift + float(side), float(row) + 2. / 3.) * size);
 }
 
-/** 遠いほど大きい面にして、1 枚の見かけの大きさを保つ */
-vec2 facets(vec2 p, float dist) {
-  float level = max(log2(dist / 220.), 0.);
-  float size = 16. * exp2(floor(level));
-  float next = smoothstep(.75, 1., fract(level));
-  vec2 slope = facet(p, size);
-  return next > 0. ? mix(slope, facet(p, size * 2.), next) : slope;
+/** 遠いほど大きい面にして、1 枚の見かけの大きさを保つ。大きさは面の中で変わらないように、面の中心の距離で決める */
+vec4 facets(vec2 p, float dist) {
+  float level = max(log2(dist / 200.), 0.);
+  float size = 32. * exp2(floor(level));
+  float next = smoothstep(.85, 1., fract(level));
+  vec4 near = facet(p, size);
+  return next > 0. ? mix(near, facet(p, size * 2.), next) : near;
 }
 #endif
 
@@ -172,7 +182,10 @@ vec3 seaLight(vec2 p, float surf, float dist) {
 vec3 fromBelow(vec3 view, vec2 p, float dist, float footprint) {
   vec2 slope = ripple(p, 16., vec2(1.3, .9)) * .3 * exp(-dist / 120.) + ripple(p.yx, 64., vec2(-1.6, 1.2)) * .22 * exp(-dist / 600.);
 #if STYLE == 1
-  slope = facets(p, dist) * .03 * exp(-dist / 500.);
+  // 見る向きも面の中心のものにして、1 面を 1 色にする
+  vec4 face = facets(p, dist);
+  slope = face.xy * .09 * exp(-dist / 500.);
+  view = normalize(vec3(face.z - patternOffset.x, vWorld.y, face.w - patternOffset.y) - cameraPosition);
 #endif
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
   vec3 out_ = refract(view, -n, 1.333);
@@ -209,8 +222,18 @@ void main() {
   float h = bed.r;
 
 #if STYLE == 1
-  vec2 slope = facets(p, dist) * .055 * exp(-dist / 4000.);
+  // 1 面を 1 色にするので、位置で変わる量はすべて面の中心で求める
+  vec4 face = facets(p, dist);
+  vec3 faceAt = vec3(face.zw - patternOffset, 0.).xzy;
+  vec3 faceEye = cameraPosition - faceAt;
+  dist = length(faceEye);
+  V = faceEye / dist;
+  // 遠くは面が画面の上で細い筋になるので、傾きと色の差を弱めて静める
+  float calm = 1. - smoothstep(400., 2500., dist);
+  vec2 slope = face.xy * mix(.012, .055, calm);
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
+  vec2 faceTexel = clamp(vTexel + (faceAt.xz - vWorld.xz) / vSpacing, 0., ${TEXELS}.);
+  float faceHeight = textureLod(heightMap, vec3((faceTexel + .5) / ${SAMPLES}., float(vLayer)), 0.).r;
 #elif STYLE == 3
   vec2 slope = turned(p, 32., vec2(1.6, .7), mat2(2., 1., -1., 2.)) * .22 * exp(-dist / 500.)
     + turned(p, 128., vec2(-1.2, 2.3), mat2(2., -1., 1., 2.)) * .3 * exp(-dist / 2500.)
@@ -228,14 +251,18 @@ void main() {
   // 水面より少し下のカメラでも、水面より上の画素には海面の表を描く
   if (cameraPosition.y < waterLevel) V.y = abs(V.y) + .03;
 
+#if STYLE == 1
+  float depth = clamp(-faceHeight / 130., 0., 1.);
+#else
   float depth = clamp(-h / 130., 0., 1.);
+#endif
   depth = 1. - exp(-depth * 4.);
 #if STYLE == 3
   vec3 shallow = vec3(.035, .17, .19), deep = vec3(.004, .028, .055);
 #elif STYLE == 0
   vec3 shallow = lin(vec3(.45, .88, .84)), deep = lin(vec3(.10, .46, .70));
 #elif STYLE == 1
-  vec3 shallow = lin(vec3(.50, .86, .80)), deep = lin(vec3(.18, .55, .70));
+  vec3 shallow = lin(vec3(.10, .88, .74)), deep = lin(vec3(.0, .34, .68));
 #else
   vec3 shallow = lin(vec3(.70, .90, .85)), deep = lin(vec3(.36, .62, .74));
 #endif
@@ -244,7 +271,12 @@ void main() {
   float banded = depth + .12 * (texture(detailMap, p / 1024.).g - .5);
   depth = clamp(mix(floor(banded * 4.) / 4., banded, STYLE == 0 ? .45 : .6), 0., 1.);
 #endif
+#if STYLE == 1
+  float cover = cloudCover(faceAt);
+  depth = floor(depth * 4. + .5) / 4.;
+#else
   float cover = cloudCover(vWorld);
+#endif
   float lit = 1. - cover * cloudShadowFrame.w;
   // 映り込みは雲に隠れると消える。太陽が低いと影の位置が実際の雲からずれるので、影の濃さと一緒に弱める
   float unclouded = (1. - cover * min(cloudShadowFrame.w * 2., 1.)) * (1. - sunVeil);
@@ -260,6 +292,9 @@ void main() {
 #endif
   vec3 sunlight = sunColor * max(sunDir.y, .15) * .7 * lit + ambientColor * .8;
   vec3 color = mix(shallow, deep, depth) * sunlight;
+#if STYLE == 1
+  color *= 1. + (hash2(ivec2(floor(face.zw * .25)) & ivec2(${PATTERN_PERIOD / 4 - 1})) - .5) * .2 * calm;
+#endif
 #if STYLE == 0
   float painted = 1. - smoothstep(600., 2500., dist);
   color *= 1. + (smoothstep(.56, .62, stroke) * .1 - smoothstep(.56, .62, wide) * .07) * painted;
@@ -270,6 +305,10 @@ void main() {
 #endif
 
   // 浅瀬は底の砂が透けて、光の網目が揺れる
+#if STYLE == 1
+  float shoal = exp(min(faceHeight, 0.) / 6.) * (1. - smoothstep(600., 1400., dist));
+  if (shoal > .02) color = mix(color, lin(vec3(.60, .94, .72)) * sunlight, floor(shoal * 3. + .5) / 3. * .7);
+#else
   float shoal = exp(min(h, 0.) / 6.) * (1. - smoothstep(600., 1400., dist));
   if (shoal > .02) {
     vec2 q = p + n.xz * 14. - sunDir.xz * h / max(sunDir.y, .35);
@@ -284,6 +323,7 @@ void main() {
 #endif
     color = mix(color, sand * sunlight + sunColor * web * (STYLE == 3 ? .16 : .34), shoal * .68);
   }
+#endif
 
   // 雲の影の中は、空の色だけが届くので冷たくする
   color *= mix(vec3(1.), vec3(.7, .86, 1.05), cover * cloudShadowFrame.w);
@@ -291,6 +331,9 @@ void main() {
   vec3 R = reflect(-V, n);
   R.y = abs(R.y);
   float fresnel = min(.02 + .98 * pow(1. - max(dot(n, V), 0.), 5.), STYLE == 3 ? .75 : .5);
+#if STYLE == 1
+  fresnel = min(mix(fresnel, floor(fresnel * 8. + .5) / 8., calm), .375);
+#endif
   color = mix(color, skyColor(R), fresnel);
 #if STYLE == 3
   // 太陽の側の波は、光が抜けて緑がかる
@@ -328,6 +371,13 @@ void main() {
   // 波打ち際の泡。遠浅でも幅が広がらないように、深さを海底の傾きで割って岸までの距離にする
   float incline = length(bed.gb) / sqrt(max(1. - dot(bed.gb, bed.gb), .1));
   float offshore = -h / max(incline, .04);
+#if STYLE == 1
+  // 泡は、三角の升目ごとに寄せ引きする角ばった白い帯
+  vec2 cell = floor(p / 8.), within = p / 8. - cell;
+  vec4 foamNoise = textureLod(detailMap, (cell + (within.x + within.y < 1. ? 1. / 3. : 2. / 3.)) * 8. / 256., 0.);
+  float edge = offshore + 7. * sin(time + foamNoise.r * 14.) * foamNoise.g;
+  float surf = (1. - smoothstep(9. - fwidth(offshore), 9. + fwidth(offshore), edge)) * (1. - smoothstep(2000., 6000., dist));
+#else
   vec4 foamNoise = texture(detailMap, p / 256.);
   float surf = 1. - smoothstep(4., 14., offshore + 7. * sin(time + foamNoise.r * 14.) * foamNoise.g);
   surf *= 1. - smoothstep(2000., 6000., dist);
@@ -340,6 +390,7 @@ void main() {
     surf = max(surf * mix(1., .6 + .8 * smoothstep(.3, .7, lace), near), line * .75 * near);
     surf = min(surf, 1.);
   }
+#endif
 #if STYLE == 3
   color = mix(color, vec3(.7) * (sunColor * .7 * lit + ambientColor), surf * .6);
 #else

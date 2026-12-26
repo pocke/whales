@@ -214,6 +214,11 @@ void main() {
 #endif
   float flicker = .45 + .55 * sin(waterTime * .6 + vPhase + vUv.x * 2.5) * sin(waterTime * .37 + vPhase * 2.1 - vUv.x * 4.);
   float along = smoothstep(0., .06, vUv.y) * pow(max(1. - vUv.y, 0.), 1.4);
+#if STYLE == 1
+  // 光の帯は、角ばった形の中を一様にして、先へ段で薄くする
+  flicker = .45 + .55 * sin(waterTime * .6 + vPhase) * sin(waterTime * .37 + vPhase * 2.1);
+  along = step(vUv.y, .35) * .5 + step(vUv.y, .65) * .3;
+#endif
   float depth = max(waterLevel - cameraPosition.y, 0.);
   vec3 color = waterBright * waterLight() * across * along * max(flicker, 0.) * vStrength * .34 * exp(-depth * .025);
   outColor = vec4(color, 1);
