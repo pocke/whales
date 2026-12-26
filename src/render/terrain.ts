@@ -145,8 +145,10 @@ float treeShade(vec3 p, float lit) {
   vec2 uv = (p.xz - canopyFrame.xy) * canopyFrame.z;
   // 影は樹冠の高さ (約 8m) の分だけ、太陽と反対へ伸びる
   vec2 thrown = uv + sunDir.xz / max(sunDir.y, .35) * 8. * canopyFrame.z;
-  vec2 inside = smoothstep(.5, .4, abs(uv - .5));
-  return max(textureLod(canopyMap, uv, 0.).r * .65, textureLod(canopyMap, thrown, 0.).r * lit) * inside.x * inside.y * step(0., p.y);
+  // 地図は 128 m 動くまで描き直さないので、縁のぼかしは地図でなくカメラからの距離で決める。
+  // 地図の中心から測ると、描き直すたびに影の届く所が跳ぶ。350 m までは、どの向きも地図に収まる
+  float inside = 1. - smoothstep(280., 350., distance(p.xz, cameraPosition.xz));
+  return max(textureLod(canopyMap, uv, 0.).r * .65, textureLod(canopyMap, thrown, 0.).r * lit) * inside * step(0., p.y);
 }
 #if STYLE == 0
 uniform float seaDarkness;
