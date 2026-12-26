@@ -77,6 +77,9 @@ const WAKE_SPEED = 4;
 const REPEAT = 0.8;
 const DRIP_SECONDS = 4;
 const DRIP_INTERVAL = 0.25;
+/** 体の水が現れる秒数と、水に沈んで消える秒数 */
+const WET_RISE = 0.25;
+const WET_SINK = 0.25;
 /** 体の太さの半径。体長との比 */
 const GIRTH = 0.1;
 const LEVEL_SLOPE = 0.1;
@@ -113,6 +116,12 @@ interface Track {
   /** 最後に引き波の跡を置いた場所 */
   wakeX: number;
   wakeZ: number;
+  velocity: { vx: number; vy: number; vz: number };
+  /** 飛び出した時刻 */
+  leftAt: number;
+  /** 体の水の濡れ具合と、現れ具合 */
+  amount: number;
+  show: number;
 }
 
 /** 水から出て、濡れて水が流れ落ちている体 */
@@ -128,6 +137,10 @@ export interface WetBody {
   length: number;
   /** 0〜1。飛び出してから時間が経つほど減る */
   amount: number;
+  /** 0〜1。飛び出した直後と沈んだ直後に、短い時間で変わる */
+  show: number;
+  /** 飛び出してからの秒数 */
+  since: number;
 }
 
 export interface WaterFx {
@@ -227,11 +240,11 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
     if (crossing) fx.collars.push(crossing);
     let track = fx.tracks.get(body.id);
     if (!track) {
-      fx.tracks.set(body.id, (track = { y: body.y, lastSplash: -Infinity, dripUntil: 0, nextDrip: 0, seen: 0, x: body.x, z: body.z, wakeX: Infinity, wakeZ: Infinity }));
+      fx.tracks.set(body.id, (track = { y: body.y, lastSplash: -Infinity, dripUntil: 0, nextDrip: 0, seen: 0, x: body.x, z: body.z, wakeX: Infinity, wakeZ: Infinity, velocity: { vx: 0, vy: 0, vz: 0 }, leftAt: 0, amount: 0, show: 0 }));
     }
     if (crossing) wake(fx, track, body, crossing);
     const kind = track.y >= 0 && body.y < 0 ? 'enter' : track.y < 0 && body.y >= 0 ? 'exit' : null;
-    const velocity = { vx: (body.x - track.x) / dt, vy: (body.y - track.y) / dt, vz: (body.z - track.z) / dt };
+    if (dt > 0) track.velocity = { vx: (body.x - track.x) / dt, vy: (body.y - track.y) / dt, vz: (body.z - track.z) / dt };
     track.x = body.x;
     track.z = body.z;
     track.y = body.y;
@@ -243,14 +256,18 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
       events.push({ id: body.id, kind, strength, x: body.x, z: body.z });
       track.dripUntil = kind === 'exit' && strength > 0.2 ? fx.time + DRIP_SECONDS : 0;
       track.nextDrip = fx.time + DRIP_INTERVAL;
+      if (kind === 'exit') track.leftAt = fx.time;
     }
     if (fx.time < track.dripUntil && fx.time >= track.nextDrip && body.y > 0) {
       track.nextDrip = fx.time + DRIP_INTERVAL;
       emit(fx, 'drip', body, body.y, (track.dripUntil - fx.time) / DRIP_SECONDS);
     }
-    if (fx.time < track.dripUntil && body.y > 0) {
+    const wet = fx.time < track.dripUntil && body.y > 0;
+    if (wet) track.amount = (track.dripUntil - fx.time) / DRIP_SECONDS;
+    track.show = clamp(track.show + (wet ? dt / WET_RISE : -dt / WET_SINK), 0, 1);
+    if (track.show > 0) {
       const { x, y, z, yaw, pitch, length } = body;
-      fx.wet.push({ x, y, z, yaw, pitch, length, ...velocity, amount: (track.dripUntil - fx.time) / DRIP_SECONDS });
+      fx.wet.push({ x, y, z, yaw, pitch, length, ...track.velocity, amount: track.amount, show: track.show, since: fx.time - track.leftAt });
     }
   }
   for (const [id, track] of fx.tracks) if (track.seen !== fx.time) fx.tracks.delete(id);

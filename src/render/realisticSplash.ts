@@ -297,7 +297,8 @@ in vec2 corner;
 in float particle;
 in vec4 iPlace; // xyz: 体の中心, w: 秒
 in vec4 iForm; // x: 体長, y: 濡れ具合, z: 向き, w: 上下の傾き
-in vec4 iShape; // xyz: 体の速度
+in vec4 iShape; // xyz: 体の速度, w: 飛び出してからの秒数
+in vec4 iShare; // x: 現れ具合
 out vec3 vWorld, vSunLight;
 out vec2 vUv;
 out float vAlpha, vGlint;
@@ -345,7 +346,8 @@ void main() {
   float radius = (.012 + .05 * h4 * h4 * h4) * clamp(L / 14., .4, 1.25) * (1. + age * .4);
   // 水はひと続きには落ちず、塊になって切れる
   float gush = smoothstep(-.5, .6, sin((iPlace.w - age) * (7. + 5. * s2) + s3 * 40.));
-  float alpha = smoothstep(0., .25, amount) * step(h3, .35 + amount) * smoothstep(0., .06, age) * (1. - smoothstep(.8, 1.3, age))
+  // 飛び出すより前に体を離れた水は無い
+  float alpha = iShare.x * step(age, iShape.w) * smoothstep(0., .25, amount) * step(h3, .35 + amount) * smoothstep(0., .06, age) * (1. - smoothstep(.8, 1.3, age))
     * smoothstep(-.2, .4, source.y) * smoothstep(-.1, .3, center.y) * (.2 + .8 * gush);
   float distance_ = length(center - cameraPosition);
   float thin = max(radius, distance_ * pixelAngle * .75);
@@ -591,10 +593,10 @@ export function createRealisticSplash(lighting: Lighting, style: StyleId, fx: Wa
         const body = fx.wet[i]!;
         const x = body.x - origin.x;
         const z = body.z - origin.z;
-        streams.array.set([x, body.y, z, fx.time % 600, body.length, body.amount, body.yaw, body.pitch, body.vx, body.vy, body.vz, 0, 0, 0, 0, 0], i * 16);
+        streams.array.set([x, body.y, z, fx.time % 600, body.length, body.amount, body.yaw, body.pitch, body.vx, body.vy, body.vz, body.since, body.show, 0, 0, 0], i * 16);
         lighting.wetBody.value[i]!.set(x, body.y, z, body.length);
       }
-      lighting.wetAmount.value.set(wet > 0 ? fx.wet[0]!.amount : 0, wet > 1 ? fx.wet[1]!.amount : 0);
+      lighting.wetAmount.value.set(wet > 0 ? fx.wet[0]!.amount * fx.wet[0]!.show : 0, wet > 1 ? fx.wet[1]!.amount * fx.wet[1]!.show : 0);
       show(meshes[4]!, stream, streams.buffer, wet);
     },
   };

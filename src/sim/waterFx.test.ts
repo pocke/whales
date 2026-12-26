@@ -156,10 +156,33 @@ describe('the water on a body which jumped out', () => {
     expect(wet!.length).toBe(14);
   });
 
-  it('is washed away when the body goes back under', () => {
+  it('appears over a quarter of a second or so', () => {
+    const shown = [0.1, 0.2, 0.4].map((seconds) => jump(seconds).wet[0]!.show);
+    expect(shown[0]).toBeGreaterThan(0);
+    expect(shown[0]).toBeLessThan(0.6);
+    expect(shown[1]).toBeGreaterThan(shown[0]!);
+    expect(shown[2]).toBe(1);
+  });
+
+  it('knows how long ago the body left the water', () => {
+    expect(jump(1).wet[0]!.since).toBeCloseTo(0.9);
+  });
+
+  it('fades shortly, not at once, when the body goes back under', () => {
     const fx = jump(0.5);
     stepWaterFx(fx, [body(-1, -12)], 0.1);
+    expect(fx.wet[0]!.show).toBeGreaterThan(0.2);
+    expect(fx.wet[0]!.show).toBeLessThan(1);
+    for (let i = 0; i < 3; i++) stepWaterFx(fx, [body(-3, -12)], 0.1);
     expect(fx.wet).toEqual([]);
+  });
+
+  it('keeps the velocity when a frame takes no time', () => {
+    const fx = jump(0.5);
+    const before = fx.wet[0]!;
+    stepWaterFx(fx, [{ ...body(before.y, 12), x: before.x }], 0);
+    expect(fx.wet[0]!.vx).toBeCloseTo(before.vx);
+    expect(fx.wet[0]!.vy).toBeCloseTo(before.vy);
   });
 });
 
