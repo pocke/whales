@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCamera, stepCamera, type CameraState } from './camera';
-import type { WhaleState } from './flight';
+import { createWhale } from './flight';
 import { wrapAngle } from './math';
 import { BIRDS, createWildlife, moveWildlife, stepWildlife, type Flock, type Swimmer } from './wildlife';
 
@@ -344,7 +344,7 @@ describe('meeting a swimming whale', () => {
 
 /** 点から、カメラとクジラを結ぶ線分までの距離 */
 function fromSightLine(player: Swimmer, p: { x: number; y: number; z: number }) {
-  const whale = { position: player, yaw: player.yaw ?? 0, pitch: 0 } as unknown as WhaleState;
+  const whale = { ...createWhale(), position: player, yaw: player.yaw ?? 0 };
   return fromLine(createCamera(whale), p);
 }
 
@@ -483,7 +483,7 @@ it('no bird crosses the view of a whale which keeps turning', () => {
   for (const seed of [1, 2, 3]) {
     const wildlife = createWildlife(seed);
     const player = { ...whale(0, 100, 0), yaw: 0 };
-    const body = { position: player, yaw: 0, pitch: 0 } as unknown as WhaleState;
+    const body = { ...createWhale(), position: player };
     const camera = createCamera(body);
     let closest = Infinity;
     run(wildlife, 180, player, [], () => {
