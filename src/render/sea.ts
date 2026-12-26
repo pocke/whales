@@ -332,7 +332,13 @@ void main() {
   // 月の光は弱いので、色はそのままに明るさをそろえて帯が見えるようにする
   vec3 glint = sunColor / max(max(sunColor.r, max(sunColor.g, sunColor.b)), .35);
 #if STYLE == 1
-  color += glint * smoothstep(.985, .998, highlight) * .3 * unclouded;
+  // 面の法線で照り返すと、三角の並びが梯子の形に光る。大まかな道の中に、小さなひし形の粒を散らす
+  float road = smoothstep(.975, .999, dot(normalize(vec3(-slope.x * .5, 1., -slope.y * .5)), normalize(V + sunDir)));
+  vec2 diamond = vec2(p.x + p.y, p.x - p.y) / 4.;
+  float twinkle = hash2(ivec2(floor(diamond)) & ivec2(${PATTERN_PERIOD / 4 - 1}));
+  float spot = step(.55, fract(twinkle * 7. + time * (.25 + twinkle * .35))) * step(max(abs(fract(diamond).x - .5), abs(fract(diamond).y - .5)), .3);
+  float grainy = 1. - smoothstep(200., 900., dist);
+  color += glint * road * mix(.16, .05 + spot * .6, grainy) * unclouded;
 #else
   color += glint * smoothstep(.997, .999, highlight) * .35 * unclouded;
 #endif
