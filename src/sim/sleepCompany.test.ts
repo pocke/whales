@@ -2,16 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { individualOf } from '../whale/individual';
 import type { FloorHeight, Vec3 } from './flight';
 import type { SpeciesId } from '../whale/species';
-import { createHerd, createPod, createSurroundings, isHidden, MAX_WHALES, stepHerd, type Npc } from './herd';
+import { SPECIES } from '../whale/species';
+import { cameraScaleFor, createCamera, stepCamera } from './camera';
+import { createHerd, createPod, createSurroundings, isHidden, MAX_WHALES, observe, stepHerd, type Npc } from './herd';
 import { wrapAngle } from './math';
 import { COMPANIONS, createSleep, startSleep, wake } from './sleep';
-import { gatherSleepers } from './sleepCompany';
+import { steerSleepCamera } from './sleepCamera';
+import { gatherSleepers, rehearse } from './sleepCompany';
 import { createClock } from './time';
+import { createWorld } from './world';
 
 const DT = 1 / 30;
 
-function scene({ species = 'orca' as SpeciesId, y = 100, ground = -200 as number | FloorHeight } = {}) {
-  const herd = createHerd(1);
+function scene({ species = 'orca' as SpeciesId, y = 100, ground = -200 as number | FloorHeight, seed = 1, look = null as number | null } = {}) {
+  const herd = createHerd(seed);
   herd.time = 1;
   herd.nextSpawn = Infinity;
   const player = individualOf(species, 1);
@@ -25,8 +29,30 @@ function scene({ species = 'orca' as SpeciesId, y = 100, ground = -200 as number
   const sleep = createSleep();
   startSleep(sleep, createClock(), 8);
   const whales = () => herd.pods.flatMap((pod) => pod.whales);
+  const world = createWorld();
+  const swimmer = world.whale;
+  swimmer.position = { x: 0, y, z: 0 };
+  swimmer.yaw = swimmer.targetYaw = swimmer.pitch = swimmer.targetPitch = 0;
+  const camera = createCamera(swimmer, cameraScaleFor(SPECIES[species].length));
+  camera.lookYaw = look ?? 0;
+  const resting = camera.targetDistance;
+  const film = () => {
+    if (sleep.phase === 'sleeping') sleep.settled = Math.min(1, sleep.settled + DT / 2.5);
+    steerSleepCamera(camera, sleep, species, resting, DT);
+    stepCamera(camera, swimmer, { freeLook: true, title: false }, DT, () => -Infinity);
+    const { speed } = around.player;
+    observe(around, world, camera);
+    Object.assign(around.player, { x: 0, y, z: 0, yaw: 0, speed });
+  };
+  /** look を指定したら、眠りの画面と同じようにカメラを動かす */
+  if (look !== null) {
+    stepCamera(camera, swimmer, { freeLook: true, title: false }, 1e-6, () => -Infinity);
+    observe(around, world, camera);
+    Object.assign(around.player, { x: 0, y, z: 0, yaw: 0, speed: 0 });
+  }
   const run = (seconds: number, seen: () => void = () => {}) => {
     for (let i = 0; i < Math.round(seconds / DT); i++) {
+      if (look !== null) film();
       stepHerd(herd, around, DT, floor);
       gatherSleepers(sleep, herd, around, player, seabed, DT);
       seen();
@@ -243,6 +269,19 @@ describe('gatherSleepers', () => {
   });
 });
 
+/** 体の中心から、体長の share 倍だけ頭の側へ進んだ点 */
+function along({ position, yaw, pitch, individual }: Npc, share: number): Vec3 {
+  const reach = share * individual.length;
+  return {
+    x: position.x + Math.cos(yaw) * Math.cos(pitch) * reach,
+    y: position.y + Math.sin(pitch) * reach,
+    z: position.z + Math.sin(yaw) * Math.cos(pitch) * reach,
+  };
+}
+
+/** 点から、尾から頭までの体軸への距離 */
+const fromBody = (point: Vec3, npc: Npc) => fromSight(point, along(npc, -0.5), along(npc, 0.5));
+
 /** 点から、プレイヤーとカメラを結ぶ線分までの距離 */
 function fromSight(point: Vec3, player: Vec3, camera: Vec3) {
   const d = { x: camera.x - player.x, y: camera.y - player.y, z: camera.z - player.z };
@@ -295,29 +334,51 @@ describe.each(['orca', 'sperm'] as const)('%s company in harder places', (specie
     });
   });
 
-  it('neither hits the camera nor crosses in front of it when woken early', () => {
-    for (const seconds of [2, 3, 4, 4.5, 5, 5.5, 6]) {
-      const { around, sleep, whales, run } = scene({ species });
-      run(seconds);
-      wake(sleep, createClock());
-      const from = { ...around.view };
-      let time = 0;
-      let crossed = Infinity;
-      let nearest = Infinity;
-      run(8, () => {
-        time += DT;
-        // bedtime と同じく、起きるとカメラは少し近づいて低くなる
-        const near = 0.75 + 0.25 * Math.exp(-time / 0.6);
-        const eye = { x: from.x * near, y: around.player.y + (from.y - around.player.y) * near, z: 0 };
-        for (const npc of whales()) {
-          const { x, y, z } = npc.position;
-          nearest = Math.min(nearest, Math.hypot(x - eye.x, y - eye.y, z));
-          if (time > 1.5) crossed = Math.min(crossed, fromSight(npc.position, around.player, eye));
+  it('does not pass through the camera when woken early', () => {
+    const hits: string[] = [];
+    for (const look of [0, 0.7, -0.7, 1.57, Math.PI]) {
+      for (const seconds of [2, 3, 4, 4.5, 5, 5.5, 6]) {
+        for (const seed of [1, 2, 3]) {
+          const { around, sleep, whales, run } = scene({ species, look, seed });
+          run(seconds);
+          wake(sleep, createClock());
+          let nearest = Infinity;
+          run(4, () => {
+            for (const npc of whales()) nearest = Math.min(nearest, fromBody(around.view, npc));
+          });
+          if (nearest < length * 0.3) hits.push(`look ${look} ${seconds}s seed ${seed}: ${(nearest / length).toFixed(2)}`);
+        }
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it('brings the whole company whichever way the camera looks', () => {
+    const short: string[] = [];
+    for (let degrees = -180; degrees < 180; degrees += 30) {
+      const { whales, run } = scene({ species, look: (degrees * Math.PI) / 180 });
+      run(16);
+      if (whales().length < COMPANIONS[species]) short.push(`${degrees}: ${whales().length}`);
+    }
+    expect(short).toEqual([]);
+  });
+
+  it('keeps the bodies apart while they are on their way', () => {
+    const touching: string[] = [];
+    for (let seed = 1; seed <= 20; seed++) {
+      const { whales, run } = scene({ species, seed, look: 0 });
+      let closest = Infinity;
+      run(14, () => {
+        const all = whales();
+        for (const [i, a] of all.entries()) {
+          for (const b of all.slice(i + 1)) {
+            for (let k = -5; k <= 5; k++) closest = Math.min(closest, fromBody(along(a, k / 10), b));
+          }
         }
       });
-      expect(crossed / length, `sight ${seconds}s`).toBeGreaterThan(0.6);
-      expect(nearest / length, `camera ${seconds}s`).toBeGreaterThan(0.75);
+      if (closest < length * 0.2) touching.push(`seed ${seed}: ${(closest / length).toFixed(2)}`);
     }
+    expect(touching).toEqual([]);
   });
 
   it('swims over a mountain, not into it, after waking', () => {
@@ -358,6 +419,14 @@ describe.each(['orca', 'sperm'] as const)('%s company in harder places', (specie
 });
 
 describe('gatherSleepers in corners', () => {
+  it('tries out the way to leave over the same floor as the herd swims', () => {
+    const { around, add } = scene({ y: -13 });
+    const npc = add(2, 20, 30);
+    const shore: FloorHeight = (x) => (x < -100 ? 45 : -60);
+    const path = rehearse(npc, { kind: 'depart', course: 0.5, rise: 0, time: 0 }, around, shore);
+    expect(path.at(-1)!.y + around.player.y).toBeGreaterThan(0);
+  });
+
   it.each([
     ['mother', 12, 30],
     ['calf', 30, 12],

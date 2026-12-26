@@ -1,15 +1,18 @@
 import { individualOf, type Individual } from '../whale/individual';
+import { SPECIES } from '../whale/species';
+import { AIM_HEIGHT, cameraScaleFor, DEFAULT_DISTANCE, ELEVATION } from './camera';
 import type { FloorHeight, Vec3 } from './flight';
 import { addPod, createPod, cruiseOf, floorClearance, freeSlot, isHidden, type Herd, type Npc, type Surroundings } from './herd';
 import { stepDepart, type DepartBehavior } from './herdDepart';
 import { approach, clamp, smoothstep, wrapAngle } from './math';
 import { COMPANIONS, restingPose, type Sleep, type Sleeper } from './sleep';
+import { ORBIT_SPEED, WAKE_LOOK_SECONDS } from './sleepCamera';
 
 /** この体長の何倍かより近くにいる同じ種の仲間も、一緒に眠る */
 const NEARBY = 8;
 /** 呼んだ仲間が現れる間隔 (秒) と、現れる場所を探すのをあきらめる時刻 */
 const STAGGER = 0.7;
-const GIVE_UP = 5;
+const GIVE_UP = 10;
 const RETRY = 0.5;
 const TURN_RATE = 1.2;
 /** 定位置へ着くまでの秒数の下限と上限。道のりを PACE (m/s) で割って、この間に収める */
@@ -19,8 +22,6 @@ const PACE = 11;
 const ENTRY_SPEED = 20;
 const REST_SECONDS = 2;
 const SAMPLES = 40;
-/** 眠る間にカメラが回る速さ (rad/s)。bedtime と合わせる */
-const ORBIT = 0.12;
 
 /** プレイヤーから見たずれで持つ道。プレイヤーが漂ったり浮いたりしても、そのまま付いていく */
 interface Path {
@@ -134,24 +135,52 @@ function fromSegment(point: Vec3, end: Vec3): number {
 
 /** 眠っている time 秒の間に回って離れた後の、プレイヤーから見たカメラの位置 */
 function cameraAfter(camera: Vec3, time: number): Vec3 {
-  const cos = Math.cos(ORBIT * time);
-  const sin = Math.sin(ORBIT * time);
+  const cos = Math.cos(ORBIT_SPEED * time);
+  const sin = Math.sin(ORBIT_SPEED * time);
   const pull = 1 + Math.min(1, time / 4) / 3;
   return { x: (camera.x * cos - camera.z * sin) * pull, y: camera.y * pull, z: (camera.x * sin + camera.z * cos) * pull };
+}
+
+/** 道の上の time 秒後の体軸の、尾と頭 */
+function axisAt(path: Path, time: number, length: number, forward: Vec3): [Vec3, Vec3] {
+  const point = pointAt(path, time);
+  // 着いた後は道が止まるので、プレイヤーの向きとみなす
+  const moving = between(point, pointAt(path, time + 0.25));
+  const half = add({ x: 0, y: 0, z: 0 }, size(moving) > 0.5 ? unit(moving) : forward, length / 2);
+  return [add(point, half, -1), add(point, half)];
+}
+
+/** 2 本の線分の間の距離を、片方を刻んで調べる */
+function betweenAxes([a, b]: [Vec3, Vec3], [c, d]: [Vec3, Vec3]): number {
+  let nearest = Infinity;
+  for (let i = 0; i <= 8; i++) {
+    const point = between(c, add(a, between(a, b), i / 8));
+    nearest = Math.min(nearest, fromSegment(point, between(c, d)));
+  }
+  return nearest;
 }
 
 /** 道の余裕。1 以上なら、プレイヤーにもほかの仲間にもカメラの手前にもぶつからない */
 function marginOf(session: Session, member: Member, path: Path, around: Surroundings, length: number): number {
   const camera = between(around.player, around.view);
+  const forward = forwardOf(around);
+  const half = add({ x: 0, y: 0, z: 0 }, forward, around.player.length / 2);
+  const player: [Vec3, Vec3] = [add({ x: 0, y: 0, z: 0 }, half, -1), half];
   let margin = Infinity;
   for (let time = 0.5; time <= path.duration; time += 0.25) {
     const point = pointAt(path, time);
-    margin = Math.min(margin, size(point) / (length * 0.9));
+    const axis = axisAt(path, time, length, forward);
+    margin = Math.min(margin, size(point) / (length * 0.9), betweenAxes(axis, player) / (length * 0.3));
     // 定位置はいつかカメラの手前に来るので、着く間際は見ない
     if (time < path.duration * 0.75) margin = Math.min(margin, fromSegment(point, cameraAfter(camera, time)) / (length * 0.8));
     for (const other of session.members) {
       if (other === member || !other.path) continue;
-      margin = Math.min(margin, size(between(pointAt(other.path, other.time + time), point)) / (length * 0.9));
+      const theirs = axisAt(other.path, other.time + time, other.individual.length, forward);
+      margin = Math.min(
+        margin,
+        size(between(pointAt(other.path, other.time + time), point)) / (length * 0.9),
+        betweenAxes(axis, theirs) / (length * 0.3),
+      );
     }
   }
   return margin;
@@ -181,8 +210,12 @@ function findPath(session: Session, member: Member, around: Surroundings, floor:
   let lowest = Infinity;
   let bearing = 0;
   for (const radius of [1, 1.3, 1.7, 2.2]) {
-    for (const turn of [1.2, 1.6, 2, 2.4, 2.8, Math.PI, -2.8, -2.4, -2, -1.6, -1.2]) {
-      const score = radius + (session.bearing === null ? 0 : Math.abs(wrapAngle(turn - session.bearing)));
+    // 前から来る道は折り返すので、後ろや横がどれも使えないときだけ選ぶ
+    for (const turn of [1.2, 1.6, 2, 2.4, 2.8, Math.PI, -2.8, -2.4, -2, -1.6, -1.2, 0, 0.4, -0.4, 0.8, -0.8]) {
+      const score =
+        radius +
+        (session.bearing === null ? 0 : Math.abs(wrapAngle(turn - session.bearing))) +
+        (Math.abs(turn) < 1 ? 10 : 0);
       if (score >= lowest) continue;
       const angle = player.yaw + turn;
       const offset = { x: Math.cos(angle) * near * radius, y: 0, z: Math.sin(angle) * near * radius };
@@ -349,22 +382,27 @@ const STEP = 0.5;
 const STEPS = 16;
 
 /** 離れる向きを試しに 8 秒ぶん泳がせて、位置の列にする */
-function rehearse(npc: Npc, behavior: DepartBehavior, around: Surroundings, floor: FloorHeight): Vec3[] {
+export function rehearse(npc: Npc, behavior: DepartBehavior, around: Surroundings, floor: FloorHeight): Vec3[] {
   const ghost: Npc = { ...npc, position: { ...npc.position }, behavior: { ...behavior } };
   const { length, species } = npc.individual;
+  // 本番の stepHerd と同じく、海面より下は床にしない
+  const surface: FloorHeight = (x, z) => Math.max(0, floor(x, z));
   return Array.from({ length: STEPS }, () => {
-    stepDepart(ghost, cruiseOf(species), floor, floorClearance(length), STEP);
+    stepDepart(ghost, cruiseOf(species), surface, floorClearance(length), STEP);
     return between(around.player, ghost.position);
   });
 }
 
-/** 起きてから time 秒後の、プレイヤーから見たカメラの位置。bedtime は真後ろの近く低い所へ戻す */
+/** 起きてから time 秒後の、プレイヤーから見たカメラの位置。真後ろへ回りながら近づき、見下ろす高さへ上がる */
 function eyeAfterWaking(camera: Vec3, around: Surroundings, time: number): Vec3 {
   const behind = around.player.yaw + Math.PI;
-  const aside = wrapAngle(Math.atan2(camera.z, camera.x) - behind) * Math.exp(-time / 0.5);
+  const aside = wrapAngle(Math.atan2(camera.z, camera.x) - behind) * Math.exp(-time / WAKE_LOOK_SECONDS);
   const near = 0.75 + 0.25 * Math.exp(-time / 0.6);
   const radius = Math.hypot(camera.x, camera.z) * near;
-  return { x: Math.cos(behind + aside) * radius, y: camera.y * near, z: Math.sin(behind + aside) * radius };
+  const scale = cameraScaleFor(SPECIES[around.player.species].length);
+  const top = (AIM_HEIGHT + Math.sin(ELEVATION) * DEFAULT_DISTANCE) * scale;
+  const height = top + (camera.y - top) * Math.exp(-time / 0.5);
+  return { x: Math.cos(behind + aside) * radius, y: height, z: Math.sin(behind + aside) * radius };
 }
 
 /** カメラにぶつからず、手前を横切らず、ほかの仲間とも違う向き */

@@ -2,7 +2,7 @@ import { forwardVector, type FloorHeight, type Vec3, type WhaleState } from './f
 import { approach, clamp, wrapAngle } from './math';
 import { cameraHeight } from './water';
 
-const DEFAULT_DISTANCE = 30;
+export const DEFAULT_DISTANCE = 30;
 const MIN_DISTANCE = 16;
 const MAX_DISTANCE = 90;
 export const ELEVATION = 0.24;
