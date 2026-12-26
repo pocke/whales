@@ -43,6 +43,11 @@ ${FRAGMENT_PARS}
 in vec3 vColor, vNormal;
 /** 物ごとの座標。世界の座標で模様を付けると、原点の移動で跳び、泳ぐ魚の上を流れる */
 in vec3 vPaint;
+#if STYLE == 3 && defined(KIND)
+#if KIND == 3
+in vec2 vLeaf;
+#endif
+#endif
 
 void main() {
   #include <logdepthbuf_fragment>
@@ -65,12 +70,17 @@ void main() {
 #if KIND == 0
   // 藻や付着物のまだら
   albedo *= .45 + 1.1 * (noise3(vPaint * 1.7) * .65 + noise3(vPaint * 6.) * .35);
+#elif KIND == 3
+  // 根元は暗い茶、先は明るい黄緑。葉脈は縦に走り、中央の筋が明るい
+  albedo *= mix(vec3(.55, .42, .4), vec3(1.5, 1.35, .75), smoothstep(.05, 1., vLeaf.y));
+  float vein = noise3(vec3(vLeaf.x * 7., vLeaf.y * 3., vPaint.x * 2.));
+  albedo *= .65 + .7 * vein + .45 * (1. - smoothstep(0., .25, abs(vLeaf.x)));
 #endif
 #endif
   vec3 color = albedo * (sunColor * l * lit * .8 + ambientColor * (.6 + .4 * n.y) + .02);
   color *= 1. + caustic(vWorld) * lit * 2. * clamp(n.y, 0., 1.);
   // 葉や扇は光が透けるので、影の側も真っ暗にしない
-  color += vColor * waterBright * waterLight() * .35 * (1. - l);
+  color += albedo * waterBright * waterLight() * .35 * (1. - l);
 #if STYLE == 2
   color *= mix(vec3(.6, .85, 1.35), vec3(1.4, 1., .75), smoothstep(.3, .7, noise3(vPaint * .22)));
 #endif
@@ -85,10 +95,17 @@ in vec4 iPlace;
 in vec2 iForm;
 uniform vec3 colorA, colorB;
 out vec3 vWorld, vColor, vNormal, vPaint;
+#if STYLE == 3 && KIND == 3
+in vec2 leaf;
+out vec2 vLeaf;
+#endif
 
 void main() {
   float c = cos(iForm.x), s = sin(iForm.x);
   mat3 turn = mat3(c, 0., s, 0., 1., 0., -s, 0., c);
+#if STYLE == 3 && KIND == 3
+  vLeaf = leaf;
+#endif
   vec3 local = turn * position * iPlace.w;
   vPaint = local + vec3(iForm, iForm.x) * 37.;
 #if KIND == 3
@@ -335,14 +352,21 @@ function rockGeometry() {
   return geometry;
 }
 
-/** 頂点をまとめて法線をならした、丸みのある岩 */
+/** 写実の岩。ゆるい凹凸だけを付けて、角を立てない */
 function smoothRockGeometry() {
-  const geometry = rockGeometry();
-  geometry.deleteAttribute('normal');
-  geometry.deleteAttribute('uv');
-  const merged = mergeVertices(geometry);
-  merged.computeVertexNormals();
-  return merged;
+  const source = new THREE.IcosahedronGeometry(1, 3);
+  source.deleteAttribute('normal');
+  source.deleteAttribute('uv');
+  const geometry = mergeVertices(source);
+  const p = geometry.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) {
+    const v = new THREE.Vector3().fromBufferAttribute(p, i);
+    const bumps = Math.sin(v.x * 2.3 + v.z * 1.7) * Math.sin(v.y * 2.9 - v.x * 1.3) + 0.5 * Math.sin(v.z * 4.1 + v.y * 3.3);
+    v.multiplyScalar(1 + 0.2 * bumps);
+    p.setXYZ(i, v.x * 1.2, v.y * 0.65, v.z);
+  }
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
 /** 枝分かれしたサンゴ */
@@ -396,6 +420,34 @@ function weedGeometry() {
     leaf.translate(Math.cos(i * 2.1) * 0.06, 0, Math.sin(i * 2.1) * 0.06);
     leaf.computeVertexNormals();
     return leaf;
+  });
+  return mergeGeometries(parts)!;
+}
+
+/** 写実の海藻。縁が波打ち、先へ向かって反る。leaf は x: 葉の幅方向 (-1〜1), y: 根元からの割合 */
+function frondGeometry() {
+  const parts = [0, 1, 2].map((i) => {
+    const height = 1 - i * 0.18;
+    const blade = new THREE.PlaneGeometry(2, height, 2, 14);
+    const p = blade.getAttribute('position') as THREE.BufferAttribute;
+    const leaf = new Float32Array(p.count * 2);
+    for (let n = 0; n < p.count; n++) {
+      const across = Math.round(p.getX(n));
+      const up = p.getY(n) / height + 0.5;
+      leaf.set([across, up], n * 2);
+      const ruffle = Math.sin(up * 29 + i * 2 + across);
+      const width = 0.018 + 0.05 * Math.sin(Math.PI * Math.min(up * 0.92 + 0.04, 1)) * (1 + 0.28 * ruffle);
+      const bend = up * up * (0.22 - 0.05 * i);
+      p.setX(n, across * width + 0.045 * Math.sin(up * 4 + i * 2.6) * up);
+      // 中央の筋を張り出させて、縁は前後に波打たせる
+      p.setZ(n, bend + (across === 0 ? 0.018 : 0.022 * ruffle));
+    }
+    blade.setAttribute('leaf', new THREE.BufferAttribute(leaf, 2));
+    blade.translate(0, height / 2, 0);
+    blade.rotateY(i * 2.1);
+    blade.translate(Math.cos(i * 2.1) * 0.06, 0, Math.sin(i * 2.1) * 0.06);
+    blade.computeVertexNormals();
+    return blade;
   });
   return mergeGeometries(parts)!;
 }
@@ -463,11 +515,13 @@ export function createUnderwater(
 
   const decor = KINDS.map((kind, index) => {
     const rock = style === 'realistic' ? smoothRockGeometry : rockGeometry;
-    const source = { rock, coral: coralGeometry, fan: fanGeometry, weed: weedGeometry }[kind]();
+    const weed = style === 'realistic' ? frondGeometry : weedGeometry;
+    const source = { rock, coral: coralGeometry, fan: fanGeometry, weed }[kind]();
     const geometry = new THREE.InstancedBufferGeometry();
     geometry.index = source.index;
     geometry.setAttribute('position', source.getAttribute('position'));
     geometry.setAttribute('normal', source.getAttribute('normal'));
+    if (source.hasAttribute('leaf')) geometry.setAttribute('leaf', source.getAttribute('leaf'));
     const place = new THREE.InstancedBufferAttribute(new Float32Array(MAX_ITEMS * 4), 4).setUsage(THREE.DynamicDrawUsage);
     const form = new THREE.InstancedBufferAttribute(new Float32Array(MAX_ITEMS * 2), 2).setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('iPlace', place);
