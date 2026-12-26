@@ -242,13 +242,15 @@ function createMeshClouds(lighting: Lighting, style: StyleId): CloudsView {
     camera.getWorldDirection(ahead);
     up.setFromMatrixColumn(camera.matrixWorld, 1);
     const [e0, , , , , e5, , , e8, e9] = camera.projectionMatrix.elements;
-    const lens = e0! * 1e6 + e5! * 1e3 + e8! * 10 + e9!;
+    const lens = [e0!, e5!, e8!, e9!];
     for (const { mesh, cloud, height, culler, puffs } of [near, far]) {
       if (!puffs) continue;
       const out = { matrices: mesh.instanceMatrix.array as Float32Array<ArrayBuffer>, clouds: cloud.array as Float32Array<ArrayBuffer>, heights: height.array as Float32Array<ArrayBuffer> };
       const count = culler.cull(puffs, out, { planes, eye, ahead, up, lens });
       if (count === null) continue;
       mesh.count = count;
+      // 長さ 0 の範囲は、WebGL2 では配列の終わりまでを意味する
+      if (count === 0) continue;
       for (const attribute of [mesh.instanceMatrix, cloud, height]) {
         // 使っている分だけを送る
         attribute.clearUpdateRanges();

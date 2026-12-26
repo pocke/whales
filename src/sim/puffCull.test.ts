@@ -32,7 +32,7 @@ const output = (n: number) => ({
 
 const shown = (source: PuffInstances, reach = 1) => {
   const out = output(source.heights.length);
-  const count = createPuffCuller(reach).cull(source, out, { planes, eye, ahead, up, lens: 1 });
+  const count = createPuffCuller(reach).cull(source, out, { planes, eye, ahead, up, lens: [1] });
   return Array.from(out.heights.subarray(0, count!));
 };
 
@@ -53,18 +53,28 @@ describe('createPuffCuller', () => {
     expect(shown(puffs([[800, 0, -500]], 10, 300))).toEqual([1]);
   });
 
+  it('chooses again when a turn and a roll, each small, add up to more than the margin', () => {
+    const source = puffs([[0, 0, -500]]);
+    const culler = createPuffCuller(1);
+    const out = output(1);
+    const view = { planes, eye, ahead, up, lens: [1] };
+    culler.cull(source, out, view);
+    const turned = { ...view, ahead: { x: 0.17, y: 0, z: -0.985 }, up: { x: 0.17, y: 0.985, z: 0 } };
+    expect(culler.cull(source, out, turned)).toBe(1);
+  });
+
   it('chooses again only after the view or the puffs have changed much', () => {
     const source = puffs([[0, 0, -500]]);
     const culler = createPuffCuller(1);
     const out = output(1);
-    const view = { planes, eye, ahead, up, lens: 1 };
+    const view = { planes, eye, ahead, up, lens: [1] };
     expect(culler.cull(source, out, view)).toBe(1);
     expect(culler.cull(source, out, { ...view, eye: { x: 5, y: 0, z: 0 } })).toBeNull();
     expect(culler.cull(source, out, { ...view, ahead: { x: 0.05, y: 0, z: -0.9987 } })).toBeNull();
     expect(culler.cull(source, out, { ...view, eye: { x: 30, y: 0, z: 0 } })).toBe(1);
     expect(culler.cull(source, out, { ...view, ahead: { x: 0.34, y: 0, z: -0.94 } })).toBe(1);
     expect(culler.cull(source, out, { ...view, up: { x: 0.34, y: 0.94, z: 0 } })).toBe(1);
-    expect(culler.cull(source, out, { ...view, lens: 2 })).toBe(1);
-    expect(culler.cull(puffs([[0, 0, -500]]), out, { ...view, lens: 2 })).toBe(1);
+    expect(culler.cull(source, out, { ...view, lens: [2] })).toBe(1);
+    expect(culler.cull(puffs([[0, 0, -500]]), out, { ...view, lens: [2] })).toBe(1);
   });
 });

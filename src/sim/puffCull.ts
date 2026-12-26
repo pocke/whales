@@ -11,8 +11,8 @@ export interface CullView {
   eye: Vec3;
   ahead: Vec3;
   up: Vec3;
-  /** 画角や画面の形が変わると違う値になる */
-  lens: number;
+  /** 射影行列のうち、画角と画面の形で決まる要素 */
+  lens: readonly number[];
 }
 
 /** 視点がここまで動くか回るまでは選び直さず、その分だけ広く残す */
@@ -27,10 +27,10 @@ export function createPuffCuller(reach: number) {
   /** 単位ベクトルの端の距離は、間の角にほぼ等しい */
   const stale = (view: CullView) =>
     !seen ||
-    view.lens !== seen.lens ||
+    view.lens.some((value, i) => value !== seen!.lens[i]) ||
     moved(view.eye, seen.eye) > SLACK_MOVE ||
-    moved(view.ahead, seen.ahead) > SLACK_TURN ||
-    moved(view.up, seen.up) > SLACK_TURN;
+    // 向きと傾きの変化を合わせた値は、全体で回った角より小さくならない
+    Math.hypot(moved(view.ahead, seen.ahead), moved(view.up, seen.up)) > SLACK_TURN;
 
   return {
     /** 視界にかかる球を順番を変えずに out へ詰めて、数を返す。前の結果がまだ使えるなら null */
