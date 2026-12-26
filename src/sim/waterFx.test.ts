@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { NO_CONTROLS } from './flight';
 import { createGestures } from './gesture';
 import { createHerd } from './herd';
-import { createWaterFx, stepWaterFx, surfaceCrossing, type Body, type WaterFx } from './waterFx';
+import { createWaterFx, SPLASH_LIFE, stepWaterFx, surfaceCrossing, type Body, type WaterFx } from './waterFx';
 import { createWaterStage, stepWaterStage } from './waterStage';
 import { createWorld } from './world';
 
@@ -331,5 +331,258 @@ describe('stepWaterStage', () => {
     const world = createWorld();
     stepWaterStage(createWaterStage(), world, createHerd(1), 25, 1 / 60, NO_CONTROLS, createGestures());
     expect(world.whale.bodyLength).toBe(25);
+  });
+});
+
+/** 体の軸の向きに、水面の下から上へ (vy が負なら上から下へ) まっすぐ進む */
+function cross(vy: number, pitch: number, dt = 1 / 60, seconds = 2, fx = createWaterFx()) {
+  const length = 14;
+  const vh = vy / Math.tan(pitch);
+  const from = vy > 0 ? -9 : 9;
+  const frames: { y: number; head: number; events: string[] }[] = [];
+  for (let i = 0; i * dt <= seconds; i++) {
+    const y = from + vy * i * dt;
+    const whale = { ...body(y, vy, length), x: vh * i * dt, pitch };
+    const events = stepWaterFx(fx, [whale], dt).map((e) => e.kind);
+    frames.push({ y, head: y + Math.sin(pitch) * (length / 2), events });
+  }
+  return { fx, frames };
+}
+
+const bursts = (fx: WaterFx) => fx.splashes.filter((s) => s.start >= 0 && s.kind !== 'drip');
+
+describe('a body passing through the surface', () => {
+  it('splashes as soon as the head comes out, long before the middle of the body does', () => {
+    const { frames } = cross(8, 0.8);
+    const first = frames.find((f) => f.events.length > 0)!;
+    expect(first.events).toEqual(['exit']);
+    expect(first.head).toBeGreaterThan(-0.5);
+    expect(first.y).toBeLessThan(-3.5);
+  });
+
+  it('splashes as soon as the head touches the water on the way in', () => {
+    const first = cross(-8, -0.8).frames.find((f) => f.events.length > 0)!;
+    expect(first.events).toEqual(['enter']);
+    expect(first.y).toBeGreaterThan(3.5);
+  });
+
+  it('makes one sound and one splash for the whole pass', () => {
+    const { fx, frames } = cross(8, 0.8);
+    expect(frames.flatMap((f) => f.events)).toEqual(['exit']);
+    expect(bursts(fx)).toHaveLength(1);
+  });
+
+  it('keeps pouring out water while the body is going through, at the place it cuts the surface', () => {
+    const [splash] = bursts(cross(8, 0.8).fx);
+    // 体長 14 m を傾き 0.8 で上下 8 m/s なら、頭から尾まで 1.2 秒ほど
+    expect(splash!.span).toBeGreaterThan(0.9);
+    expect(splash!.span).toBeLessThan(1.6);
+    // 軸の向きに進む体は、同じ場所で水面を切り続ける
+    expect(Math.hypot(splash!.dx, splash!.dz)).toBeLessThan(2);
+    expect(splash!.headFirst).toBe(true);
+  });
+
+  it('spreads the splash along the body when it lands on its belly', () => {
+    const fx = createWaterFx();
+    for (const y of [3, 1.2, -0.6]) stepWaterFx(fx, [body(y, -14)], 0.1);
+    const [splash] = bursts(fx);
+    expect(Math.hypot(splash!.dx, splash!.dz)).toBeGreaterThan(10);
+    expect(splash!.span).toBeLessThan(0.4);
+  });
+
+  it('takes the tail first when the whale falls back tail first', () => {
+    const [splash] = bursts(cross(-8, 0.8).fx);
+    expect(splash!.headFirst).toBe(false);
+  });
+
+  it('does not burst when the whale comes up or goes down slowly', () => {
+    for (const [vy, pitch] of [[1.5, 0.2], [-2, -0.6], [2.5, 0.5]] as const) {
+      const { fx, frames } = cross(vy, pitch, 1 / 30, 12);
+      expect(frames.flatMap((f) => f.events)).toHaveLength(1);
+      expect(bursts(fx)).toEqual([]);
+      expect(fx.footprints.some((f) => f.start >= 0 && f.wave)).toBe(true);
+    }
+  });
+
+  it('gives the same splash whatever the time step', () => {
+    const of = (dt: number) => bursts(cross(9, 0.7, dt).fx).map((s) => ({ ...s }));
+    const [fine] = of(1 / 120);
+    const coarse = of(1 / 20);
+    expect(coarse).toHaveLength(1);
+    expect(coarse[0]!.span).toBeCloseTo(fine!.span, 1);
+    expect(Math.abs(coarse[0]!.x - fine!.x)).toBeLessThan(1);
+  });
+
+  it('swells the water over the head just before it comes out', () => {
+    const fx = createWaterFx();
+    const under = (y: number) => ({ ...body(y, 8), pitch: 0.8 });
+    stepWaterFx(fx, [under(-12)], 1 / 60);
+    expect(fx.domes).toEqual([]);
+    stepWaterFx(fx, [under(-6.5)], 1 / 60);
+    const [dome] = fx.domes;
+    expect(dome!.height).toBeGreaterThan(0.3);
+    expect(dome!.x).toBeGreaterThan(14);
+    expect(bursts(fx)).toEqual([]);
+    stepWaterFx(fx, [under(2)], 1 / 60);
+    expect(fx.domes).toEqual([]);
+  });
+
+  it('swells the water less for a slow whale', () => {
+    const height = (vy: number) => {
+      const fx = createWaterFx();
+      stepWaterFx(fx, [{ ...body(-5.6, vy), pitch: 0.8 }], 1 / 60);
+      return fx.domes[0]?.height ?? 0;
+    };
+    expect(height(2)).toBeLessThan(height(10) * 0.4);
+  });
+
+  it('pulls water up around a body which is leaving quickly', () => {
+    const lift = (vy: number) => surfaceCrossing({ ...body(0, vy), pitch: 0.6 })!.lift;
+    expect(lift(12)).toBeGreaterThan(0.5);
+    expect(lift(1)).toBeLessThan(0.1);
+  });
+
+  it('cuts a narrower hole in the surface where the body is thin', () => {
+    const wide = (y: number) => surfaceCrossing({ ...body(y), pitch: 1 })!.wide;
+    // y が高いほど、水面を切るのは尾の側
+    expect(wide(4.5)).toBeLessThan(wide(1.5) * 0.7);
+  });
+
+  it('treats every whale of a group alike, each at its own head', () => {
+    const fx = createWaterFx();
+    const at = (y: number) => [0, 1].map((id) => ({ ...body(y, 8), id, x: 10 + id * 100, pitch: 0.8 }));
+    stepWaterFx(fx, at(-6.5), 1 / 60);
+    expect(fx.domes).toHaveLength(2);
+    expect(stepWaterFx(fx, at(-5), 1 / 60).map((e) => e.id)).toEqual([0, 1]);
+    expect(bursts(fx)).toHaveLength(2);
+  });
+
+  it('lets the water run off from the moment the head is out', () => {
+    const { fx } = cross(8, 0.8, 1 / 60, 0.8);
+    expect(fx.wet).toHaveLength(1);
+  });
+});
+
+describe('the water of a pass which does not go as it began', () => {
+  /** 高さの列を 1/60 秒刻みで渡す。vy は隣との差 */
+  function path(fx: WaterFx, heights: number[], over: Partial<Body> = {}) {
+    return heights.slice(1).map((y, i) => stepWaterFx(fx, [{ ...body(y, (y - heights[i]!) * 60), pitch: 0.8, ...over }], 1 / 60));
+  }
+  const ramp = (from: number, to: number, vy: number) =>
+    Array.from({ length: Math.round(Math.abs(to - from) / vy * 60) + 1 }, (_, i) => from + (Math.sign(to - from) * i * vy) / 60);
+
+  it('starts where the body is cut when the splash begins at the middle of the body', () => {
+    const fx = createWaterFx();
+    path(fx, [...ramp(-9, 1, 8), ...ramp(1, -1, 8)]);
+    const splash = bursts(fx).find((s) => s.kind === 'enter')!;
+    // 体の中心が水面にあるので、通り道は中心から片側の端まで
+    expect(Math.abs(splash.x - splash.dx / 2 - 10)).toBeLessThan(0.5);
+    expect(splash.span).toBeLessThan(0.8);
+  });
+
+  it('throws no more water once the whale turns back before the middle goes through', () => {
+    for (const heights of [[...ramp(9, 2, 8), ...ramp(2, 6, 8)], [...ramp(-9, -2, 8), ...ramp(-2, -6, 8)]]) {
+      const fx = createWaterFx();
+      path(fx, heights);
+      const [splash] = bursts(fx);
+      expect(splash!.stop).toBeLessThan(splash!.span);
+    }
+  });
+
+  it('keeps throwing water while the whale goes on through', () => {
+    const [splash] = bursts(cross(8, 0.8).fx);
+    expect(splash!.stop).toBeGreaterThan(10);
+  });
+
+  it('expects the leap to speed the tail up', () => {
+    const [leap] = bursts(cross(9, 0.8).fx);
+    const [swim] = bursts(cross(6, 0.8).fx);
+    // 同じ形の体なら、通り抜ける秒数は速さに反比例する。跳ねる速さでは、後ろ半分がそれより速く抜ける
+    expect(leap!.span).toBeLessThan((swim!.span * 6) / 9 - 0.1);
+  });
+
+  it('does not stretch the path of a big body which takes long to go through', () => {
+    const fx = createWaterFx();
+    const vh = 11 * Math.cos(0.6);
+    const vy = 11 * Math.sin(0.6);
+    for (let i = 0; i < 90; i++) stepWaterFx(fx, [{ ...body(-14 + (vy * i) / 60, vy, 25), x: (vh * i) / 60, pitch: 0.6 }], 1 / 60);
+    const [splash] = bursts(fx);
+    expect(Math.abs(splash!.dx)).toBeLessThan(3);
+  });
+
+  it('keeps a long splash until its last water has fallen', () => {
+    const { fx } = cross(8, 0.8);
+    const [splash] = bursts(fx);
+    for (let i = 0; i * 0.1 < SPLASH_LIFE - 1.5; i++) stepWaterFx(fx, [], 0.1);
+    expect(fx.time - splash!.start).toBeGreaterThan(SPLASH_LIFE);
+    expect(splash!.start).toBeGreaterThanOrEqual(0);
+  });
+
+  it('sounds as the head breaks the surface even when it comes up slowly', () => {
+    const first = cross(2, 0.8, 1 / 60, 6).frames.find((f) => f.events.length > 0)!;
+    expect(first.y).toBeLessThan(-3.5);
+  });
+
+  it('still bursts when the whale speeds up after surfacing slowly', () => {
+    const fx = createWaterFx();
+    path(fx, [...ramp(-9, -3, 2), ...ramp(-3, 3, 12).slice(1)]);
+    expect(kinds(fx)).toContain('exit');
+  });
+
+  /** 高さ top から加速度 12 m/s² で落ちる。水平な体は、水に触れてから中心が越えるまでが短い */
+  const fall = (top: number) =>
+    Array.from({ length: 60 }, (_, i) => top - 6 * (i / 60) ** 2).filter((y) => y > -3);
+
+  it('bursts when a flat body drops onto the water from just above it', () => {
+    const fx = createWaterFx();
+    path(fx, fall(1.6), { pitch: 0 });
+    expect(bursts(fx).map((s) => s.kind)).toEqual(['enter']);
+  });
+
+  it('bursts on a low hop which comes down soon after the whale burst out', () => {
+    const fx = createWaterFx();
+    path(fx, [...ramp(-9, 1.6, 8), ...fall(1.6)], { pitch: 0 });
+    expect(bursts(fx).map((s) => s.kind)).toEqual(['exit', 'enter']);
+  });
+
+  it('throws no more water once the whale stops half way', () => {
+    const fx = createWaterFx();
+    path(fx, [...ramp(-9, -3, 8), ...Array.from({ length: 30 }, () => -3)]);
+    const [splash] = bursts(fx);
+    expect(splash!.stop).toBeLessThan(splash!.span);
+  });
+
+  it('does not sound in and out by turns while bobbing at the surface', () => {
+    const fx = createWaterFx();
+    const events = path(
+      fx,
+      Array.from({ length: 360 }, (_, i) => Math.sin(i / 20) * 0.5),
+      { pitch: 0 },
+    ).flat();
+    expect(events.length).toBeLessThanOrEqual(2);
+  });
+
+  it('drips only from a pass which burst', () => {
+    const fx = createWaterFx();
+    path(fx, ramp(-9, 9, 2.9));
+    expect(kinds(fx)).not.toContain('drip');
+    expect(fx.wet).toHaveLength(0);
+  });
+
+  it('raises the water over the head, not far ahead of it, when coming up slowly', () => {
+    const fx = createWaterFx();
+    const whale = { ...body(-8, 1, 25), pitch: 0.3 };
+    const head = whale.x + Math.cos(0.3) * 12.5;
+    for (let i = 0; i < 3; i++) stepWaterFx(fx, [{ ...whale, x: whale.x + i * 0.25, y: -5.4 }], 1 / 60);
+    expect(fx.domes[0]!.x - head).toBeLessThan(5);
+  });
+
+  it('does not jump the swelling from head to tail as the body levels', () => {
+    const at = (pitch: number) => {
+      const fx = createWaterFx();
+      for (let i = 0; i < 2; i++) stepWaterFx(fx, [{ ...body(-1.5, 2), pitch }], 1 / 60);
+      return fx.domes[0]!.x;
+    };
+    expect(Math.abs(at(0.01) - at(-0.01))).toBeLessThan(2);
   });
 });

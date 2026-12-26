@@ -1,4 +1,5 @@
 import { clamp, smoothstep } from './math';
+import { GIRTH, girthAt } from './passage';
 import { hash01 } from './random';
 import type { Crossing, Splash } from './waterFx';
 
@@ -43,19 +44,30 @@ const thinned = (share: number, r: number) => smoothstep((share * 1.15 - r) / 0.
 /** out の at 番目から書いて、書いた後の数を返す。位置はワールド座標 */
 export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, age: number, share = 1): number {
   if (splash.kind === 'drip') return at;
-  const { size, strength, seed, yaw } = splash;
+  const { size, strength, seed, yaw, span, dx, dz, headFirst } = splash;
   const { height, radius, rise } = splashShape(splash);
   const leaving = splash.kind === 'exit';
   const forward = { x: Math.cos(yaw), z: Math.sin(yaw) };
   const capacity = Math.floor(out.length / PUFF_STRIDE);
   let count = at;
+  /** 次に置く塊の中心。通り道の中ほどからのずれ */
+  const shift = { x: 0, z: 0 };
+  const girth = size * GIRTH;
+  /** 先に通る端から u (0〜1) の所へ中心を移して、そこの太さを返す */
+  const passing = (u: number) => {
+    shift.x = dx * (u - 0.5);
+    shift.z = dz * (u - 0.5);
+    return girthAt(headFirst ? u : 1 - u);
+  };
+  /** 一度に通る体は、広がりも大きさも体の場所で変えない */
+  const drawnOut = clamp(span / 0.4, 0, 1);
 
   /** along と across は体の向きとその横。中心からのずれ (o*) は陰影に使う */
   function put(i: number, along: number, across: number, y: number, r: number, alpha: number, erosion: number, kind: number, vAlong = 0, vAcross = 0, vy = 0) {
     alpha *= thinned(share, random(seed, i, 13));
     if (count >= capacity || alpha <= 0.004) return;
-    const x = forward.x * along - forward.z * across;
-    const z = forward.z * along + forward.x * across;
+    const x = forward.x * along - forward.z * across + shift.x;
+    const z = forward.z * along + forward.x * across + shift.z;
     const o = count++ * PUFF_STRIDE;
     out[o + PUFF.x] = splash.x + x;
     out[o + PUFF.y] = y;
@@ -74,13 +86,13 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
     out[o + PUFF.vz] = forward.z * vAlong + forward.x * vAcross;
   }
   /** 同じ役の塊を n 個。番号は役ごとに分けて、役の間で乱数が重ならないようにする */
-  function each(base: number, n: number, body: (i: number, h: (channel: number) => number, turn: number) => void) {
+  function each(base: number, n: number, body: (i: number, h: (channel: number) => number, turn: number, k: number) => void) {
     for (let k = 0; k < n; k++) {
       const i = base + k;
       if (thinned(share, random(seed, i, 13)) === 0) continue;
       // 黄金角で並べると、何個で打ち切っても周りに偏らない
       const turn = k * 2.39996 + seed + (random(seed, i, 0) - 0.5) * 0.9;
-      body(i, (channel) => random(seed, i, channel), turn);
+      body(i, (channel) => random(seed, i, channel), turn, k);
     }
   }
   const power = 0.45 + 0.55 * strength;
@@ -93,83 +105,158 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
   };
   /** 王冠の高さは向きごとに違えて、同じ高さのドーム形にしない */
   const jet = (turn: number) => 0.45 + 0.75 * random(seed, Math.floor((turn % (Math.PI * 2)) * 1.6), 40);
+  /** 途中で引き返した体は、その後に生まれるはずの水を飛ばさない */
+  const born = (l: number) => l > 0 && age - l <= splash.stop;
+  /** 通る順に並べると、描く数を減らしても端から端まで残る */
+  const along = (k: number) => (k * 0.618034) % 1;
 
-  // 外へ広がりながら立ち上がる壁
-  each(0, 170, (i, h, turn) => {
-    const l = age - h(1) * 0.22 * rise;
-    if (l <= 0) return;
-    const out_ = radius * (leaving ? 0.3 + 0.5 * h(2) : 0.45 + 1.1 * h(2)) / rise;
-    const drag = 1.5 / rise;
-    const travel = radius * (0.2 + 0.45 * h(3)) + (out_ * (1 - Math.exp(-drag * l))) / drag;
-    const up = Math.sqrt(2 * GRAVITY * height * Math.min(1, (0.08 + 0.75 * h(4) ** 1.4) * jet(turn)));
-    const r = size * (0.012 + 0.046 * h(5) ** 2) * power * (1 + (1.1 * l) / rise);
+  // 先の端が水面に触れた所から、まわりへ弾ける水
+  each(700, leaving ? 70 : 30, (i, h, turn) => {
+    const l = age - h(1) * 0.08;
+    if (!born(l)) return;
+    const g = passing(0);
+    const out_ = (girth * (leaving ? 1.6 + 3 * h(2) : 0.8 + 1.6 * h(2))) / rise;
+    const drag = 1.2 / rise;
+    const travel = girth * g * (0.5 + 0.6 * h(3)) + (out_ * (1 - Math.exp(-drag * l))) / drag;
+    const up = Math.sqrt(2 * GRAVITY * height * (leaving ? 0.2 + 0.8 * h(4) ** 1.5 : 0.04 + 0.2 * h(4)) * jet(turn));
+    const r = size * (leaving ? 0.022 + 0.05 * h(5) ** 2 : 0.01 + 0.032 * h(5) ** 2) * power * (1 + (1.1 * l) / rise);
     const { y, vy, shown } = thrown(up, l, r);
-    // 高く飛んだ塊は、ばらけて丸い玉に見えないように早く薄くする
-    const loose = 1 - 0.5 * smoothstep((y / height - 0.45) / 0.45);
-    const alpha = 0.95 * shown * loose * (1 - smoothstep((l / rise - 1.2) / 1.2));
+    const alpha = 0.95 * shown * (1 - smoothstep((l / rise - 0.8) / 0.9));
     const speed = out_ * Math.exp(-drag * l);
-    put(i, Math.cos(turn) * travel * 1.35, Math.sin(turn) * travel * 0.85, Math.max(y, r * 0.15), r, alpha, l / (2.4 * rise) + (0.3 * Math.max(0, y)) / height, PUFF_AIR,
-      Math.cos(turn) * speed * 1.35, Math.sin(turn) * speed * 0.85, vy);
+    put(i, Math.cos(turn) * travel, Math.sin(turn) * travel, Math.max(y, r * 0.15), r, alpha, l / (2 * rise), PUFF_AIR, Math.cos(turn) * speed, Math.sin(turn) * speed, vy);
   });
-  // 抜けていく体に引き上げられる水。体の向きへ傾いて上がる
   if (leaving) {
-    each(600, 60, (i, h) => {
-      const l = age - 0.25 * h(1) * rise;
-      if (l <= 0) return;
-      const up = Math.sqrt(2 * GRAVITY * height * (0.2 + 0.8 * h(4)));
-      // 後から持ち上がる水ほど、体の通った先から落ち始める
-      const along = size * (-0.1 + 0.5 * h(1)) + size * 0.22 * h(2) * (1 - Math.exp(-l / rise)) * 2;
-      const across = size * 0.09 * (h(3) - 0.5) * (1 + (2 * l) / rise);
-      const r = size * (0.014 + 0.03 * h(5) * (1 - h(4) * 0.6)) * power * (1 + (0.8 * l) / rise);
+    // 胴と水面の境目から引き上げられて、落ち続ける水
+    each(0, 100, (i, h, turn, k) => {
+      const u = along(k);
+      const l = age - u * span - h(2) * 0.12;
+      if (!born(l)) return;
+      const g = passing(u);
+      const out_ = (radius * (0.15 + 0.5 * h(3))) / rise;
+      const drag = 1.5 / rise;
+      const travel = girth * g * (0.9 + 0.3 * h(6)) + (out_ * (1 - Math.exp(-drag * l))) / drag;
+      const up = Math.sqrt(2 * GRAVITY * height * g * (0.12 + 0.7 * h(4) ** 1.4) * jet(turn));
+      const r = size * (0.018 + 0.046 * h(5) ** 2) * power * (0.45 + 0.55 * g) * (1 + (1.1 * l) / rise);
+      const { y, vy, shown } = thrown(up, l, r);
+      const alpha = 0.95 * shown * (1 - smoothstep((l / rise - 0.7) / 1));
+      const speed = out_ * Math.exp(-drag * l);
+      put(i, Math.cos(turn) * travel * 1.2, Math.sin(turn) * travel, Math.max(y, r * 0.15), r, alpha, l / (2.4 * rise) + (0.3 * Math.max(0, y)) / height, PUFF_AIR,
+        Math.cos(turn) * speed, Math.sin(turn) * speed, vy);
+    });
+    // 体に引き上げられる、高い水。体の向きへ傾いて上がる
+    each(600, 60, (i, h, _turn, k) => {
+      const u = along(k) * 0.85;
+      const l = age - u * span - 0.15 * h(1) * rise;
+      if (!born(l)) return;
+      const g = passing(u);
+      const up = Math.sqrt(2 * GRAVITY * height * g * (0.2 + 0.8 * h(4)));
+      const lean = size * 0.12 * h(2) * (1 - Math.exp(-l / rise));
+      const across = girth * g * (h(3) < 0.5 ? -1 : 1) * (0.6 + 0.5 * h(7)) * (1 + l / rise);
+      const r = size * (0.012 + 0.026 * h(5) * (1 - h(4) * 0.6)) * power * (0.5 + 0.5 * g) * (1 + (0.8 * l) / rise);
       const { y, vy, shown } = thrown(up, l, r);
       const alpha = 0.95 * shown * (1 - smoothstep((l / rise - 1) / 1.1));
-      put(i, along, across, Math.max(y, r * 0.15), r, alpha, (0.8 * l) / rise, PUFF_AIR, size * 0.22 * (1 - l / (2 * rise)), 0, vy);
+      put(i, lean, across, Math.max(y, r * 0.15), r, alpha, (0.8 * l) / rise, PUFF_AIR, (size * 0.12) / rise, 0, vy);
+    });
+    // 尾びれが抜けるときの、最後のひと跳ね
+    each(200, 24, (i, h, _turn, k) => {
+      const l = age - span - h(1) * 0.08;
+      if (!born(l)) return;
+      passing(1);
+      const side = k % 2 === 0 ? 1 : -1;
+      const out_ = (side * girth * (1 + 3 * h(2))) / rise;
+      const travel = side * girth * 1.5 * h(3) + out_ * rise * (1 - Math.exp(-l / rise));
+      const up = Math.sqrt(2 * GRAVITY * height * (0.12 + 0.45 * h(4)));
+      const r = size * (0.01 + 0.022 * h(5)) * power * (1 + (0.8 * l) / rise);
+      const { y, vy, shown } = thrown(up, l, r);
+      const alpha = 0.95 * shown * (1 - smoothstep((l / rise - 0.9) / 1));
+      put(i, girth * (h(6) - 0.5), travel, Math.max(y, r * 0.15), r, alpha, l / (2.2 * rise), PUFF_AIR, 0, out_ * Math.exp(-l / rise), vy);
+    });
+  } else {
+    // 胴が沈むにつれて、外へ大きく広がりながら立ち上がる壁
+    each(0, 140, (i, h, turn, k) => {
+      const u = along(k);
+      const l = age - u * span - h(1) * 0.22 * rise;
+      if (!born(l)) return;
+      const g = passing(u);
+      const grown = 1 - (1 - (0.45 + 0.75 * u)) * drawnOut;
+      const out_ = (radius * grown * (0.45 + 1.1 * h(2))) / rise;
+      const drag = 1.5 / rise;
+      const travel = radius * grown * (0.2 + 0.45 * h(3)) + (out_ * (1 - Math.exp(-drag * l))) / drag;
+      const up = Math.sqrt(2 * GRAVITY * height * (1 - (1 - g) * drawnOut * 0.6) * Math.min(1, (0.08 + 0.75 * h(4) ** 1.4) * jet(turn)));
+      const r = size * (0.012 + 0.046 * h(5) ** 2) * power * (1 + (1.1 * l) / rise);
+      const { y, vy, shown } = thrown(up, l, r);
+      // 高く飛んだ塊は、ばらけて丸い玉に見えないように早く薄くする
+      const loose = 1 - 0.5 * smoothstep((y / height - 0.45) / 0.45);
+      const alpha = 0.95 * shown * loose * (1 - smoothstep((l / rise - 1.2) / 1.2));
+      const speed = out_ * Math.exp(-drag * l);
+      put(i, Math.cos(turn) * travel * 1.35, Math.sin(turn) * travel * 0.85, Math.max(y, r * 0.15), r, alpha, l / (2.4 * rise) + (0.3 * Math.max(0, y)) / height, PUFF_AIR,
+        Math.cos(turn) * speed * 1.35, Math.sin(turn) * speed * 0.85, vy);
+    });
+    // 体が沈み切ってから中央に立つ柱
+    each(200, 100, (i, h, turn) => {
+      const l = age - span - rise * (0.05 + 0.3 * h(1));
+      if (!born(l)) return;
+      shift.x = shift.z = 0;
+      const reach = h(4);
+      const up = Math.sqrt(2 * GRAVITY * height * (0.15 + 1.4 * reach));
+      const travel = radius * 0.13 * Math.sqrt(h(2)) * (1 + l / rise);
+      const r = size * (0.014 + 0.028 * (1 - reach) + 0.008 * h(5)) * power * (1 + (0.7 * l) / rise);
+      const { y, vy, shown } = thrown(up, l, r);
+      // 落ち始めた柱の先は、離れた塊に分かれて見えないように薄くする
+      const loose = 1 - 0.6 * smoothstep((l / rise - 1.1) / 0.8) * smoothstep((y / height - 0.6) / 0.4);
+      const alpha = 0.95 * shown * loose * (1 - smoothstep((l / rise - 1.5) / 1.1));
+      put(i, Math.cos(turn) * travel, Math.sin(turn) * travel, Math.max(y, r * 0.15), r, alpha, l / (2.6 * rise), PUFF_AIR, 0, 0, vy);
     });
   }
-  // 遅れて中央に立つ柱
-  each(200, leaving ? 16 : 100, (i, h, turn) => {
-    const l = age - rise * (leaving ? 0.1 : 0.3 + 0.45 * h(1));
-    if (l <= 0) return;
-    const reach = h(4);
-    const up = Math.sqrt(2 * GRAVITY * height * (0.15 + (leaving ? 0.85 : 1.4) * reach));
-    const travel = radius * 0.13 * Math.sqrt(h(2)) * (1 + l / rise);
-    const r = size * (0.014 + 0.028 * (1 - reach) + 0.008 * h(5)) * power * (1 + (0.7 * l) / rise);
-    const { y, vy, shown } = thrown(up, l, r);
-    // 落ち始めた柱の先は、離れた塊に分かれて見えないように薄くする
-    const loose = 1 - 0.6 * smoothstep((l / rise - 1.1) / 0.8) * smoothstep((y / height - 0.6) / 0.4);
-    const alpha = 0.95 * shown * loose * (1 - smoothstep((l / rise - 1.5) / 1.1));
-    put(i, Math.cos(turn) * travel, Math.sin(turn) * travel, Math.max(y, r * 0.15), r, alpha, l / (2.6 * rise), PUFF_AIR, 0, 0, vy);
-  });
   // 根元を厚くする、低く這う白波
-  each(300, 40, (i, h, turn) => {
-    const l = age - h(1) * 0.15;
-    if (l <= 0) return;
+  each(300, 40, (i, h, turn, k) => {
+    const u = along(k);
+    const l = age - u * span - h(1) * 0.15;
+    if (!born(l)) return;
+    const g = passing(u);
     const spread = 1 - Math.exp((-1.2 * l) / rise);
-    const travel = radius * (0.3 + (0.3 + 1.2 * h(2)) * spread);
-    const r = size * (0.035 + 0.03 * h(5)) * power * (1 + spread);
+    const travel = girth * g * drawnOut + radius * (0.2 + (0.3 + 1.2 * h(2)) * spread) * (leaving ? 0.8 : 1);
+    const r = size * (0.035 + 0.03 * h(5)) * power * (1 + spread) * (leaving ? 0.8 : 1);
     const alpha = 0.9 * smoothstep(l / 0.1) * (1 - smoothstep((l - rise) / (1.6 * rise)));
     const y = r * 0.35 + height * 0.08 * h(3) * Math.sin(Math.PI * clamp(l / (1.5 * rise), 0, 1));
-    put(i, Math.cos(turn) * travel * 1.4, Math.sin(turn) * travel * 0.9, y, r, alpha, l / (3 * rise), PUFF_AIR);
+    put(i, Math.cos(turn) * travel * 1.2, Math.sin(turn) * travel * 0.9, y, r, alpha, l / (3 * rise), PUFF_AIR);
   });
   // 後に残って風に流れる霧
-  each(400, 18, (i, h, turn) => {
-    const l = age - rise * (0.35 + 0.5 * h(1));
-    if (l <= 0) return;
+  each(400, 18, (i, h, turn, k) => {
+    const u = along(k);
+    const l = age - u * span - rise * (0.35 + 0.5 * h(1));
+    if (!born(l)) return;
+    passing(u);
     const travel = radius * (0.3 + 0.9 * h(2)) * (1 + 0.25 * Math.sqrt(l));
     const r = size * (0.09 + 0.08 * h(5)) * power * (1 + 0.45 * Math.sqrt(l));
     const y = height * (0.12 + 0.5 * h(3)) * Math.exp(-l * 0.12) + r * 0.2;
     const alpha = 0.3 * smoothstep(l / rise) * (1 - smoothstep((age - 2.5) / 3.4));
     put(i, Math.cos(turn) * travel + WIND.x * l * forward.x + WIND.z * l * forward.z, Math.sin(turn) * travel + WIND.z * l * forward.x - WIND.x * l * forward.z, y, r, alpha, 0.2 + l / 9, PUFF_MIST);
   });
+  // 先の端が破る所を囲む泡。水の中のカメラには、水面の上の水は見えない
+  each(800, leaving ? 30 : 0, (i, h, turn) => {
+    const l = age - h(1) * 0.1;
+    if (!born(l)) return;
+    passing(0);
+    const travel = radius * (0.25 + 0.5 * h(3)) * (1 + 0.8 * l);
+    const r = size * (0.02 + 0.035 * h(5)) * power;
+    const y = Math.min(-size * (0.02 + 0.07 * h(2)) + (0.3 + 0.7 * h(4)) * l, -r * 0.6);
+    const alpha = 0.9 * smoothstep(l / 0.05) * (1 - smoothstep((l - 0.6 - h(6)) / 1.2));
+    put(i, Math.cos(turn) * travel, Math.sin(turn) * travel, y, r, alpha, 0.15 + l / 4, PUFF_WATER);
+  });
   // 水面の下の泡の雲
-  each(500, leaving ? 14 : 44, (i, h, turn) => {
-    const sink = smoothstep(age / 0.5);
+  each(500, leaving ? 14 : 44, (i, h, turn, k) => {
+    const u = along(k);
+    const l = age - u * span;
+    if (!born(l)) return;
+    passing(u);
+    const sink = smoothstep(l / 0.5);
     const depth = size * (leaving ? 0.12 : 0.35) * power * (0.15 + 0.85 * h(2));
-    const travel = radius * (0.1 + 0.55 * h(3)) * (1 + 0.35 * age);
-    const r = size * (0.025 + 0.05 * h(5)) * power * (1 + 0.2 * age);
-    const y = Math.min(-depth * sink + (0.3 + 0.7 * h(4)) * age, -r * 0.6);
-    const alpha = 0.85 * (1 - smoothstep((age - 0.8 - h(1)) / 3));
-    put(i, Math.cos(turn) * travel, Math.sin(turn) * travel * 0.8, y, r, alpha, 0.15 + age / 5, PUFF_WATER);
+    const travel = radius * (0.1 + 0.55 * h(3)) * (1 + 0.35 * l);
+    const r = size * (0.025 + 0.05 * h(5)) * power * (1 + 0.2 * l);
+    const y = Math.min(-depth * sink + (0.3 + 0.7 * h(4)) * l, -r * 0.6);
+    const alpha = 0.85 * smoothstep(l / 0.05) * (1 - smoothstep((l - 0.8 - h(1)) / 3));
+    put(i, Math.cos(turn) * travel, Math.sin(turn) * travel * 0.8, y, r, alpha, 0.15 + l / 5, PUFF_WATER);
   });
   return count;
 }
@@ -186,7 +273,7 @@ export function writeCollarPuffs(out: Float32Array, at: number, c: Crossing, tim
     const along = Math.cos(a) * (c.long * (0.9 + 0.2 * h(7)) + phase * c.wide * 0.5);
     const across = Math.sin(a) * (c.wide * (0.85 + 0.3 * h(8)) + phase * c.wide * 0.6);
     const r = c.wide * (0.08 + 0.16 * h(3)) * (0.7 + phase * 0.6);
-    const lift = Math.sin(Math.PI * phase) * c.wide * c.churn * (0.1 + 0.6 * h(4) ** 2);
+    const lift = Math.sin(Math.PI * phase) * c.wide * (c.churn * (0.1 + 0.6 * h(4) ** 2) + c.lift * (0.3 + 1.2 * h(4) ** 2));
     const alpha = 0.7 * c.opacity * (0.3 + 0.7 * c.churn) * Math.sin(Math.PI * phase) * thinned(share, h(13));
     if (alpha <= 0.004) continue;
     const o = count++ * PUFF_STRIDE;

@@ -263,10 +263,12 @@ function arcHitsLand(whale: WhaleState, { x, y, z }: Vec3, controls: Controls, f
 }
 
 /** 体が長いほど高く跳ぶ */
+export const leapSpeed = (vertical: number, bodyLength: number) =>
+  (5 + 1.2 * Math.min(vertical, LEAP_VERTICAL_LIMIT)) * Math.sqrt(clamp(bodyLength / 14, 0.5, 1.8));
+
 function launch(whale: WhaleState, controls: Controls, floor: FloorHeight) {
-  const size = Math.sqrt(clamp(whale.bodyLength / 14, 0.5, 1.8));
   const forward = whale.speed * Math.cos(whale.pitch);
-  const up = (5 + 1.2 * Math.min(whale.verticalSpeed, LEAP_VERTICAL_LIMIT)) * size;
+  const up = leapSpeed(whale.verticalSpeed, whale.bodyLength);
   const leap = { x: Math.cos(whale.yaw) * forward, y: up, z: Math.sin(whale.yaw) * forward, launch: up };
   if (!arcHitsLand(whale, leap, controls, floor)) whale.leap = leap;
 }
