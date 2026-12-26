@@ -120,8 +120,13 @@ float nearPlaneHeight(ivec2 p, vec2 size) {
   return cameraMatrix[3].y + rayThrough(p, size).y * 2.;
 }
 
-/** 近クリップ面がこの画素で水面を切ることがあるか。水面の切れ目は波の高さにできる */
-bool nearWater(ivec2 p, vec2 size) { return nearPlaneHeight(p, size) < ${WATER_BAND.toFixed(2)}; }
+/**
+ * 近クリップ面がこの画素で水面を切る見込み (0〜1)。水面の切れ目は波の高さにできる。
+ * 1 と 0 の 2 値にすると、カメラが境をまたぐコマで水平線の縁が一度に消える
+ */
+float nearWater(ivec2 p, vec2 size) {
+  return 1. - smoothstep(${WATER_BAND.toFixed(2)}, ${(WATER_BAND + 0.35).toFixed(2)}, nearPlaneHeight(p, size));
+}
 
 bool inWaterBand(ivec2 p, vec2 size) { return abs(heightAt(p, size)) < ${WATER_BAND.toFixed(2)}; }
 
@@ -182,12 +187,13 @@ void main() {
   // 影は右下の紙との差からも出るので、水を通して見える海面が右下にある所にも付けない
   ivec2 front = p + ivec2(-drop, drop), back = p + ivec2(drop, -drop);
   if (shaded > 0. && cameraMatrix[3].y < 3.
-    && (inWaterBand(front, size) || (nearWater(back, size) && inWaterBand(back, size)))) shaded = 0.;
+    && (inWaterBand(front, size) || (nearWater(back, size) >= 1. && inWaterBand(back, size)))) shaded = 0.;
   // 水の上から見た水平線の縁は残す。水を通して見た海面と、水中の物に接する海面の縁を消す
   if (rim > 0. && inWaterBand(p, size)) {
     float below = -${WATER_BAND.toFixed(2)};
-    if (nearWater(p, size) || heightAt(p + ivec2(near, 0), size) < below || heightAt(p - ivec2(near, 0), size) < below
-      || heightAt(p + ivec2(0, near), size) < below || heightAt(p - ivec2(0, near), size) < below) rim = 0.;
+    bool touching = heightAt(p + ivec2(near, 0), size) < below || heightAt(p - ivec2(near, 0), size) < below
+      || heightAt(p + ivec2(0, near), size) < below || heightAt(p - ivec2(0, near), size) < below;
+    rim *= touching ? 0. : 1. - nearWater(p, size);
   }
   // 水に溶けて見えない距離には、影も縁も付けない
   if (wet) {
