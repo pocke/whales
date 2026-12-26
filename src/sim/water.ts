@@ -6,6 +6,8 @@ const SEA_CLEARANCE = 5;
 export const WATER_DRAG = 0.65;
 /** この速さ (m/s) より勢いよく水面を抜けると跳ねる */
 export const BREACH_VERTICAL = 7;
+/** この傾き (rad) より上を向いて水面を抜けると跳ねる */
+export const BREACH_PITCH = 0.2;
 export const LEAP_GRAVITY = 12;
 
 /** 地面の高さから見た海らしさ。0 で陸、1 で深さ 6 m 以上の海。岸で値を急に変えると、浅瀬でがくがくする */

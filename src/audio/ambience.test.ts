@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ambienceLevels, ambienceTimeConstant } from './ambience';
+import { createWhale, CRUISE_SPEED, DASH_SPEED, MIN_SPEED } from '../sim/flight';
+import { ambienceLevels, ambienceTimeConstant, swimSound } from './ambience';
 
 const state = { speed: 14, altitude: 120, cloud: 0, underwater: false, hour: 12 };
 const levels = (change: Partial<typeof state>) => ambienceLevels({ ...state, ...change });
@@ -67,5 +68,25 @@ describe('dashing', () => {
   it('makes the wind louder than at full speed, and the water too', () => {
     expect(levels({ speed: 80 }).windGain).toBeGreaterThan(levels({ speed: 28 }).windGain + 0.05);
     expect(levels({ speed: 60, underwater: true }).deepGain).toBeGreaterThan(levels({ speed: 28, underwater: true }).deepGain + 0.05);
+  });
+});
+
+describe('swimSound', () => {
+  const dashing = () => {
+    const whale = createWhale();
+    whale.speed = DASH_SPEED;
+    whale.kick.amount = 1;
+    return whale;
+  };
+
+  it('follows the speed and the tail beat of a whale which swims', () => {
+    expect(swimSound(dashing(), true)).toMatchObject({ speed: DASH_SPEED, kickAmount: 1 });
+  });
+
+  it('is no louder than cruising for a whale which is stopped in the middle of a dash', () => {
+    expect(swimSound(dashing(), false)).toEqual({ speed: CRUISE_SPEED, kick: 0, kickAmount: 0 });
+    const slow = createWhale();
+    slow.speed = MIN_SPEED;
+    expect(swimSound(slow, false).speed).toBe(MIN_SPEED);
   });
 });

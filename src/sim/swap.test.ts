@@ -301,3 +301,120 @@ describe('選択画面のクジラの入れ替わり', () => {
     expect(slow.lookYaw).toBeCloseTo(fast.lookYaw, 2);
   });
 });
+
+describe('山の近くでの入れ替わり', () => {
+  /** 定位置の高さを 0 とした地面。前は 25 m から、後ろは -25 m から先が、定位置より 30 m 高い山 */
+  const ridge = (along: number) => Math.min(30, Math.max(-20, (Math.abs(along) - 25) * 1.5));
+
+  it.each(PAIRS)('%s から %s へは、去るクジラも来るクジラも山を通らず、定位置のクジラは動かない', (from, to) => {
+    const swap = start(whale(from));
+    chooseSwimmer(swap, whale(to));
+    let lowest = Infinity;
+    let steepest = 0;
+    const last = new Map<SwapMember, { lift: number; offset: number }>();
+    for (let i = 0; i < 180; i++) {
+      stepSwap(swap, DT, WIDE, ridge);
+      for (const member of swap.members) {
+        const { lift, offset, opacity } = member;
+        if (opacity === 0) continue;
+        lowest = Math.min(lowest, lift - ridge(offset));
+        const before = last.get(member);
+        if (before) steepest = Math.max(steepest, Math.abs(lift - before.lift) - 1.5 * Math.abs(offset - before.offset));
+        last.set(member, { lift, offset });
+      }
+    }
+    expect(lowest).toBeGreaterThan(0);
+    expect(steepest).toBeLessThan(0.01);
+    expect(swap.members.map((m) => [m.lift, m.pitch])).toEqual([[0, 0]]);
+  });
+
+  /** 前だけに山があって、でこぼこしている */
+  const crags = (along: number) => (along > 8 ? Math.min(40, (along - 8) * 2) + 6 * Math.sin(along / 3) : -20);
+
+  it.each(PAIRS)('%s から %s へは、頭がうなずかず、定位置のクジラは傾かない', (from, to) => {
+    const swap = start(whale(from));
+    stepSwap(swap, DT, WIDE, crags);
+    expect(swap.members[0]!.pitch).toBe(0);
+    chooseSwimmer(swap, whale(to));
+    const leaving = swap.members[0]!;
+    let turn = 0;
+    let fall = 0;
+    const last = new Map<SwapMember, { pitch: number; lift: number }>();
+    for (let i = 0; i < 180; i++) {
+      stepSwap(swap, DT, WIDE, crags);
+      for (const member of swap.members) {
+        const before = last.get(member);
+        if (before && member.opacity > 0) {
+          turn = Math.max(turn, Math.abs(member.pitch - before.pitch));
+          if (member === leaving) fall = Math.max(fall, before.lift - member.lift);
+        }
+        last.set(member, { pitch: member.pitch, lift: member.lift });
+      }
+    }
+    expect(turn).toBeLessThan(0.15);
+    expect(fall).toBe(0);
+    expect(swap.members.map((m) => m.pitch)).toEqual([0]);
+  });
+
+  /** 定位置の前後 30 m から急に立ち上がる、定位置より 30 m 高い山 */
+  const walls = (along: number) => Math.min(30, Math.max(-20, (Math.abs(along) - 30) * 3));
+
+  it.each([
+    ['humpback', 'orca', 'blue'],
+    ['humpback', 'narwhal', 'blue'],
+    ['humpback', 'narwhal', 'humpback'],
+    ['narwhal', 'narwhal', 'blue'],
+    ['narwhal', 'orca', 'blue'],
+    ['orca', 'orca', 'blue'],
+  ] as [SpeciesId, SpeciesId, SpeciesId][])('%s から %s、続けて %s を選んでも、見えているクジラは山を通らない', (first, second, third) => {
+    for (const wait of [0.3, 0.4, 0.7, 3]) {
+      const swap = start(whale(first));
+      let lowest = Infinity;
+      const watch = () => {
+        for (const member of swap.members) {
+          if (member.opacity > 0.3) lowest = Math.min(lowest, member.lift - walls(member.offset));
+        }
+      };
+      for (const [species, seconds] of [
+        [second, wait],
+        [third, 3],
+      ] as const) {
+        chooseSwimmer(swap, whale(species, species === third ? 3 : 2));
+        for (let i = 0; i < seconds / DT; i++) {
+          stepSwap(swap, DT, WIDE, walls);
+          watch();
+        }
+      }
+      expect(lowest, `${wait}s`).toBeGreaterThan(0);
+    }
+  });
+
+  it.each([
+    ['humpback', 'blue'],
+    ['narwhal', 'blue'],
+    ['orca', 'humpback'],
+  ] as [SpeciesId, SpeciesId][])('%s から %s へ替わる間に縦の画面を横に回しても、見えているクジラは山を通らない', (from, to) => {
+    const [upright, sideways] = [0.36, 1.03];
+    for (const turned of [0.3, 0.6, 0.9]) {
+      const swap = start(whale(from));
+      chooseSwimmer(swap, whale(to));
+      let lowest = Infinity;
+      for (let t = 0; t < 3; t += DT) {
+        stepSwap(swap, DT, t < turned ? upright : sideways, walls);
+        for (const member of swap.members) {
+          if (member.opacity > 0.3) lowest = Math.min(lowest, member.lift - walls(member.offset));
+        }
+      }
+      expect(lowest, `${turned}s`).toBeGreaterThan(0);
+    }
+  });
+
+  it('地面が下にあれば、まっすぐ出入りする', () => {
+    const swap = start(whale('humpback'));
+    chooseSwimmer(swap, whale('orca'));
+    for (let i = 0; i < 60; i++) {
+      stepSwap(swap, DT, WIDE, () => -100);
+      for (const member of swap.members) expect([member.lift, member.pitch]).toEqual([0, 0]);
+    }
+  });
+});

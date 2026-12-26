@@ -13,4 +13,10 @@ describe('clickSamples', () => {
     expect(peak).toBeGreaterThan(0.2);
     expect(peak).toBeLessThanOrEqual(0.4 + 1e-6);
   });
+
+  it('keeps the waveform of the clicks', () => {
+    const samples = clickSamples(train, 48000, 1);
+    const expected = [[60, -0.019545387], [100, 0.207869202], [300, -0.071346454], [9700, 0.124048248], [19500, -0.038365599]] as const;
+    for (const [at, value] of expected) expect(samples[at]).toBeCloseTo(value, 7);
+  });
 });

@@ -3,6 +3,7 @@ import { CEILING } from '../sim/flight';
 import { wrapAngle } from '../sim/math';
 import { MAX_SEED } from '../whale/choice';
 import { isSpeciesId, type SpeciesId } from '../whale/species';
+import { PARAM } from './param';
 
 /** URL で共有する景色 */
 export interface Scene {
@@ -19,7 +20,7 @@ export interface Scene {
   seed: number;
 }
 
-export const PARAM = 's';
+export { PARAM };
 export const MAX_WORLD = 999_999;
 /** 並びや単位を変えたら上げる。古い URL は普通の始まり方になる */
 const VERSION = '1';

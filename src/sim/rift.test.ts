@@ -292,7 +292,7 @@ describe('the opening on rough terrain', () => {
     runUntil(sim, () => sim.rift.pose !== null && riftDistance(sim.rift.pose, inputOf(sim).whale.position) >= 0);
     const body = inside(inputOf(sim).whale.position);
     runUntil(sim, () => sim.events.includes('switch'));
-    return { body, camera: inside(inputOf(sim).camera.position) };
+    return { body, camera: inside(inputOf(sim).camera.position), pose: sim.rift.pose! };
   }
 
   it.each([
@@ -301,6 +301,33 @@ describe('the opening on rough terrain', () => {
     [5117.7, 1259.6, 9020.1, 2.167, 23.8, 16],
   ])('lets the whale and the camera through while climbing a slope at %d, %d, %d', (x, y, z, yaw, speed, length) => {
     const { body, camera } = crossings(x, y, z, yaw, speed, length);
+    expect(body).toBeLessThan(0.75);
+    expect(camera).toBeLessThan(0.75);
+  });
+
+  /** 開口の楕円のうち、地面の下にある割合 */
+  function sunk(pose: NonNullable<Rift['pose']>) {
+    let under = 0;
+    let all = 0;
+    for (let a = -0.95; a <= 0.96; a += 0.1) {
+      for (let b = -0.95; b <= 0.96; b += 0.1) {
+        if (a * a + b * b > 1) continue;
+        all++;
+        const across = a * pose.halfWidth;
+        const ground = floor(pose.x - Math.sin(pose.yaw) * across, pose.z + Math.cos(pose.yaw) * across);
+        if (pose.y + b * pose.halfHeight < ground) under++;
+      }
+    }
+    return under / all;
+  }
+
+  it.each([
+    [1650.84, 363.41, 7712.839, -1.8873, 9.99, 15.12],
+    [-17730.73, 987.99, 143.11, -3.7469, 13.44, 23.13],
+    [-18102.43, 1263.16, 17513.72, -2.8578, 19.42, 8.06],
+  ])('does not sink into a steep slope beside it at %d, %d, %d', (x, y, z, yaw, speed, length) => {
+    const { body, camera, pose } = crossings(x, y, z, yaw, speed, length);
+    expect(sunk(pose)).toBeLessThan(0.05);
     expect(body).toBeLessThan(0.75);
     expect(camera).toBeLessThan(0.75);
   });

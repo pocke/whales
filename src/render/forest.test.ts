@@ -25,8 +25,15 @@ function trees({ i, j }: Cell, perSide: number, rank: number) {
   return data;
 }
 
-const grass = ({ i, j }: Cell) =>
-  new Float32Array([(i + 0.5) * GRASS_CELL, (j + 0.5) * GRASS_CELL, 0, 0, 1, 0.1, 0, 0, 0]).subarray(0, GRASS_STRIDE);
+/** 升目に傾きの違う草を 2 本。2 本とも升目の中ほどに置く */
+const grass = ({ i, j }: Cell) => {
+  const data = new Float32Array(2 * GRASS_STRIDE);
+  const x = (i + 0.5) * GRASS_CELL;
+  const z = (j + 0.5) * GRASS_CELL;
+  data.set([x, z, 0, 0, 1, 0.1, 0.25, 0.5, 0.75]);
+  data.set([x + 1, z, 0, 0, 1, 0.1, -0.25, -0.5, -0.75], GRASS_STRIDE);
+  return data;
+};
 
 function setup({ perSide = 2, rank = 0.1, detail = 1 } = {}) {
   const asked: Cell[] = [];
@@ -91,6 +98,14 @@ describe('createForest', () => {
   // 裂け目の面は無限に広いので、陸の物まで切ると窓の外で面の奥にある木が消える。地形と同じく切らない
   it('does not cut trees and grass by the rift plane', () => {
     for (const mesh of setup().meshes) expect(mesh.material.fragmentShader).not.toContain('riftKept(vWorld)');
+  });
+
+  it('hands each tuft the slope of its own ground', () => {
+    const { settle, tufts } = setup();
+    settle();
+    const ground = tufts.geometry.getAttribute('iGround') as THREE.BufferAttribute;
+    expect([ground.getX(0), ground.getY(0), ground.getZ(0)]).toEqual([0.25, 0.5, 0.75]);
+    expect([ground.getX(1), ground.getY(1), ground.getZ(1)]).toEqual([-0.25, -0.5, -0.75]);
   });
 
   it('drops the farthest trees, not the latest to arrive, when the trees do not fit', () => {

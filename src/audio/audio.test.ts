@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAudio } from './audio';
+import { musicSegment } from './music';
 
 const state = {
   speed: 14,
@@ -273,5 +274,86 @@ describe('muting', () => {
     expect(audio.stats().voices).toBe(1);
     audio.setMuted(true);
     expect(audio.stats().voices).toBe(0);
+  });
+});
+
+describe('music', () => {
+  const SEED = 3;
+  const segment = (index: number) => musicSegment(SEED, index, state.hour);
+
+  function setup() {
+    let context = fakeContext();
+    const audio = createAudio({ createContext: () => context as unknown as BaseAudioContext, musicSeed: SEED });
+    audio.unlock();
+    const updateAt = (time: number) => {
+      context.currentTime = time;
+      audio.update(state);
+    };
+    return {
+      audio,
+      updateAt,
+      updates(count: number) {
+        for (let i = 0; i < count; i++) updateAt(context.currentTime + 0.06);
+      },
+      booked: () => audio.stats().voices,
+      startTimes: () => context.sources.map((source) => source.start.mock.calls[0]?.[0] as number),
+      reopen() {
+        audio.dispose();
+        context = fakeContext();
+        audio.unlock();
+      },
+    };
+  }
+
+  const expectBooked = (startTimes: number[], from: number, index: number) => {
+    for (const { time } of segment(index).notes) expect(startTimes.some((at) => Math.abs(at - from - time) < 1e-9)).toBe(true);
+  };
+
+  it('books the first segment at once, each note at its time', () => {
+    const { updateAt, booked, startTimes } = setup();
+    updateAt(0);
+    expect(booked()).toBe(segment(0).notes.length);
+    expectBooked(startTimes(), 0, 0);
+  });
+
+  it('books a segment which comes later a note an update, each note at its time', () => {
+    const { updateAt, updates, booked, startTimes } = setup();
+    const first = segment(0);
+    updateAt(0);
+    updateAt(first.duration - 3.5);
+    expect(booked()).toBe(first.notes.length + 1);
+    updates(segment(1).notes.length);
+    expect(booked()).toBe(first.notes.length + segment(1).notes.length);
+    expectBooked(startTimes(), first.duration, 1);
+  });
+
+  it('books at once all the notes which are about to sound after a stall', () => {
+    const { updateAt, booked } = setup();
+    const [first, second] = [segment(0), segment(1)];
+    updateAt(0);
+    updateAt(first.duration - 3.5);
+    updateAt(first.duration + 3);
+    const rest = second.notes.slice(1);
+    const due = rest.filter((note) => note.time <= 4).length;
+    expect(due).toBeGreaterThan(1);
+    expect(booked()).toBe(first.notes.length + 1 + due + Math.min(1, rest.length - due));
+  });
+
+  it.each([0.5, -1])('books a segment made late all at once (%s seconds before it starts)', (lead) => {
+    const { updateAt, booked, startTimes } = setup();
+    const [first, second] = [segment(0), segment(1)];
+    updateAt(0);
+    updateAt(first.duration - lead);
+    expect(booked()).toBe(first.notes.length + second.notes.length);
+    expectBooked(startTimes(), lead < 0 ? first.duration - lead + 0.5 : first.duration, 1);
+  });
+
+  it('forgets the notes not booked yet when closed', () => {
+    const { updateAt, booked, reopen } = setup();
+    updateAt(0);
+    updateAt(segment(0).duration - 3.5);
+    reopen();
+    updateAt(0);
+    expect(booked()).toBe(segment(2).notes.length);
   });
 });

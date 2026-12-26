@@ -1,5 +1,6 @@
 import './ui/style.css';
 import { createAbilityControls } from './abilityControls';
+import { swimSound } from './audio/ambience';
 import { createAudio } from './audio/audio';
 import { createRelay } from './audio/relay';
 import { loadLanguage, saveLanguage } from './i18n/language';
@@ -18,7 +19,7 @@ import { STYLES, type StyleId } from './render/style';
 import { createStyleStage } from './render/styleStage';
 import { createTerrainSource } from './render/terrainSource';
 import { cameraScaleFor, createCamera, stepCamera } from './sim/camera';
-import { MAX_DT, MAX_SPEED } from './sim/flight';
+import { bodyPitch, forwardVector, MAX_DT, MAX_SPEED } from './sim/flight';
 import { createKick, kickSurge } from './sim/kick';
 import { createDrawPace, frameTimes } from './sim/pace';
 import { createHerd, createSurroundings, observe, stepHerd } from './sim/herd';
@@ -527,6 +528,7 @@ function start() {
       cruise.relocated();
       needsRender = true;
     }
+    const advancing = name === 'playing' || name === 'title' || name === 'sleeping' || (name === 'settings' && from === 'title');
     const resting = name === 'sleeping' && bedtime.rest(elapsed, rifts.rift.phase === 'idle', player);
     if (resting) {
       observe(surroundings, world, camera);
@@ -538,7 +540,7 @@ function start() {
       stepWildlife(wildlife, world, herd, player.length, dt, floor);
       for (const sound of stepWaterStage(water, world, herd, player.length, dt, null, ability.abilities.gestures, player.species)) audio.playEffect(sound.name, sound);
       needsRender = true;
-    } else if (name === 'playing' || name === 'title' || name === 'sleeping' || (name === 'settings' && from === 'title')) {
+    } else if (advancing) {
       const { mouseSensitivity, touchSensitivity, invertY } = settings.values;
       const read =
         name === 'playing'
@@ -578,7 +580,10 @@ function start() {
       needsRender = true;
     } else if (name === 'select') {
       const halfTan = sideHalfTan(verticalFov(innerWidth / innerHeight), innerWidth, innerHeight, ui.framing());
-      stepSwap(preview.swap, dt, halfTan);
+      const { position, yaw } = world.whale;
+      const ahead = forwardVector(yaw, bodyPitch(world.whale));
+      stepSwap(preview.swap, dt, halfTan, (along) =>
+        seabed(position.x + ahead.x * along + world.origin.x, position.z + ahead.z * along + world.origin.z) - position.y - ahead.y * along);
       // 雨や波は world.time の経過秒で動く
       world.time += dt;
       preview.camera.lookYaw = preview.swap.lookYaw;
@@ -602,9 +607,7 @@ function start() {
     const { whale, origin } = world;
     const { x, y, z } = camera.position;
     audio.update({
-      speed: whale.speed,
-      kick: kickSurge(whale, whale.tempo),
-      kickAmount: whale.kick.amount,
+      ...swimSound(whale, advancing),
       altitude: whale.position.y - SEA_LEVEL,
       cloud: cloudDensityAt(world, whale.position),
       underwater: y < waveHeight(x + origin.x, z + origin.z, world.time),

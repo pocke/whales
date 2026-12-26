@@ -1,4 +1,4 @@
-import { lowPolyGround } from './lowPolyGround';
+import { lowPolyFaceCenter, lowPolyGround } from './lowPolyGround';
 import { cellHash } from './seabed';
 import type { Terrain } from './terrain';
 import { DETAIL_SIZE } from './terrainDetail';
@@ -19,6 +19,12 @@ const GRASS_SPACING = 1.9;
 const MESH = 16;
 /** これより高い所は岩と雪になる */
 const TREE_LINE = 620;
+/** 木が生え始める inland。ローポリ以外の画風では、砂の色はこれより低い所で終わる */
+const SAND_END = 7;
+/** ローポリの面の中心がこの inland より低いと、面全体に砂の色が濃く残る */
+const FACE_SAND_END = 5;
+/** 浜の松が生える、砂の内側の帯の幅 (inland の差) */
+const PINE_BELT = 7;
 
 /** 種類ごとの高さの下限と幅 (m)。TREE_KINDS の順 */
 const HEIGHTS = [[11, 9], [8.6, 8], [2.5, 3], [7, 7]] as const;
@@ -65,6 +71,9 @@ function drawnGround(height: Terrain['height'], x: number, z: number) {
   return { y, up: MESH / length, nx: -dx / length, nz: -dz / length };
 }
 
+/** 砂浜の色が終わる高さからの差 (m)。noise は 2048m 周期の模様 */
+const aboveSand = (h: number, noise: number) => h + (noise - 0.5) * 8 - 8;
+
 /** 地面の色を決めるのと同じ値から、そこが森か、岩かを見る */
 function soil(terrain: Terrain, detail: Uint8Array, x: number, z: number, h: number, up: number) {
   const nz = noiseAt(detail, x, z, 2048);
@@ -72,8 +81,7 @@ function soil(terrain: Terrain, detail: Uint8Array, x: number, z: number, h: num
     nz,
     woods: terrain.moisture(x, z) + (nz - 0.5) * 0.3,
     rocky: (h - 520) / 900 - (up - 0.72) * 1.1 + (nz - 0.5) * 0.4 > 0,
-    /** 砂浜の色が終わる高さからの差 (m) */
-    inland: h + (nz - 0.5) * 8 - 8,
+    inland: aboveSand(h, nz),
   };
 }
 
@@ -109,17 +117,21 @@ function scatter(
 }
 
 export function growTrees(terrain: Terrain, detail: Uint8Array, i: number, j: number): Float32Array<ArrayBuffer> {
+  const height = memo(terrain.height);
+  const sandyFace = (x: number, z: number) => {
+    const [cx, cz] = lowPolyFaceCenter(x, z);
+    return aboveSand(height(cx, cz), noiseAt(detail, cx, cz, 2048)) < FACE_SAND_END;
+  };
   return scatter(terrain, TREE_CELL, TREE_SPACING, 40, i, j, (x, z, random, { y, up }) => {
     const { woods, rocky, inland } = soil(terrain, detail, x, z, y, up);
-    if (rocky || up < 0.76 || y > TREE_LINE || inland < -3) return null;
+    if (rocky || up < 0.76 || y > TREE_LINE || inland < SAND_END || sandyFace(x, z)) return null;
     // 大きな升目ごとに、樹種と林間の空き地をまとめる
     const stand = cellHash(Math.floor(x / 140), Math.floor(z / 140), 51);
     const glade = cellHash(Math.floor((x + z * 0.4) / 46), Math.floor((z - x * 0.4) / 46), 52) < 0.14;
     const roll = random(2);
     let kind: TreeKind;
-    if (inland < 7) {
+    if (inland < SAND_END + PINE_BELT && stand <= 0.6 && roll <= 0.22) {
       // 浜の松は、大きな升目のいくつかに固まる
-      if (stand > 0.6 || roll > 0.22) return null;
       kind = 'beach';
     } else if (woods > 0.52) {
       if (glade || roll > 0.9) return null;

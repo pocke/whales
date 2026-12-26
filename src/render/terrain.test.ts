@@ -58,3 +58,17 @@ describe('the land under water', () => {
     expect(real.drawn(threshold + 0.2)).toBe(0);
   });
 });
+
+describe('the land anisotropy', () => {
+  const landDetail = (style: StyleId) =>
+    ((viewOf(style).view.object.children.at(-1) as THREE.Mesh).material as THREE.ShaderMaterial).uniforms['detailMap']!.value as THREE.Texture;
+
+  it('is lowered for the realistic land on a copy, which leaves the texture of the sea as it was', () => {
+    source.detail.anisotropy = 4;
+    const copy = landDetail('realistic');
+    expect(copy).not.toBe(source.detail);
+    expect(copy.anisotropy).toBe(2);
+    expect(source.detail.anisotropy).toBe(4);
+    expect(landDetail('pictureBook')).toBe(source.detail);
+  });
+});

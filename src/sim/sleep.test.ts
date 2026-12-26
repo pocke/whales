@@ -283,6 +283,8 @@ describe('falling asleep in the middle of a leap', () => {
     whale.pitch = whale.targetPitch = at.pitch;
     whale.bodyLength = at.length;
     while (!whale.leap) stepWhale(whale, { turn: 0, climb: 1, throttle: 0, dash: at.dash }, 1 / 60, sea);
+    // 上を向いたままだと、弧の途中で空へ泳ぎ出す
+    whale.targetPitch = 0;
     for (let i = 0; i < at.frames; i++) stepWhale(whale, { ...NO_CONTROLS, dash: at.dash }, 1 / 60, sea);
     expect(whale.leap).not.toBeNull();
     const before = bodyPitch(whale);

@@ -62,6 +62,8 @@ export interface AudioOptions {
 export const MAX_CALLS = 5;
 export const MAX_EFFECTS = 8;
 const MUSIC_LOOKAHEAD = 4;
+/** 鳴り始めまでがこの秒数を切った音は、まとめて予約する。MUSIC_LOOKAHEAD より短くする */
+const MUSIC_SOON = 1;
 const UPDATE_INTERVAL = 0.05;
 /** 音を作る処理が終わる前に開始時刻が来ないように空ける秒数 */
 const LEAD = 0.05;
@@ -246,6 +248,7 @@ export function createAudio({ createContext = defaultContext, musicSeed = Date.n
   let listener: Listener = { position: { x: 0, y: 0, z: 0 }, yaw: 0 };
   let segment = 0;
   let nextSegment = 0;
+  let unbooked: { score: Score; at: number }[] = [];
   let lastUpdate = -Infinity;
 
   const hidden = () => typeof document !== 'undefined' && document.hidden;
@@ -288,6 +291,7 @@ export function createAudio({ createContext = defaultContext, musicSeed = Date.n
     playing = [];
     music = [];
     nextSegment = 0;
+    unbooked = [];
     lastUpdate = -Infinity;
   }
 
@@ -316,19 +320,31 @@ export function createAudio({ createContext = defaultContext, musicSeed = Date.n
 
   function scheduleMusic(hour: number) {
     if (!engine) return;
-    const { context, synth, graph } = engine;
-    const now = context.currentTime;
+    const now = engine.context.currentTime;
+    // 鳴らし始めや停止の直後で区間を作るのが 1 秒以上遅れたら、分けて予約すると次の停止に間に合わないことがある
+    const late = nextSegment < now + MUSIC_LOOKAHEAD - 1;
     if (nextSegment < now) nextSegment = now + 0.5;
-    if (nextSegment > now + MUSIC_LOOKAHEAD) return;
-    const { notes, duration } = musicSegment(musicSeed, segment++, hour);
-    const brightness = musicBrightness(hour);
-    for (const note of notes) {
-      const voice = synth.play(noteScore(note, brightness), graph.buses.music.dry, nextSegment + note.time, [], () => {
+    if (nextSegment <= now + MUSIC_LOOKAHEAD) {
+      const { notes, duration } = musicSegment(musicSeed, segment++, hour);
+      const brightness = musicBrightness(hour);
+      unbooked.push(...notes.map((note) => ({ score: noteScore(note, brightness), at: nextSegment + note.time })));
+      nextSegment += duration;
+    }
+    bookMusic(now, late ? Infinity : 1);
+  }
+
+  // 1 区間をまとめて予約するとフレームが長くなるので、すぐ鳴る音と spare 音だけを予約して、残りは次に回す
+  function bookMusic(now: number, spare: number) {
+    if (!engine) return;
+    const { synth, graph } = engine;
+    unbooked = unbooked.filter(({ score, at }) => {
+      if (at > now + MUSIC_SOON && spare-- <= 0) return true;
+      const voice = synth.play(score, graph.buses.music.dry, at, [], () => {
         music = music.filter((v) => v !== voice);
       });
       music.push(voice);
-    }
-    nextSegment += duration;
+      return false;
+    });
   }
 
   function play(kind: Playing['kind'], score: Score, position?: Vec3, interfaceSound = false): SoundHandle | null {

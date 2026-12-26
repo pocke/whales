@@ -43,6 +43,14 @@ describe('createPuffCuller', () => {
     expect(shown(puffs([[0, 0, -500], [0, 0, 500], [900, 0, -100], [100, 0, -500]]))).toEqual([1, 4]);
   });
 
+  it('moves the whole shape and cloud of each puff it keeps', () => {
+    const source = puffs([[0, 0, 500], [100, 2, -500]]);
+    const out = output(2);
+    createPuffCuller(1).cull(source, out, { planes, eye, ahead, up, lens: [1] });
+    expect(out.matrices.slice(0, 16)).toEqual(source.matrices.slice(16));
+    expect(out.clouds.slice(0, 4)).toEqual(source.clouds.slice(4));
+  });
+
   it('keeps a puff just outside which a small turn would bring in', () => {
     expect(shown(puffs([[560, 0, -500]]))).toEqual([1]);
   });
