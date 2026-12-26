@@ -126,10 +126,11 @@ void main() {
   vec2 cell = floor(vTexel / vStride);
   vec2 within = vTexel / vStride - cell;
   vec2 center = (cell + (within.x + within.y < 1. ? 1. / 3. : 2. / 3.)) * vStride;
-  p += (center - vTexel) * vSpacing;
+  // p を面の中心に置き換えると、面の境目で微分が跳ねて 1 画素の線が出るので、面の値は別の座標で読む
+  vec2 face = p + (center - vTexel) * vSpacing;
   vec4 texel = textureLod(heightMap, vec3((center + .5) / ${SAMPLES}., float(vLayer)), 0.);
   // 面ごとに境目の高さと湿り気をばらして、色の切り替わりを格子の向きに揃えない
-  float jitter = hash2(ivec2(floor(p * .5)) & ivec2(${PATTERN_PERIOD / 2 - 1}));
+  float jitter = hash2(ivec2(floor(face * .5)) & ivec2(${PATTERN_PERIOD / 2 - 1}));
   float h = texel.r;
   float moisture = texel.a;
 #else
@@ -144,7 +145,11 @@ void main() {
   float moisture = texel.a;
 #endif
 
+#if STYLE == 1
+  float nz = textureLod(detailMap, face / 2048., 0.).r;
+#else
   float nz = texture(detailMap, p / 2048.).r;
+#endif
   float sl = n.y;
 
 #if STYLE == 3
@@ -186,7 +191,7 @@ void main() {
   color = mix(color, snow, smoothstep(0., edge * 1.8, (h - 1020.) / 500. + (sl - .75) * 1.2 + (nz - .5) * .5));
 #if STYLE == 1
   // 砂浜の縁は面の中の高さも混ぜて、三角形の並びより緩い線にする
-  color = mix(sand, color, smoothstep(3., 13., mix(h, vWorld.y, .7) + (nz - .5) * 8. + (fract(jitter * 7.) - .5) * 3.));
+  color = mix(sand, color, smoothstep(3., 13., mix(h, max(vWorld.y, h - 10.), .7) + (nz - .5) * 8. + (fract(jitter * 7.) - .5) * 3.));
 #else
   color = mix(sand, color, smoothstep(STYLE == 3 ? 3. : 6., STYLE == 3 ? 10. : 11., h + (nz - .5) * 8.));
 #endif
@@ -230,7 +235,11 @@ void main() {
 #endif
   // 音の波には、等高線で形が浮かぶ
   if (echoAim.w > 0.) {
+#if STYLE == 1
+    float contour = vWorld.y / 30.;
+#else
     float contour = h / 30.;
+#endif
     float line = 1. - smoothstep(0., 1.6, abs(fract(contour + .5) - .5) / max(fwidth(contour), 1e-4));
     hazy += ECHO_COLOR * echoBand(vWorld) * (.25 + 1.5 * line);
   }

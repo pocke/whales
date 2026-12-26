@@ -259,7 +259,7 @@ function writeSeaGlow(lighting: Lighting, state: World, herd: Herd, eye: { x: nu
       lighting.seaGlow.value[count++]!.set(x, z, radius, strength);
     }
   };
-  // 低く泳ぐクジラの下は、高いほど広くぼんやり光る。真下は画面の外になりやすいので広めにする
+  // 低く泳ぐクジラの下は、高いほど広くぼんやり光る
   const under = (x: number, z: number, altitude: number, opacity: number) => {
     const low = skimStrength(altitude);
     if (low > 0) add(x, z, 13 + Math.max(0, altitude) * 1.2, low * opacity * 0.6);
