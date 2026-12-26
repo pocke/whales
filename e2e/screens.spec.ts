@@ -292,6 +292,22 @@ test('shows the loading line without scrolling on a small landscape screen', asy
   await expect(page.locator('#select-status')).toBeInViewport({ ratio: 0.99, timeout: 500 });
 });
 
+test('stays in the menu when the back button of the selection opened from it is double-clicked', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await page.keyboard.press('Escape');
+  // メニューを開いた直後の 300ms は、外を押しても閉じない
+  await page.waitForTimeout(500);
+  await page.locator('#menu-select').click();
+  await shown(page, 'select');
+  const button = (await page.locator('#select-back').boundingBox())!;
+  await page.mouse.dblclick(button.x + button.width / 2, button.y + button.height / 2);
+  await page.waitForTimeout(500);
+  await shown(page, 'menu');
+});
+
 test('closes the menu with Escape right after coming back from the settings', async ({ page }) => {
   await open(page);
   await page.locator('#start').click();

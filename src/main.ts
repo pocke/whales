@@ -145,6 +145,8 @@ let needsRender = true;
 /** 選択画面でクジラの周りを回るカメラ。プレイ中のカメラは動かさずに残す */
 let preview = { camera, seconds: 0 };
 let menuOpened = 0;
+/** ほかの画面から戻った分も含めて、メニューが最後に現れた時刻 */
+let menuShown = 0;
 let terrainReady = false;
 /** 固定せずに泳ぐことを選んでいる間は、クリックでポインタを固定しない */
 let playingUnlocked = false;
@@ -216,6 +218,7 @@ const dispatch = (event: ScreenEvent) => {
     pausedAt = null;
   }
   if (screen.name === 'menu' && previous === 'playing') menuOpened = performance.now();
+  if (screen.name === 'menu' && previous !== 'menu') menuShown = performance.now();
   if (screen.name === 'select') {
     preview = { camera: createCamera(world.whale, camera.scale), seconds: 0 };
     preview.camera.lookYaw = -2.3;
@@ -357,8 +360,8 @@ const input = createDesktopInput(canvas, {
 let closingMenu = false;
 
 function closeMenu() {
-  // ダブルタップの 2 回目は、開いたメニューの外に当たる
-  if (performance.now() - menuOpened < 300) return;
+  // ダブルタップの 2 回目は、現れたばかりのメニューの外に当たる
+  if (performance.now() - menuShown < 300) return;
   if (playingUnlocked) return dispatch('back');
   requestPlay();
   closingMenu = true;
