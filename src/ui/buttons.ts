@@ -8,7 +8,8 @@ export type ButtonSpec = {
   /** 24x24 の SVG の path。線で描く */
   icon: string;
 } & (
-  | { press(): void }
+  /** keyboard はキーボードで押したとき */
+  | { press(keyboard: boolean): void }
   /** 押し始めと離したときを別に受ける。長押しに使う */
   | { down(): void; up(): void; cancel(): void }
   /** 押している間だけ control を direction の向きに入れる */
@@ -19,6 +20,7 @@ export type BindHold = (button: HTMLElement, control: keyof Controls, direction:
 
 export const ICONS = {
   menu: 'M5 7h14M5 12h14M5 17h14',
+  style: 'M12 3a9 9 0 1 0 0 18c1.5 0 2-.8 2-1.8 0-1.6 1-2.2 2.5-2.2H19c1.2 0 2-1 2-2.5A9 9 0 0 0 12 3zM7.5 11h.01M10 7.5h.01M14.5 7.5h.01',
   sleep: 'M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z',
   fullscreen: 'M9 4H4v5M15 4h5v5M20 15v5h-5M9 20H4v-5',
   photo: 'M4 8h4l2-3h4l2 3h4v11H4zM12 10.5a3 3 0 1 0 .01 0z',
@@ -83,7 +85,12 @@ function createButton(spec: ButtonSpec, bindHold: BindHold) {
     });
     return button;
   }
-  button.addEventListener('click', () => spec.press());
+  bindPress(button, spec.press);
+  return button;
+}
+
+export function bindPress(button: HTMLElement, press: (keyboard: boolean) => void) {
+  button.addEventListener('click', (event) => press(event.detail === 0));
   // 2 本以上の指が触れると click が出ないことがあるので、タッチは touchend で受ける。
   // preventDefault で click を止めて 2 回押されないようにする。
   // pointerType では分けない。Apple Pencil は pen でも TouchEvent を出す
@@ -94,9 +101,8 @@ function createButton(spec: ButtonSpec, bindHold: BindHold) {
       ({ target, clientX, clientY }) =>
         button.contains(target as Node) && button.contains(document.elementFromPoint(clientX, clientY)),
     );
-    if (lifted) spec.press();
+    if (lifted) press(false);
   });
-  return button;
 }
 
 export function fillButtons(container: HTMLElement, specs: ButtonSpec[], bindHold: BindHold) {

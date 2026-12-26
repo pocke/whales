@@ -211,6 +211,60 @@ test.describe('on a small screen', () => {
     await touch('End');
   });
 
+  test('closes the selection by a tap outside of it, not by a swipe', async ({ page, touch }) => {
+    const body = page.locator('body');
+    await start(page);
+    await page.locator('#open-menu').tap();
+    await page.locator('#menu-select').tap();
+    await expect(body).toHaveAttribute('data-screen', 'select');
+    await page.waitForTimeout(400);
+    await page.touchscreen.tap(40, 40);
+    await expect(body).toHaveAttribute('data-screen', 'menu');
+
+    // 外を押した直後の 300ms は、二度押しの 2 回目とみなす
+    await page.waitForTimeout(400);
+    await page.locator('#menu-select').tap();
+    await expect(body).toHaveAttribute('data-screen', 'select');
+    await page.waitForTimeout(400);
+    await touch('Start', [1, 40, 40]);
+    await touch('Move', [1, 40, 120]);
+    await touch('End');
+    await page.waitForTimeout(500);
+    await expect(body).toHaveAttribute('data-screen', 'select');
+  });
+
+  test('closes only the list of hours which a slow press has opened', async ({ page, touch: _ }) => {
+    await start(page);
+    const body = page.locator('body');
+    await page.locator('#open-menu').tap();
+    await page.locator('#menu-sleep').tap();
+    await expect(body).toHaveAttribute('data-screen', 'bed');
+    await page.waitForTimeout(400);
+    const list = (await page.locator('#sleep-hours').boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    const point = { x: list.x + list.width / 2, y: list.y + list.height / 2 };
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    await page.waitForTimeout(250);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(600);
+    await page.touchscreen.tap(8, 8);
+    await page.waitForTimeout(500);
+    await expect(body).toHaveAttribute('data-screen', 'bed');
+    await page.touchscreen.tap(8, 8);
+    await expect(body).toHaveAttribute('data-screen', 'menu');
+  });
+
+  test('leaves room above the settings to press outside of them', async ({ page, touch: _ }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await start(page);
+    await page.locator('#open-menu').tap();
+    await page.locator('#menu-settings').tap();
+    await expect(page.locator('body')).toHaveAttribute('data-screen', 'settings');
+    await page.waitForTimeout(400);
+    await page.touchscreen.tap(page.viewportSize()!.width / 2, 14);
+    await expect(page.locator('body')).toHaveAttribute('data-screen', 'menu', { timeout: 5000 });
+  });
+
   test('starts by touch without asking for the pointer lock', async ({ page, touch: _ }) => {
     await page.addInitScript(() => {
       Object.defineProperty(navigator, 'userActivation', { value: { isActive: true } });

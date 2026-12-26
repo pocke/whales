@@ -134,6 +134,186 @@ test('closes the menu by pressing outside of its panel', async ({ page }) => {
   await shown(page, 'playing');
 });
 
+for (const [name, opener, inside] of [
+  ['settings', '#menu-settings', '#settings-heading'],
+  ['select', '#menu-select', '#select-heading'],
+  ['bed', '#menu-sleep', '#bed-heading'],
+]) {
+  test(`goes back from ${name} to the menu by pressing outside of its panel`, async ({ page }) => {
+    await open(page);
+    await page.locator('#start').click();
+    await shown(page, 'playing');
+    await page.keyboard.press('Escape');
+    await shown(page, 'menu');
+    await page.locator(opener).click();
+    await shown(page, name);
+    await page.waitForTimeout(400);
+
+    const heading = (await page.locator(inside).boundingBox())!;
+    await page.mouse.click(heading.x + 5, heading.y + 5);
+    await page.mouse.move(heading.x + 5, heading.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(8, 8);
+    await page.mouse.up();
+    await page.mouse.move(8, 8);
+    await page.mouse.down();
+    await page.mouse.move(8, 120);
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    await shown(page, name);
+
+    await page.mouse.click(8, 8);
+    await shown(page, 'menu');
+    await page.waitForTimeout(400);
+    await page.mouse.click(8, 8);
+    await shown(page, 'playing');
+  });
+}
+
+test('keeps the screen opened from the menu when its button is pressed twice', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  await page.locator('#menu-select').dblclick();
+  await page.waitForTimeout(500);
+  await shown(page, 'select');
+});
+
+test('keeps the screen when its button is pressed twice while the page is stuck', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  await page.evaluate(() =>
+    document.getElementById('menu-select')!.addEventListener('click', () =>
+      requestAnimationFrame((start) => {
+        while (performance.now() - start < 700);
+      }),
+    ),
+  );
+  const button = (await page.locator('#menu-select').boundingBox())!;
+  await page.mouse.click(button.x + 20, button.y + 10, { clickCount: 2, delay: 60 });
+  await page.waitForTimeout(500);
+  await shown(page, 'select');
+});
+
+test('does not press what appears under the second press outside of a panel', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await page.keyboard.press('Escape');
+  await shown(page, 'menu');
+  const button = (await page.locator('#to-title').boundingBox())!;
+  await page.locator('#menu-select').click();
+  await shown(page, 'select');
+  await page.waitForTimeout(400);
+  await page.mouse.dblclick(button.x + 10, button.y + button.height / 2);
+  await page.waitForTimeout(500);
+  await shown(page, 'menu');
+  await page.locator('#to-title').click();
+  await shown(page, 'title');
+});
+
+test('closes only the open list of hours, then the screen, by pressing outside', async ({ page }) => {
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await page.keyboard.press('KeyN');
+  await shown(page, 'bed');
+  await page.waitForTimeout(400);
+  await page.locator('#sleep-hours').click();
+  await page.waitForTimeout(300);
+  await page.mouse.click(8, 8);
+  await page.waitForTimeout(300);
+  await shown(page, 'bed');
+  await page.mouse.click(8, 8);
+  await shown(page, 'playing');
+});
+
+for (const [way, close] of [
+  ['Escape', (page: Page) => page.keyboard.press('Escape')],
+  ['Enter', (page: Page) => page.keyboard.press('Enter')],
+  ['a second press', (page: Page) => page.locator('#sleep-hours').click()],
+] as const) {
+  test(`closes the bedtime screen by one press outside after the list was closed by ${way}`, async ({ page }) => {
+    await open(page);
+    await page.locator('#start').click();
+    await shown(page, 'playing');
+    await page.keyboard.press('KeyN');
+    await shown(page, 'bed');
+    await page.waitForTimeout(400);
+    await page.locator('#sleep-hours').click();
+    await page.waitForTimeout(400);
+    await close(page);
+    await page.waitForTimeout(400);
+    await shown(page, 'bed');
+    await page.mouse.click(8, 8);
+    await shown(page, 'playing');
+  });
+}
+
+for (const [name, between] of [
+  ['even when it is held for long', 150],
+  ['even when it has the same time stamp', 0],
+] as const) {
+  test(`drops the second press outside ${name}`, async ({ page }) => {
+    await open(page);
+    await page.locator('#start').click();
+    await shown(page, 'playing');
+    await page.keyboard.press('Escape');
+    await shown(page, 'menu');
+    await page.locator('#menu-select').click();
+    await shown(page, 'select');
+    await page.waitForTimeout(400);
+    await page.evaluate((between) => {
+      const press = (type: string, id: string, timeStamp: number) => {
+        const event = new (type === 'click' ? MouseEvent : PointerEvent)(type, { bubbles: true, cancelable: true, detail: 1 });
+        Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+        document.getElementById(id)!.dispatchEvent(event);
+      };
+      const now = performance.now();
+      press('pointerdown', 'view', now);
+      press('click', 'view', now + 50);
+      press('pointerdown', 'to-title', now + between);
+      press('click', 'to-title', now + between + 750);
+    }, between);
+    await page.waitForTimeout(300);
+    await shown(page, 'menu');
+    // pointerdown の無い click を送る支援技術もある
+    await page.evaluate(() =>
+      document.getElementById('to-title')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })),
+    );
+    await shown(page, 'title');
+  });
+}
+
+test('stays in the photo mode when the picture is pressed', async ({ page }) => {
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await page.keyboard.press('KeyP');
+  await shown(page, 'photo');
+  await page.waitForTimeout(400);
+  await page.mouse.click(8, 300);
+  await page.waitForTimeout(300);
+  await shown(page, 'photo');
+});
+
+test('goes back from the selection to the title by pressing outside of its panel', async ({ page }) => {
+  await open(page);
+  await page.locator('#title-select').click();
+  await shown(page, 'select');
+  await page.waitForTimeout(400);
+  await page.mouse.click(8, 8);
+  await shown(page, 'title');
+});
+
 test('closes the menu from outside even when the browser refuses the pointer lock', async ({ page }) => {
   await open(page);
   await page.locator('#start').click();
@@ -292,6 +472,22 @@ test('shows the loading line without scrolling on a small landscape screen', asy
   await expect(page.locator('#select-status')).toBeInViewport({ ratio: 0.99, timeout: 500 });
 });
 
+test('stays in the menu when the back button of the selection opened from it is double-clicked', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await page.keyboard.press('Escape');
+  // メニューを開いた直後の 300ms は、外を押しても閉じない
+  await page.waitForTimeout(500);
+  await page.locator('#menu-select').click();
+  await shown(page, 'select');
+  const button = (await page.locator('#select-back').boundingBox())!;
+  await page.mouse.dblclick(button.x + button.width / 2, button.y + button.height / 2);
+  await page.waitForTimeout(500);
+  await shown(page, 'menu');
+});
+
 test('closes the menu with Escape right after coming back from the settings', async ({ page }) => {
   await open(page);
   await page.locator('#start').click();
@@ -405,7 +601,7 @@ test('shows only the basic controls while swimming, and all of them in the menu'
   await open(page);
   await page.locator('#start').click();
   await shown(page, 'playing');
-  await expect(page.locator('#hud .controls dt')).toHaveText(['W / S', 'A / D', 'マウス', 'Q / Shift', 'Space', 'E', 'Esc']);
+  await expect(page.locator('#hud .controls dt')).toHaveText(['W / S', 'A / D', 'マウス', 'Q / Shift', 'Space', 'E', '1 – 4', 'Esc']);
   await page.keyboard.press('Escape');
   await expect(page.locator('#menu .controls')).toContainText('カメラの距離');
 });

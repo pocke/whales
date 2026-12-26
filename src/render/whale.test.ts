@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { buildWhaleMesh } from '../whale/buildMesh';
 import { individualOf } from '../whale/individual';
 import type { LoadedMesh, WhaleMeshes } from '../whale/loadMesh';
+import { createWhale } from '../sim/flight';
 import { createLighting } from './material';
-import { createWhaleView, lodFor, type WhaleInstance } from './whale';
+import { createInstance, createWhaleView, lodFor, writePlayer, type WhaleInstance } from './whale';
 
 const whale: WhaleInstance = {
   individual: individualOf('humpback', 1),
@@ -168,5 +169,18 @@ describe('lodFor', () => {
     expect(lodFor(420, 10, 'far')).toBe('far');
     expect(lodFor(115, 10, 'near')).toBe('mid');
     expect(lodFor(95, 10, 'mid')).toBe('near');
+  });
+});
+
+describe('writePlayer', () => {
+  it('widens the beat of the kicking tail and tells the body how hard it kicks', () => {
+    const own = createInstance(individualOf('humpback', 1));
+    const state = createWhale();
+    const usual = writePlayer(own, state).swimStrength;
+    state.kick.amount = 0.8;
+    state.kick.brace = 0.5;
+    own.extra = [0.5, 0, 0, 0];
+    expect(writePlayer(own, state).swimStrength).toBeGreaterThan(usual * 1.2);
+    expect(own.extra).toEqual([0.5, 0, 0, 0.5]);
   });
 });

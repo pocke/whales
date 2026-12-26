@@ -64,8 +64,8 @@ export function createStartControl(storage: GetStorage, terrain: Terrain) {
 
 /** 泳いでいる途中で、別の場所へ移る */
 export function relocate(world: World, camera: CameraState, water: WaterStage, abilities: Abilities, start: Start) {
-  const { bodyLength, swimPhase } = world.whale;
-  Object.assign(world.whale, createWhale(), { bodyLength, swimPhase });
+  const { bodyLength, swimPhase, tempo } = world.whale;
+  Object.assign(world.whale, createWhale(), { bodyLength, swimPhase, tempo });
   placeAt(world, start);
   // 仕草や特技は始めた場所の座標を覚えていて、残すと前の場所へ引き戻される
   water.moves = createSeaMoves();

@@ -19,6 +19,7 @@ import { createStyleStage } from './render/styleStage';
 import { createTerrainSource } from './render/terrainSource';
 import { cameraScaleFor, createCamera, stepCamera } from './sim/camera';
 import { MAX_DT, MAX_SPEED } from './sim/flight';
+import { createKick, kickSurge } from './sim/kick';
 import { createDrawPace, frameTimes } from './sim/pace';
 import { createHerd, createSurroundings, observe, stepHerd } from './sim/herd';
 import { createQualityControl } from './settings/quality';
@@ -81,6 +82,7 @@ function requestStyle(next: StyleId) {
   if (next !== shownStyle) leaveSharedView();
   shownStyle = next;
   riftHint(stage.rift.phase);
+  ui.showPreparing(stage.rift.phase === 'preparing');
   saveStyle(storage, next);
   ui.showStyle(next);
 }
@@ -143,7 +145,14 @@ let warmed: Promise<unknown> = Promise.resolve();
 let needsRender = true;
 /** 選択画面でクジラの周りを回るカメラ。プレイ中のカメラは動かさずに残す */
 let preview = { camera, seconds: 0 };
+/** 泳いでいてメニューを開いた時刻。Esc の判定に使う */
 let menuOpened = 0;
+/** 続けて押した 2 回目とみなす間隔 (ミリ秒) */
+const DOUBLE_PRESS = 300;
+let screenShown = 0;
+let lastPress = { time: 0 };
+/** 外を押して前の画面に戻った押下 */
+let leftByOutside: typeof lastPress | null = null;
 let terrainReady = false;
 /** 固定せずに泳ぐことを選んでいる間は、クリックでポインタを固定しない */
 let playingUnlocked = false;
@@ -215,6 +224,7 @@ const dispatch = (event: ScreenEvent) => {
     pausedAt = null;
   }
   if (screen.name === 'menu' && previous === 'playing') menuOpened = performance.now();
+  if (screen.name !== previous) screenShown = performance.now();
   if (screen.name === 'select') {
     preview = { camera: createCamera(world.whale, camera.scale), seconds: 0 };
     preview.camera.lookYaw = -2.3;
@@ -289,7 +299,7 @@ canvas.addEventListener('pointerdown', (event) => {
 
 const ui = createUi({
   requestPlay,
-  closeMenu,
+  pressOutside,
   playUnlocked() {
     audio.unlock();
     playingUnlocked = true;
@@ -326,6 +336,7 @@ const ui = createUi({
     ui.showStartPlace(place);
     if (screen.name === 'title') starting.settle();
   },
+  switchStyle: requestStyle,
   chooseStyle(next) {
     requestStyle(next);
     requestPlay();
@@ -354,9 +365,33 @@ const input = createDesktopInput(canvas, {
 /** 固定を断られても、メニューに戻さずに泳ぐ */
 let closingMenu = false;
 
+// click の timeStamp は離した時刻なので、押した時刻を別に控える
+addEventListener('pointerdown', (event) => (lastPress = { time: event.timeStamp }), true);
+
+// 外を続けて 2 回押すと、2 回目は戻った先のボタンに当たる。キーで押したボタンは detail が 0
+addEventListener(
+  'click',
+  (event) => {
+    if (event.detail === 0 || !leftByOutside || lastPress === leftByOutside) return;
+    const between = lastPress.time - leftByOutside.time;
+    leftByOutside = null;
+    if (between >= DOUBLE_PRESS) return;
+    event.stopPropagation();
+    event.preventDefault();
+  },
+  true,
+);
+
+function pressOutside() {
+  if (!['select', 'settings', 'bed', 'menu'].includes(screen.name)) return;
+  // ボタンを続けて 2 回押すと、2 回目は開いた画面の外に当たる
+  if (lastPress.time - screenShown < DOUBLE_PRESS) return;
+  leftByOutside = lastPress;
+  if (screen.name === 'menu') closeMenu();
+  else dispatch('back');
+}
+
 function closeMenu() {
-  // ダブルタップの 2 回目は、開いたメニューの外に当たる
-  if (performance.now() - menuOpened < 300) return;
   if (playingUnlocked) return dispatch('back');
   requestPlay();
   closingMenu = true;
@@ -442,9 +477,9 @@ function start() {
     const { whale } = world;
     // 選択画面ではクジラと時計を止めたまま、泳ぐ動きと雨や波だけを進める
     const viewed = name === 'photo' ? photo.camera(whale, photoFloor) : name === 'select' ? preview.camera : camera;
-    const swimming = { ...whale, swimPhase: whale.swimPhase + preview.seconds * 1.2, roll: 0, yawRate: 0, speed: Math.min(whale.speed, MAX_SPEED), dash: 0 };
+    const swimming = { ...whale, swimPhase: whale.swimPhase + preview.seconds * 1.2, roll: 0, yawRate: 0, speed: Math.min(whale.speed, MAX_SPEED), dash: 0, kick: createKick() };
     // 選択画面と写真は、止めた画を落ち着いて見る
-    renderer.widen(name === 'select' || name === 'photo' ? 0 : dashWidening(whale.dash, reducedMotion.matches));
+    renderer.widen(name === 'select' || name === 'photo' ? 0 : dashWidening(whale.dash, reducedMotion.matches, kickSurge(whale, whale.tempo)));
     renderer.setFraming(name === 'photo' ? photo.framing() : ui.framing());
     const { view, pass } = rifts.update(name === 'select' ? { ...world, whale: swimming } : world, herd, renderer.aim(viewed));
     renderer.render(view, viewed, pass);
@@ -523,7 +558,7 @@ function start() {
         stepSkies(world, dt, seabed);
       }
       const freeLook = !rifts.busy && (played.lookingAround || cruise.holdsCamera);
-      const cameraInput = { freeLook, title: name !== 'playing' && name !== 'sleeping' && !rifts.busy };
+      const cameraInput = { freeLook, title: name !== 'playing' && name !== 'sleeping' && !rifts.busy, calm: reducedMotion.matches };
       stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);
@@ -544,10 +579,11 @@ function start() {
       // 雨や波は world.time の経過秒で動く
       world.time += dt;
       preview.camera.lookYaw = wrapAngle(preview.camera.lookYaw + dt * 0.35);
-      stepCamera(preview.camera, { ...world.whale, dash: 0 }, { freeLook: true, title: false }, dt, cameraFloor);
+      stepCamera(preview.camera, { ...world.whale, dash: 0, kick: createKick() }, { freeLook: true, title: false }, dt, cameraFloor);
       needsRender = true;
     }
     riftHint(rifts.rift.phase, screen.name !== 'photo' && screen.name !== 'select');
+    ui.showPreparing(rifts.rift.phase === 'preparing');
     terrainSource.stream(world, camera);
     if (!terrainReady && terrainSource.isReady()) {
       terrainReady = true;
@@ -563,6 +599,8 @@ function start() {
     const { x, y, z } = camera.position;
     audio.update({
       speed: whale.speed,
+      kick: kickSurge(whale, whale.tempo),
+      kickAmount: whale.kick.amount,
       altitude: whale.position.y - SEA_LEVEL,
       cloud: cloudDensityAt(world, whale.position),
       underwater: y < waveHeight(x + origin.x, z + origin.z, world.time),
@@ -610,6 +648,7 @@ const selector = createSelector<Individual>({
     camera.scale = preview.camera.scale = cameraScaleFor(SPECIES[individual.species].length);
     surroundings.player.length = individual.length;
     surroundings.player.species = individual.species;
+    world.whale.tempo = SPECIES[individual.species].swim.tempo;
     needsRender = true;
     document.body.dataset.whale = `${individual.species} ${individual.variant} ${individual.length.toFixed(1)}`;
     if (terrainReady) ui.ready();
