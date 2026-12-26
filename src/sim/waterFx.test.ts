@@ -1,3 +1,4 @@
+import { visibility } from './seaReaction';
 import { describe, expect, it } from 'vitest';
 import { NO_CONTROLS } from './flight';
 import { createGestures } from './gesture';
@@ -83,6 +84,52 @@ describe('the marks left on the sea', () => {
     const wake = marks(fx).filter((f) => !f.wave);
     expect(wake.length).toBeGreaterThan(3);
     expect(wake.length).toBeLessThan(fx.footprints.length);
+  });
+});
+
+describe('using the marks of the sea again', () => {
+  /** 2.8 秒ごとに別のクジラが水へ入り、各跡の見え方を毎ステップ追う。x はプレイヤー (原点) からの距離 */
+  function breaches(distances: number[]) {
+    const fx = createWaterFx();
+    const seen = new Map<string, number>();
+    let worst = 0;
+    const player: Body = { ...body(-50), id: -9, x: 0, speed: 0 };
+    const step = (others: Body[]) => {
+      stepWaterFx(fx, [player, ...others], 0.1);
+      const now = new Map(fx.footprints.filter((f) => f.wave && f.start >= 0).map((f) => [`${f.x}:${f.start}`, visibility(f, fx.time)]));
+      for (const [key, last] of seen) if (!now.has(key)) worst = Math.max(worst, last);
+      seen.clear();
+      for (const [key, value] of now) seen.set(key, value);
+    };
+    distances.forEach((x, id) => {
+      step([{ ...body(1, -10), id, x }]);
+      step([{ ...body(-1, -10), id, x }]);
+      for (let i = 0; i < 26; i++) step([]);
+    });
+    return { fx, worst };
+  }
+
+  it('fades a mark out before its slot is used again', () => {
+    expect(breaches(Array.from({ length: 14 }, (_, i) => 20 + i)).worst).toBeLessThan(0.1);
+  });
+
+  it('gives up the thinnest mark first', () => {
+    const { fx } = breaches([10, 20, 30, 40, 50, 60]);
+    const left = fx.footprints.filter((f) => f.wave && f.start >= 0).map((f) => f.x);
+    expect(left).not.toContain(10);
+    expect(left).toContain(20);
+  });
+
+  it('does not let a far splash take the place of a mark which still shows near the player', () => {
+    const fx = createWaterFx();
+    const player: Body = { ...body(-50), id: -9, x: 0, speed: 0 };
+    const enter = (id: number, x: number) => {
+      stepWaterFx(fx, [player, { ...body(1, -10), id, x }], 0.05);
+      stepWaterFx(fx, [player, { ...body(-1, -10), id, x }], 0.05);
+    };
+    for (let id = 0; id < 6; id++) enter(id, 20 + id);
+    enter(6, 500);
+    expect(fx.footprints.filter((f) => f.wave && f.start >= 0 && f.x < 100)).toHaveLength(6);
   });
 });
 

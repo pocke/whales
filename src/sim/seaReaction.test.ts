@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { FOOTPRINT_LIFE, seaFoam, seaHeight, type Footprint } from './seaReaction';
+import { FOOTPRINT_LIFE, foamAmount, seaHeight, type Footprint } from './seaReaction';
 
-const print = (over: Partial<Footprint> = {}): Footprint => ({ x: 10, z: -4, yaw: 0, radius: 6, strength: 0.8, start: 0, wave: true, ...over });
+const print = (over: Partial<Footprint> = {}): Footprint => ({ x: 10, z: -4, yaw: 0, radius: 6, strength: 0.8, start: 0, wave: true, retired: Infinity, ...over });
 const at = (f: Footprint, distance: number, age: number) => seaHeight(f, f.x, f.z + distance, age);
 /** 中心からの向きに沿って、いちばん高い所までの距離 */
 const crest = (f: Footprint, age: number) =>
@@ -31,35 +31,22 @@ describe('seaHeight', () => {
   });
 });
 
-describe('seaFoam', () => {
-  const foam = (age: number, distance = 0) => seaFoam(print(), 10, -4 + distance, age);
+describe('foamAmount', () => {
+  const amount = (age: number, over: Partial<Footprint> = {}) => foamAmount(print(over), age);
 
   it('leaves foam which stays for tens of seconds and thins out', () => {
-    expect(foam(1)).toBeGreaterThan(0.7);
-    expect(foam(12)).toBeGreaterThan(0.2);
-    expect(foam(12)).toBeLessThan(foam(4));
-    expect(foam(FOOTPRINT_LIFE)).toBeLessThan(0.01);
+    expect(amount(1)).toBeGreaterThan(0.7);
+    expect(amount(12)).toBeGreaterThan(0.2);
+    expect(amount(12)).toBeLessThan(amount(4));
+    expect(amount(FOOTPRINT_LIFE)).toBe(0);
   });
 
-  it('spreads over time', () => {
-    expect(foam(10, 9)).toBeGreaterThan(foam(0.3, 9) + 0.1);
+  it('wells up instead of appearing at once', () => {
+    expect(amount(0)).toBe(0);
+    expect(amount(0.07)).toBeLessThan(amount(0.3));
   });
 
-  it('is stretched along the body', () => {
-    const f = print();
-    expect(seaFoam(f, f.x + 8, f.z, 3)).toBeGreaterThan(seaFoam(f, f.x, f.z + 8, 3));
-  });
-});
-
-describe('the foam which a swimming body drags along', () => {
-  const drag = print({ wave: false, radius: 2.2, strength: 0.4 });
-
-  it('is a long streak, so that the marks of a wake run into one another', () => {
-    expect(seaFoam(drag, drag.x + 5, drag.z, 1)).toBeGreaterThan(0.2);
-    expect(seaFoam(drag, drag.x, drag.z + 5, 1)).toBeLessThan(0.05);
-  });
-
-  it('is gone long before the foam of a splash', () => {
-    expect(seaFoam(drag, drag.x, drag.z, 10)).toBeLessThan(0.1);
+  it('is gone much sooner behind a swimming body', () => {
+    expect(amount(10, { wave: false, strength: 0.4 })).toBeLessThan(0.1);
   });
 });

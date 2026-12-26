@@ -1,5 +1,5 @@
 import { clamp } from './math';
-import { FOOTPRINT_LIFE, type Footprint } from './seaReaction';
+import { FOOTPRINT_LIFE, RETIRE_SECONDS, visibility, type Footprint } from './seaReaction';
 import { splashShape } from './spray';
 
 /** 水面を横切ったかを調べるクジラ。位置はワールド座標 */
@@ -67,6 +67,10 @@ const SPLASH_MARKS = 6;
 const WAKE_MARKS = 10;
 /** 引き波の跡を置く間隔。体長との比 */
 const WAKE_SPACING = 0.6;
+/** プレイヤーからこれより遠い跡は、画面でほとんど見えないので置かない */
+const MARK_RANGE = 800;
+/** これより濃く残る跡は、遠くの新しい跡には譲らない */
+const MARK_KEEP = 0.3;
 /** これより遅い体は泡を引かない (m/s) */
 const WAKE_SPEED = 4;
 /** 水面をかすめている間に繰り返さないための間隔 */
@@ -137,8 +141,8 @@ export interface WaterFx {
   next: number;
   /** 前の SPLASH_MARKS 個は着水と飛び出し、残りは引き波 */
   footprints: Footprint[];
-  nextMark: number;
-  nextWake: number;
+  /** 跡の遠さを測る場所。stepWaterFx に渡す最初の体 (プレイヤー) */
+  viewer: { x: number; z: number };
 }
 
 export const createWaterFx = (): WaterFx => ({
@@ -158,9 +162,8 @@ export const createWaterFx = (): WaterFx => ({
   time: 0,
   tracks: new Map(),
   next: 0,
-  footprints: Array.from({ length: SPLASH_MARKS + WAKE_MARKS }, () => ({ x: 0, z: 0, yaw: 0, radius: 0, strength: 0, start: -1, wave: false })),
-  nextMark: 0,
-  nextWake: 0,
+  footprints: Array.from({ length: SPLASH_MARKS + WAKE_MARKS }, () => ({ x: 0, z: 0, yaw: 0, radius: 0, strength: 0, start: -1, wave: false, retired: Infinity })),
+  viewer: { x: 0, z: 0 },
 });
 
 function emit(fx: WaterFx, kind: SplashKind, body: Pick<Body, 'x' | 'z' | 'length' | 'yaw'>, y: number, strength: number) {
@@ -169,14 +172,33 @@ function emit(fx: WaterFx, kind: SplashKind, body: Pick<Body, 'x' | 'z' | 'lengt
   fx.next++;
   if (kind === 'drip') return;
   const { radius } = splashShape(slot);
-  Object.assign(fx.footprints[fx.nextMark++ % SPLASH_MARKS]!, { x: body.x, z: body.z, yaw: body.yaw, radius, strength, start: fx.time, wave: true });
+  mark(fx, 0, SPLASH_MARKS, { x: body.x, z: body.z, yaw: body.yaw, radius, strength, start: fx.time, wave: true });
+}
+
+/** from 番目から count 個の枠へ跡を置き、次の跡のために 1 枠を薄くし始める */
+function mark(fx: WaterFx, from: number, count: number, print: Omit<Footprint, 'retired'>) {
+  const far = (f: { x: number; z: number }) => Math.hypot(f.x - fx.viewer.x, f.z - fx.viewer.z);
+  if (far(print) > MARK_RANGE) return;
+  const slots = fx.footprints.slice(from, from + count);
+  let slot = slots.find((f) => f.start < 0);
+  if (!slot) {
+    slot = slots.reduce((a, b) => (b.retired < a.retired ? b : a));
+    if (visibility(slot, fx.time) > MARK_KEEP && far(print) > far(slot)) return;
+  }
+  Object.assign(slot, print, { retired: Infinity });
+  if (slots.some((f) => f.start < 0 || f.retired !== Infinity)) return;
+  const thinner = (a: Footprint, b: Footprint) => {
+    const difference = visibility(a, fx.time) - visibility(b, fx.time);
+    return Math.abs(difference) > 0.05 ? difference < 0 : far(a) > far(b);
+  };
+  slots.filter((f) => f !== slot).reduce((a, b) => (thinner(b, a) ? b : a)).retired = fx.time;
 }
 
 function wake(fx: WaterFx, track: Track, body: Body, crossing: Crossing) {
   if (body.speed < WAKE_SPEED || Math.hypot(crossing.x - track.wakeX, crossing.z - track.wakeZ) < body.length * WAKE_SPACING) return;
   track.wakeX = crossing.x;
   track.wakeZ = crossing.z;
-  Object.assign(fx.footprints[SPLASH_MARKS + (fx.nextWake++ % WAKE_MARKS)]!, {
+  mark(fx, SPLASH_MARKS, WAKE_MARKS, {
     x: crossing.x,
     z: crossing.z,
     yaw: crossing.yaw,
@@ -197,7 +219,10 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
   const events: SplashEvent[] = [];
   fx.collars.length = 0;
   fx.wet.length = 0;
+  let first = true;
   for (const body of bodies) {
+    if (first) fx.viewer = { x: body.x, z: body.z };
+    first = false;
     const crossing = surfaceCrossing(body);
     if (crossing) fx.collars.push(crossing);
     let track = fx.tracks.get(body.id);
@@ -230,6 +255,8 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
   }
   for (const [id, track] of fx.tracks) if (track.seen !== fx.time) fx.tracks.delete(id);
   for (const splash of fx.splashes) if (splash.start >= 0 && fx.time - splash.start > SPLASH_LIFE) splash.start = -1;
-  for (const mark of fx.footprints) if (mark.start >= 0 && fx.time - mark.start > FOOTPRINT_LIFE) mark.start = -1;
+  for (const f of fx.footprints) {
+    if (f.start >= 0 && (fx.time - f.start > FOOTPRINT_LIFE || fx.time - f.retired >= RETIRE_SECONDS)) f.start = -1;
+  }
   return events;
 }

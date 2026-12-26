@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FOOTPRINT_LIFE, SPLASH_FOAM_SECONDS, STRETCH, WAKE_FOAM_SECONDS, WAKE_STRETCH } from '../sim/seaReaction';
+import { FOAM_FADE, FOAM_RISE, FOOTPRINT_LIFE, retireOpacity, SPLASH_FOAM_SECONDS, STRETCH, WAKE_FOAM_SECONDS, WAKE_STRETCH } from '../sim/seaReaction';
 import type { WaterFx } from '../sim/waterFx';
 import { sprayTexture } from './sprayTexture';
 import type { StyleId } from './style';
@@ -11,6 +11,7 @@ export const SEA_SPOTS = 16;
 export const createSeaSplash = (style: StyleId) => ({
   splashAt: { value: Array.from({ length: SEA_SPOTS }, () => new THREE.Vector4()) },
   splashForm: { value: Array.from({ length: SEA_SPOTS }, () => new THREE.Vector4()) },
+  splashFade: { value: new Array<number>(SEA_SPOTS).fill(0) },
   splashCount: { value: 0 },
   sprayNoise: { value: style === 'realistic' ? sprayTexture() : null },
 });
@@ -21,6 +22,7 @@ export function writeSeaSplash(uniforms: ReturnType<typeof createSeaSplash>, fx:
     if (mark.start < 0 || count >= SEA_SPOTS) continue;
     uniforms.splashAt.value[count]!.set(mark.x - origin.x, mark.z - origin.z, mark.yaw, fx.time - mark.start);
     uniforms.splashForm.value[count]!.set(mark.radius, mark.strength, mark.wave ? 1 : 0, slot);
+    uniforms.splashFade.value[count] = retireOpacity(mark, fx.time);
     count++;
   }
   uniforms.splashCount.value = count;
@@ -35,6 +37,8 @@ export const SEA_SPLASH_PARS = /* glsl */ `
 uniform vec4 splashAt[${SEA_SPOTS}];
 /** x: 根元の半径, y: 強さ, z: 波を立てるなら 1, w: 枠の番号 (詰めた配列の添字は跡の出入りでずれる) */
 uniform vec4 splashForm[${SEA_SPOTS}];
+/** 枠を空けるために消している跡は 1 より小さい */
+uniform float splashFade[${SEA_SPOTS}];
 uniform int splashCount;
 uniform sampler2D sprayNoise;
 
@@ -69,10 +73,10 @@ void splashSea(vec2 xz, float footprint, out vec2 slope, out float foam, out flo
       float dh = (splashHeight(r + e, R, strength, age) - splashHeight(r, R, strength, age)) / e;
       // 波の輪が定規で描いたようにそろわないように、場所ごとに強さを変える
       float uneven = .25 + 1.5 * textureLod(sprayNoise, d / 23. + seed, 2.).r;
-      slope += (ahead * q.x / stretch + side * q.y) / max(r, 1e-3) * dh * uneven;
+      slope += splashFade[i] * (ahead * q.x / stretch + side * q.y) / max(r, 1e-3) * dh * uneven;
     }
     float reach = R * (1. + 1.1 * (1. - exp(-age / 5.)));
-    float amount = (.5 + .5 * strength) * exp(-age / (waves ? ${f(SPLASH_FOAM_SECONDS)} : ${f(WAKE_FOAM_SECONDS)})) * smoothstep(0., .15, age) * smoothstep(0., 10., ${f(FOOTPRINT_LIFE)} - age);
+    float amount = (.5 + .5 * strength) * exp(-age / (waves ? ${f(SPLASH_FOAM_SECONDS)} : ${f(WAKE_FOAM_SECONDS)})) * smoothstep(0., ${f(FOAM_RISE)}, age) * smoothstep(0., ${f(FOAM_FADE)}, ${f(FOOTPRINT_LIFE)} - age) * splashFade[i];
     if (amount <= 0. || r > reach * 1.5) continue;
     // 泡は外へ押し流され、時間とともに大きな塊から消えて筋と網目が残る
     // 模様は跡の中心から読む。世界の座標で読むと、原点が移るときに飛ぶ

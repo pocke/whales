@@ -13,9 +13,15 @@ export interface Footprint {
   start: number;
   /** 波を立てるか。体が水面を引きずった跡は泡だけ */
   wave: boolean;
+  /** 枠を空けるために薄くし始めた時刻。薄くしていなければ Infinity */
+  retired: number;
 }
 
 export const FOOTPRINT_LIFE = 34;
+/** 泡が湧き上がる秒数と、寿命の終わりに消える秒数 */
+export const FOAM_RISE = 0.15;
+export const FOAM_FADE = 10;
+export const RETIRE_SECONDS = 1;
 /** 体の向きに沿った長さと、横の幅の比 */
 export const STRETCH = 1.4;
 /** 体が引きずった泡は細長い筋になる。並んだ跡がつながる長さにする */
@@ -24,7 +30,7 @@ export const WAKE_STRETCH = 3.2;
 export const SPLASH_FOAM_SECONDS = 24;
 export const WAKE_FOAM_SECONDS = 4;
 
-const fade = (age: number) => smoothstep(clamp((FOOTPRINT_LIFE - age) / 10, 0, 1));
+const fade = (age: number) => smoothstep(clamp((FOOTPRINT_LIFE - age) / FOAM_FADE, 0, 1));
 const bump = (x: number) => Math.exp(-x * x);
 
 /** 中心からの、体の向きに縮めた距離 */
@@ -33,7 +39,7 @@ function distance(f: Footprint, x: number, z: number) {
   const dz = z - f.z;
   const c = Math.cos(f.yaw);
   const s = Math.sin(f.yaw);
-  return Math.hypot((dx * c + dz * s) / (f.wave ? STRETCH : WAKE_STRETCH), dz * c - dx * s);
+  return Math.hypot((dx * c + dz * s) / STRETCH, dz * c - dx * s);
 }
 
 /** 海面の高さの変化 (m)。GPU の式は render/seaSplash.ts */
@@ -55,13 +61,14 @@ export function seaHeight(f: Footprint, x: number, z: number, age: number) {
   return (crater + mound + ring) * fade(age);
 }
 
-/** 泡の濃さ (0〜1)。模様は描画で掛ける */
-export function seaFoam(f: Footprint, x: number, z: number, age: number) {
-  if (age < 0) return 0;
-  const R = f.radius;
-  const r = distance(f, x, z);
-  const reach = R * (1 + 1.1 * (1 - Math.exp(-age / 5)));
-  const patch = 1 - smoothstep(clamp((r / reach - 0.5) / 0.5, 0, 1));
-  const density = (0.5 + 0.5 * f.strength) * Math.exp(-age / (f.wave ? SPLASH_FOAM_SECONDS : WAKE_FOAM_SECONDS));
-  return clamp(1.25 * patch * density * smoothstep(clamp(age / 0.15, 0, 1)) * fade(age), 0, 1);
-}
+const foamBase = (f: Footprint, age: number) =>
+  (0.5 + 0.5 * f.strength) * Math.exp(-age / (f.wave ? SPLASH_FOAM_SECONDS : WAKE_FOAM_SECONDS)) * fade(age);
+
+/** 模様と縁を掛ける前の泡の量。GPU の式は render/seaSplash.ts */
+export const foamAmount = (f: Footprint, age: number) => (age < 0 ? 0 : foamBase(f, age) * smoothstep(clamp(age / FOAM_RISE, 0, 1)));
+
+/** 枠を空けるために消している跡の、残りの濃さ */
+export const retireOpacity = (f: Footprint, time: number) => clamp(1 - (time - f.retired) / RETIRE_SECONDS, 0, 1);
+
+/** どの枠を空けるかを選ぶための目立ち具合。湧き上がる途中も濃いものとして数える */
+export const visibility = (f: Footprint, time: number) => foamBase(f, time - f.start) * retireOpacity(f, time);
