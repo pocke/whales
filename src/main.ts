@@ -11,7 +11,7 @@ import { watchInputMode } from './input/mode';
 import { createTouchInput, mergeInputs } from './input/touch';
 import { cloudBaker } from './render/cloudBaker';
 import { createPictureBook } from './render/pictureBook';
-import { callOut, createChorus, hush, passSong, stepChorus } from './sim/chorus';
+import { callOut, createChorus, hush, muteChorus, passSong, stepChorus } from './sim/chorus';
 import { createRenderer } from './render/renderer';
 import { STYLES, type StyleId } from './render/style';
 import { createStyleStage } from './render/styleStage';
@@ -211,6 +211,7 @@ settings.subscribe((values) => {
   chooseWeather(world.weather, values.weather);
   audio.setVolumes(values);
   audio.setMuted(values.muted);
+  muteChorus(chorus, values.muted);
 });
 bindTimeSpeed(settings, world.clock, options.speed);
 

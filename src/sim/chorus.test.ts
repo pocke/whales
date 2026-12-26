@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { whaleCall } from '../audio/calls';
 import type { SpeciesId } from '../whale/species';
-import { callOut, passSong, createChorus, PLAYER_CALL_INTERVAL, singOut, SONG_REST, stepChorus, VOICES, type Chorus, type Sound } from './chorus';
+import { callOut, muteChorus, passSong, createChorus, PLAYER_CALL_INTERVAL, singOut, SONG_REST, stepChorus, VOICES, type Chorus, type Sound } from './chorus';
 import { createHerd, createSurroundings, stepHerd, type Herd, type Surroundings } from './herd';
 
 const DT = 1 / 20;
@@ -237,6 +237,23 @@ describe('calling', () => {
     singOut(chorus, herd, around, 7);
     passSong(chorus, whaleCall('humpback', 'song', 7, 0).duration);
     expect(callOut(chorus, herd, around, 7)).toBe(true);
+  });
+
+  it('does not keep the player from calling over a song which the sound being off silences', () => {
+    const { herd, around, chorus } = scene('humpback', 'humpback', 5000);
+    singOut(chorus, herd, around, 7);
+    herd.time += 3;
+    muteChorus(chorus, true);
+    expect(callOut(chorus, herd, around, 7)).toBe(true);
+    herd.time += 60;
+    expect(singOut(chorus, herd, around, 7)).toBe(true);
+    herd.time += 3;
+    expect(callOut(chorus, herd, around, 7)).toBe(true);
+    muteChorus(chorus, false);
+    herd.time += 60;
+    singOut(chorus, herd, around, 7);
+    herd.time += 3;
+    expect(callOut(chorus, herd, around, 7)).toBe(false);
   });
 
   it('has no song from the other species', () => {
