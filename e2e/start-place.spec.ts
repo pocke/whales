@@ -47,6 +47,45 @@ test('タイトルで場所を切り替えると、すぐに移る', async ({ pa
   await expect.poll(() => altitude(page)).toBeGreaterThan(100);
 });
 
+test('潜ってからタイトルへ戻ると「海の中」が選ばれていて、「空」を押すと空へ移る', async ({ page }) => {
+  await page.addInitScript(() => Object.assign(Element.prototype, { requestPointerLock: undefined }));
+  await page.goto('./?debug');
+  await page.locator('#start').click();
+  await expect(body(page)).toHaveAttribute('data-screen', 'playing');
+  await page.evaluate(() => ((window as unknown as { whales: Whales }).whales.world.whale.position.y = -14));
+  await page.locator('#open-menu').click();
+  await page.locator('#to-title').click();
+  const sky = page.locator('#title [data-start-place="sky"]');
+  await expect(sky).toHaveAttribute('aria-pressed', 'false');
+  await sky.click();
+  await expect.poll(() => altitude(page)).toBeGreaterThan(100);
+});
+
+test('タイトルの後ろで海へ潜っていても、選択中の「空」を押すと空へ移る', async ({ page }) => {
+  await page.goto('./?debug');
+  await expect(body(page)).toHaveAttribute('data-terrain', /chunks/);
+  await page.evaluate(() => ((window as unknown as { whales: Whales }).whales.world.whale.position.y = -14));
+  await page.locator('#title [data-start-place="sky"]').click();
+  await expect.poll(() => altitude(page), { timeout: 5000 }).toBeGreaterThan(100);
+});
+
+test('共有リンクの場所を示し、変えるとリンクの景色から離れる', async ({ page }) => {
+  await page.goto('./?debug&s=1.5.-6000.-14.-6000.0.720.0.orca.7');
+  await expect(body(page)).toHaveAttribute('data-terrain', /chunks/);
+  const sky = page.locator('#title [data-start-place="sky"]');
+  await expect(sky).toHaveAttribute('aria-pressed', 'false');
+  await sky.click();
+  await expect.poll(() => altitude(page)).toBeGreaterThan(100);
+  expect(new URL(page.url()).searchParams.has('s')).toBe(false);
+});
+
+test('320x568 でも、スクロールせずにタイトルのボタンが押せる', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('whales.language', 'en'));
+  await page.goto('./?debug');
+  await expect(body(page)).toHaveAttribute('data-terrain', /chunks/);
+  for (const button of await page.locator('#title button').all()) await expect(button).toBeInViewport({ ratio: 1 });
+});
+
 for (const { width, height } of [
   { width: 360, height: 640 },
   { width: 667, height: 375 },

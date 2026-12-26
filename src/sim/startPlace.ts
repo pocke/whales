@@ -44,6 +44,10 @@ export function createStartControl(storage: GetStorage, terrain: Terrain) {
         storage().setItem(KEY, place);
       } catch {}
     },
+    /** 泳いで着いた場所を、選んでいる場所として示す。次に開いたときの場所は変えない */
+    visit(current: StartPlace) {
+      if (!pending) place = arrived = current;
+    },
     /** 選んだ場所へ移ると決める。移るのは次の take */
     settle() {
       pending = place !== arrived;

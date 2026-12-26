@@ -94,6 +94,7 @@ test('moves to another world and stays there', async ({ page }) => {
   await page.keyboard.press('Escape');
   const button = page.locator('#menu-new-world');
   const status = page.locator('#share-status');
+  await button.scrollIntoViewIfNeeded();
   const place = await button.boundingBox();
   // ダブルクリックの 2 回目は、確認の答えにしない
   await button.dblclick();

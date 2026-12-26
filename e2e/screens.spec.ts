@@ -118,6 +118,7 @@ test('closes the menu by pressing outside of its panel', async ({ page }) => {
   await shown(page, 'playing');
   await page.keyboard.press('Escape');
   await shown(page, 'menu');
+  await page.waitForTimeout(400);
 
   await page.locator('#menu-heading').click();
   await shown(page, 'menu');
@@ -131,6 +132,31 @@ test('closes the menu by pressing outside of its panel', async ({ page }) => {
 
   await page.mouse.click(8, 8);
   await shown(page, 'playing');
+});
+
+test('closes the menu from outside even when the browser refuses the pointer lock', async ({ page }) => {
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await page.keyboard.press('Escape');
+  await shown(page, 'menu');
+  await page.evaluate(() => {
+    Element.prototype.requestPointerLock = () => Promise.reject(new DOMException('denied', 'NotAllowedError'));
+  });
+  await page.waitForTimeout(400);
+  await page.mouse.click(8, 8);
+  await shown(page, 'playing');
+});
+
+test('keeps the menu open when its button is pressed twice', async ({ page }) => {
+  await page.addInitScript(() => Object.assign(Element.prototype, { requestPointerLock: undefined }));
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  const button = (await page.locator('#open-menu').boundingBox())!;
+  await page.mouse.dblclick(button.x + button.width / 2, button.y + button.height / 2);
+  await page.waitForTimeout(500);
+  await shown(page, 'menu');
 });
 
 test('goes through every screen with the keyboard alone', async ({ page }) => {

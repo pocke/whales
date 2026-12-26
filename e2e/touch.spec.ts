@@ -118,6 +118,7 @@ for (const [name, viewport] of [
 
       await page.locator('#open-menu').tap();
       await expect(page.getByRole('dialog')).toBeVisible();
+      await page.waitForTimeout(400);
       await page.touchscreen.tap(8, 8);
       await expect(page.locator('body')).toHaveAttribute('data-screen', 'playing');
     });

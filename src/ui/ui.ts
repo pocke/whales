@@ -57,6 +57,7 @@ const HELP_SECONDS = 7;
 
 export interface UiActions {
   requestPlay(): void;
+  closeMenu(): void;
   playUnlocked(): void;
   openMenu(): void;
   call(): void;
@@ -144,7 +145,7 @@ export function createUi(actions: UiActions) {
   let pressedOutside = false;
   menu.addEventListener('pointerdown', (event) => (pressedOutside = event.target === menu));
   menu.addEventListener('click', (event) => {
-    if (event.target === menu && pressedOutside) actions.requestPlay();
+    if (event.target === menu && pressedOutside) actions.closeMenu();
   });
   unlockedButton.addEventListener('click', actions.playUnlocked);
   element('to-title').addEventListener('click', actions.toTitle);

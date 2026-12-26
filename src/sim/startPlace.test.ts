@@ -187,6 +187,26 @@ describe('選んだ場所', () => {
     control.settle();
     expect(control.take(false)).toBeNull();
   });
+
+  it('泳いで着いた場所からは、もう一方を選ぶだけで移る。覚えた場所は変えない', () => {
+    const storage = storageWith();
+    const control = createStartControl(storage, terrain);
+    control.visit('sea');
+    expect(control.place).toBe('sea');
+    expect(createStartControl(storage, terrain).place).toBe('sky');
+    control.choose('sky');
+    control.settle();
+    expect(control.take(false)).toEqual(findStart(terrain));
+  });
+
+  it('移るのを待っている間は、今いる場所で上書きしない', () => {
+    const control = createStartControl(storageWith(), terrain);
+    control.choose('sea');
+    control.settle();
+    control.visit('sky');
+    expect(control.place).toBe('sea');
+    expect(control.take(false)).toEqual(findSeaStart(terrain));
+  });
 });
 
 describe('場所を移る', () => {
