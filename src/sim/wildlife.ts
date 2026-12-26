@@ -20,7 +20,7 @@ export const BIRDS = 7;
 const FLOCKS = 2;
 /** プレイヤーの速度をならす時定数 (秒) */
 const DRIFT_TAU = 4;
-/** 向きが TURN_RATE (rad/s) より速く、同じ側へ CIRCLE 秒より長く変わり続けたら旋回中とみなす */
+/** 向きが TURN_RATE (rad/s) より速く、CIRCLE 秒より長く変わり続けたら旋回中とみなす */
 const TURN_RATE = 0.03;
 const CIRCLE = 12;
 /** 定位置へ寄る速さの上限。群れの速さ以上にすると後ろ向きに飛ぶ */

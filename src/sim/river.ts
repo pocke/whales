@@ -281,7 +281,7 @@ const SAMPLES = 12;
 export const WAKE_POINTS = SAMPLES + 2;
 const INTERVAL = 0.4;
 const FADE = SAMPLES * INTERVAL - INTERVAL;
-/** この秒数だけ先の場所から、魚はよけ始める */
+/** 頭からこの秒数だけ先の場所から、魚はよけ始める */
 const LEAD = 0.9;
 
 export function followWake(wake: Wake[], player: Vec3, jumped: boolean, dt: number) {
@@ -302,8 +302,21 @@ export interface WakePoint {
 }
 
 /** 魚がよける折れ線。これから通る場所、今いる場所、通ってきた場所の順で、いつも同じ数 */
-export function riverWake({ wake, last, velocity }: { wake: readonly Wake[]; last: Vec3; velocity: Vec3 }): WakePoint[] {
-  const ahead = { x: last.x + velocity.x * LEAD, y: last.y + velocity.y * LEAD, z: last.z + velocity.z * LEAD, strength: 0 };
+export function riverWake({
+  wake,
+  last,
+  velocity,
+  length,
+}: {
+  wake: readonly Wake[];
+  last: Vec3;
+  velocity: Vec3;
+  length: number;
+}): WakePoint[] {
+  const speed = Math.hypot(velocity.x, velocity.y, velocity.z);
+  // 遅いほど頭の先から体の中心へ寄せる。止まる時に向きが決まらず、点が跳ぶため
+  const lead = LEAD + length / 2 / Math.max(speed, 6);
+  const ahead = { x: last.x + velocity.x * lead, y: last.y + velocity.y * lead, z: last.z + velocity.z * lead, strength: 0 };
   const behind = Array.from({ length: SAMPLES }, (_, i) => {
     const p = wake[i] ?? wake[wake.length - 1] ?? { ...last, age: FADE };
     return { x: p.x, y: p.y, z: p.z, strength: wake[i] ? 1 - smoothstep(p.age / FADE) : 0 };

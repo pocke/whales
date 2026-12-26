@@ -225,6 +225,18 @@ describe('a river of fish', () => {
     expect(gaps[3]).toBeLessThan(240);
   });
 
+  it('does not take a slow change of heading for circling', () => {
+    const wildlife = createWildlife(1);
+    const player = whale();
+    for (let t = 0; t < 40; t += DT) {
+      player.yaw += t > 20 && t < 30 ? 0.1 * DT : 0;
+      player.x += Math.cos(player.yaw) * 14 * DT;
+      player.z += Math.sin(player.yaw) * 14 * DT;
+      moveWildlife(wildlife, player, [], flat, DT);
+      if (t > 10) expect(Math.hypot(wildlife.heading.x, wildlife.heading.z)).toBeGreaterThan(5);
+    }
+  });
+
   it('flows past on a different heading from time to time', () => {
     const angles: number[] = [];
     for (const seed of [1, 2, 3, 4, 5, 6]) {
@@ -313,6 +325,14 @@ describe('the wake of the whale', () => {
     expect([...strengths].sort((a, b) => b - a)).toEqual(strengths);
     expect(strengths.at(-1)).toBe(0);
     expect(behind.at(-1)!.x).toBeLessThan(player.x - 40);
+  });
+
+  it('parts the fish in front of the head, even of a big and slow whale', () => {
+    const wildlife = createWildlife(1);
+    const player = { ...whale(), length: 26 };
+    cruise(wildlife, player, 6, 6);
+    const [ahead] = riverWake(wildlife);
+    expect(ahead.x).toBeGreaterThan(player.x + 26 / 2 + 5);
   });
 
   it('moves and fades little by little even in a dash', () => {
