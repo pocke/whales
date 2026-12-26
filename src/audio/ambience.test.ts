@@ -1,10 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { ambienceLevels } from './ambience';
+import { ambienceLevels, ambienceTimeConstant } from './ambience';
 
 const state = { speed: 14, altitude: 120, cloud: 0, underwater: false, hour: 12 };
 const levels = (change: Partial<typeof state>) => ambienceLevels({ ...state, ...change });
 
+describe('ambienceTimeConstant', () => {
+  it('follows each push of the tail only for the sounds the kick changes, and only while kicking', () => {
+    for (const name of ['windGain', 'hissGain', 'deepGain'] as const) {
+      expect(ambienceTimeConstant(name, 0.9)).toBeLessThan(0.1);
+    }
+    expect(ambienceTimeConstant('seaGain', 0.9)).toBe(0.6);
+    // kick.amount は指数で減るので、抜けた後も 0 にはならない
+    expect(ambienceTimeConstant('windGain', 1e-16)).toBe(0.6);
+    expect(ambienceTimeConstant('windGain', undefined)).toBe(0.6);
+  });
+});
+
 describe('ambienceLevels', () => {
+  it('swells the wind while the tail kicks, and the rumble under water', () => {
+    const kicked = ambienceLevels({ ...state, kick: 1 });
+    expect(kicked.windGain).toBeGreaterThan(levels({}).windGain);
+    expect(kicked.hissGain).toBeGreaterThan(levels({}).hissGain);
+    expect(ambienceLevels({ ...state, underwater: true, kick: 1 }).deepGain).toBeGreaterThan(levels({ underwater: true }).deepGain);
+  });
+
   it('blows harder and brighter when faster or higher', () => {
     expect(levels({ speed: 28 }).windGain).toBeGreaterThan(levels({ speed: 6 }).windGain);
     expect(levels({ speed: 28 }).windFrequency).toBeGreaterThan(levels({ speed: 6 }).windFrequency);
