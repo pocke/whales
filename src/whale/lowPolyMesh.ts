@@ -14,7 +14,7 @@ interface Design {
   /** 胴の面の色。s は面の前後の位置、band は上からの帯 */
   body(s: number, band: number, index: number, half: number): number;
   /** ひれの面の色。under は下の面 */
-  fin?(kind: Blade['kind'], under: boolean, n: number): number;
+  fin?(kind: Blade['kind'], under: boolean): number;
   /** ひれの輪を置く、翼幅方向の位置 */
   spans?: Partial<Record<Blade['kind'], number[]>>;
 }
@@ -186,10 +186,7 @@ function blade(out: Out, shape: Shape, design: Design, part: Blade, side: 1 | -1
     const [centre, , , lift] = frame.at(n, thinnest);
     return sided(frame.point(n + beyond / frame.length, centre, lift));
   };
-  const faces = tube(rings, tip(0, -thinnest), tip(1, thinnest), (segment, edge) => {
-    const n = spans[Math.max(0, Math.min(spans.length - 1, segment))]!;
-    return design.fin?.(part.kind, edge >= 2, n) ?? back;
-  });
+  const faces = tube(rings, tip(0, -thinnest), tip(1, thinnest), (_, edge) => design.fin?.(part.kind, edge >= 2) ?? back);
   emit(out, faces, WEIGHT[part.kind]);
 }
 

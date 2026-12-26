@@ -237,6 +237,8 @@ void main() {
   int part = int(vPaint.x + .5);
   vec3 color = part == 1 ? bellyColor : part == 2 ? midColor : part == 3 ? scarColor : part == 4 ? mix(vec3(.004), backColor, vExtra.z) : backColor;
   color *= .9 + .2 * vPaint.y;
+  // 子どもは淡い色にする
+  color = mix(color, midColor, step(vTraits.w, -.5) * .4);
   // 月夜は陸に沈まないように、体を明るくする
   color = mix(color, color * 2.2 + .03, smoothstep(1.5, 2.5, sunColor.b / max(sunColor.r, 1e-4)));
 #else

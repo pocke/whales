@@ -10,7 +10,7 @@ const mix = (a: Rgb, b: Rgb, t: number): Rgb => [
   a[2] + (b[2] - a[2]) * t,
 ];
 
-/** 明るさの移り変わりはそのままに、光と影の色味だけを強いパレットに差し替える */
+/** 日と月の光は強さを保ったまま色味を差し替え、影の側は時刻ごとの色に置き換える */
 export function lowPolyLight(light: ReturnType<typeof daylight>): ReturnType<typeof daylight> {
   const [day, dawn, evening, night] = [0, 1, 2, 3] as const;
   const at = (colors: Rgb[]) =>

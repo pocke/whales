@@ -43,7 +43,7 @@ const points = (id: (typeof SPECIES_IDS)[number], variant: string, fin: number) 
 const reach = (list: number[][], axis: number) => Math.max(...list.map((p) => p[axis]!));
 
 describe('low poly silhouettes', () => {
-  it('give the humpback long flippers with a knobbed edge', () => {
+  it('give the humpback long flippers', () => {
     expect(reach(points('humpback', 'adult', 0), 2)).toBeGreaterThan(reach(points('blue', 'adult', 0), 2) * 1.5);
   });
 

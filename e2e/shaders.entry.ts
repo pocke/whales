@@ -5,7 +5,7 @@ import { createRenderer } from '../src/render/renderer';
 import { createSplash } from '../src/render/splash';
 import { createRings } from '../src/render/rings';
 import { createSpouts } from '../src/render/spouts';
-import { STYLES } from '../src/render/style';
+import { STYLES, type StyleId } from '../src/render/style';
 import { createUnderwater } from '../src/render/underwater';
 import { createWhaleView, type WhaleInstance } from '../src/render/whale';
 import { buildWhaleMesh } from '../src/whale/buildMesh';
@@ -22,11 +22,11 @@ import { SPECIES, SPECIES_IDS } from '../src/whale/species';
 const renderer = createRenderer(document.body.appendChild(document.createElement('canvas')));
 renderer.resize(64, 64, 1);
 
-const meshes: WhaleMeshes = {
-  get: (species, variant) => ({ mesh: buildWhaleMesh(species, variant, 'far'), milliseconds: 0 }),
+const meshesFor = (style: StyleId): WhaleMeshes => ({
+  get: (species, variant) => ({ mesh: buildWhaleMesh(species, variant, style === 'lowPoly' ? 'lowPoly' : 'far'), milliseconds: 0 }),
   load: () => Promise.reject(new Error('every mesh is already there')),
   onLoad: () => {},
-};
+});
 
 const whales = SPECIES_IDS.flatMap((species) =>
   SPECIES[species].variants.map((variant): WhaleInstance => {
@@ -52,7 +52,7 @@ diver.position.set(0, -5, 0);
 let drawn = 0;
 for (const style of STYLES) {
   const lighting = createLighting(style);
-  const view = createWhaleView(lighting, style, meshes);
+  const view = createWhaleView(lighting, style, meshesFor(style));
   view.draw(whales, { x: 0, y: 0, z: 40 });
   const spouts = createSpouts(lighting, style);
   spouts.draw(blows, 1, { x: 0, z: 0 });
