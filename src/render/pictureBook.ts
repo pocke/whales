@@ -123,7 +123,7 @@ export function createPictureBook(
       // 波の高さは地形の更新で画風ごとに切り替わるので、水面を見る splash と underwater より先に呼ぶ
       terrain.update(state);
       splash.draw(state.origin, state.time, camera.position);
-      creatures.draw(state.origin, state.time, camera.position);
+      creatures.draw(state.origin, state.time);
       underwater.update(state, camera);
       rings.draw(hidesPlayer() ? ringsWithoutPlayer(chorus.rings) : chorus.rings, herd.time, state.origin, camera.position);
       sky.update(state, herd);

@@ -2,8 +2,6 @@ import * as THREE from 'three';
 
 /** 写実の画風の小魚と渡り鳥の形。どちらも +x が前 */
 
-export const REALISTIC_FISH = 360;
-
 type Point = [number, number, number];
 
 /** 部位。塗りはこの番号で分ける */
@@ -127,6 +125,19 @@ export function realisticFishGeometry() {
     PART.fin,
     tip(2),
   );
+  for (const side of [-1, 1]) {
+    const z = side * 0.047;
+    shape.fan(
+      [
+        [0.4, 0.015, z],
+        [0.37, 0.045, z],
+        [0.34, 0.015, z],
+        [0.37, -0.015, z],
+      ],
+      PART.eye,
+      () => 0,
+    );
+  }
   return shape.geometry();
 }
 
@@ -236,6 +247,7 @@ vec3 fishColor(vec3 n, vec3 toEye, vec3 tint) {
   vec3 mirrored = surroundings(normalize(bounce + vec3(0., .35, 0.)));
   vec3 light = sunColor * max(dot(n, sunDir), 0.) + ambientColor;
   float shine = pow(max(dot(bounce, sunDir), 0.), 12.);
+  if (vPart.x > ${PART.eye - 0.5}) return vec3(.01);
   if (vPart.x > ${PART.fin - 0.5}) {
     // ひれは向こう側の色が透ける
     vec3 behind = surroundings(-toEye);
@@ -253,7 +265,7 @@ vec3 fishColor(vec3 n, vec3 toEye, vec3 tint) {
 }
 
 vec3 birdColor(vec3 n) {
-  vec3 white = vec3(.8, .8, .78), mantle = vec3(.3, .34, .4), black = vec3(.035, .037, .045);
+  vec3 white = vec3(.8, .8, .78), mantle = vec3(.17, .2, .26), black = vec3(.035, .037, .045);
   vec3 base;
   if (vPart.x > ${PART.eye - 0.5}) base = black;
   else if (vPart.x > ${PART.beak - 0.5}) base = vec3(.75, .48, .08);
