@@ -52,7 +52,7 @@ Ground realisticGround(vec2 p, vec3 at, float h, vec3 n, float nz, float woods, 
 
   // 岩と雪。森の木を生やさない範囲 (sim/forest.ts の soil) と同じ式を、細かい模様で崩す
   float rocky = (h - 520.) / 900. - (sl - .72) * 1.1 + (nz - .5) * .4;
-  float snowy = (h - 1020.) / 500. + (sl - .75) * 1.2 + (nz - .5) * .5;
+  float snowy = min((h - 1020.) / 420., .55) + (sl - .76) * 2.6 + (nz - .5) * .5;
   if (rocky > -.2 || snowy > -.7) {
     vec2 big = vec2(0.), fine = vec2(0.);
     vec3 wall = vec3(0.);
@@ -84,7 +84,16 @@ Ground realisticGround(vec2 p, vec3 at, float h, vec3 n, float nz, float woods, 
     color = mix(color, stone, rock);
     bump = mix(bump, mix(bump, wall, steep) + vec3(grain.b - .5, 0., grain.a - .5) * .4 * (1. - steep), rock);
 
-    color = mix(color, vec3(.82, .86, .92), smoothstep(0., .126, snowy));
+    // 雪は、ゆるい面と溝に残り、急な岩の出っ張りで途切れる
+    float held = snowy + (.5 - big.x) * 1.3 + (.5 - fine.x) * .5 + (grain.r - .5) * .2;
+    float cover = smoothstep(-.05, .12, held);
+    float dust = smoothstep(-.55, 0., held) * smoothstep(.45, .7, fine.y + (pebble.r - .5) * .4 * closeUp) * .75;
+    float snow = max(cover, dust);
+    vec3 white = vec3(.58, .63, .71) * (.86 + .28 * canopy.g) * (.94 + .12 * grain.g);
+    color = mix(color, white, snow);
+    // 風が作る雪のしわ
+    vec3 drift = vec3((broad.ba - .5) * .5 + (canopy.ba - .5) * .45 * near + (grain.ba - .5) * .2 * exp(-dist / 500.), 0.).xzy;
+    bump = mix(bump, drift + wall * .15 * steep, cover);
   }
 
   color = mix(sand, color, smoothstep(3., 10., h + (nz - .5) * 8.));
