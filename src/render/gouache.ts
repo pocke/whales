@@ -107,10 +107,15 @@ void main() {
     float front = max(nearness(q), max(
       max(nearness(q + ivec2(reach, 0)), nearness(q - ivec2(reach, 0))),
       max(nearness(q + ivec2(0, reach)), nearness(q - ivec2(0, reach)))));
-    Surface edge = surfaceAt(vUv, 1. / front);
-    // 手前の面を選び直す所では、画面上の微分が飛ぶ
-    edge.dx = edge.dy = vec3(0.);
-    fray = (anchoredNoise(edge, screenSpan(.2)).rg - .5) * 1.7;
+    Surface edge = surface;
+    if (front > nearness(q) * 1.02) edge = surfaceAt(vUv, 1. / front);
+    // 手前の面を選び直す所では画面上の微分が飛ぶので、ミップは 0 に固定する。1 周期は 144 画素で 64 テクセルより大きい
+    float level = log2(max(edge.dist, 8.) * screenSpan(.2));
+    float period = exp2(floor(level)), blend = smoothstep(.3, .7, fract(level));
+    vec2 noise = vec2(0.);
+    if (blend < 1.) noise += (1. - blend) * textureLod(noiseMap, (mod(edge.shift, period) + edge.p) / period, 0.).rg;
+    if (blend > 0.) noise += blend * textureLod(noiseMap, (mod(edge.shift, period * 2.) + edge.p) / (period * 2.), 0.).rg;
+    fray = (noise - .5) * 1.7;
   }
   vec2 uv = vUv + fray * 5. * scale / size;
   vec4 source = texture(colorMap, uv);
@@ -149,14 +154,13 @@ void main() {
   color *= mix(vec3(1.), vec3(.66, .66, .82), shaded);
 
   if (!light) {
-    vec4 paint = anchoredTexture(paintMap, surface, 420. / 720.);
-    vec4 fine = anchoredTexture(paintMap, surface, 300. / 720.);
+    vec4 paint = anchoredTexture(paintMap, surface, 360. / 720.);
     float dab = mix(paint.r, paint.g, smoothstep(.45, .55, wide.a * .4 + wide.b * .6));
-    color *= 1. + (dab - .5) * .17 + (fine.a - .5) * .1;
+    color *= 1. + (dab - .5) * .17 + (paint.a - .5) * .1;
     // 絵の具が乗り切らず、紙の目が明るく残る
-    float bare = smoothstep(.62, .78, fine.a) * (1. - smoothstep(.3, .55, dab));
+    float bare = smoothstep(.62, .78, paint.a) * (1. - smoothstep(.3, .55, dab));
     color = mix(color, color * 1.3 + .015, bare * .5);
-    rim *= smoothstep(.3, .55, fine.a);
+    rim *= smoothstep(.3, .55, paint.a);
   }
   color = mix(color, color * vec3(.32, .28, .36), rim * .85);
 

@@ -163,13 +163,15 @@ vec4 anchoredNoise(Surface s, float k) {
 
 /** 2 段の周期を、面の向きに近い 3 方向の平面から投影して足し込む */
 void project(sampler2D map, vec3 p, vec3 shift, vec3 px, vec3 py, vec3 normal, float level, float share, inout vec4 sum, inout float total) {
-  float low = floor(level), upper = level - low;
+  // 2 段を混ぜるのは段の中ほどだけにして、ほとんどの画素は 1 段で済ませる
+  float low = floor(level), upper = smoothstep(.3, .7, level - low);
   vec3 facing = normal * normal;
   facing *= facing;
   facing *= facing;
-  facing = max(facing / max(dot(facing, vec3(1.)), 1e-12) - .02, 0.);
+  facing = max(facing / max(dot(facing, vec3(1.)), 1e-12) - .08, 0.);
   for (int step = 0; step < 2; step++) {
     float weight = share * (step == 0 ? 1. - upper : upper);
+    if (weight <= 0.) continue;
     float size = exp2(low + float(step));
     vec3 at = (mod(shift, size) + p) / size, gx = px / size, gy = py / size;
     // 段と投影する向きごとにずらして、同じ模様が重ならないようにする
