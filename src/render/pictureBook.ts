@@ -129,6 +129,7 @@ export function createPictureBook(
       sky.update(state, herd);
       clouds.update(state);
       watercolor?.update(state, list, own);
+      gouache?.update(state, list, own);
     },
   };
 }

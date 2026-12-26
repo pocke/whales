@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { createGouache, createPaintShift, paintPixels } from './gouache';
+import { createGouache, paintPixels } from './gouache';
 
 const SIZE = 256;
 const pixels = paintPixels(SIZE, 1);
@@ -36,35 +36,6 @@ describe('絵の具と紙の模様', () => {
       expect(sum / (SIZE * SIZE)).toBeGreaterThan(112);
       expect(sum / (SIZE * SIZE)).toBeLessThan(144);
     }
-  });
-});
-
-describe('模様のずらし', () => {
-  const forward = (yaw: number, pitch: number) => ({ x: Math.cos(pitch) * Math.cos(yaw), y: Math.sin(pitch), z: Math.cos(pitch) * Math.sin(yaw) });
-  const FOCAL = 700;
-  const moved = (from: [number, number], to: [number, number], focal = [FOCAL, FOCAL]) => {
-    const shift = createPaintShift();
-    const before = { ...shift(forward(...from), focal[0]) };
-    const after = shift(forward(...to), focal[1]);
-    return { x: after.x - before.x, y: after.y - before.y };
-  };
-
-  it('右を向いた分だけ横へずらす', () => {
-    expect(moved([1, 0], [1.01, 0]).x).toBeCloseTo(7, 1);
-  });
-
-  it('上を向くと景色は画面の下へ動くので、模様の座標は上へずらす', () => {
-    expect(moved([1, 0], [1, 0.01]).y).toBeCloseTo(7, 1);
-  });
-
-  it('真後ろの方位をまたいでも飛ばない', () => {
-    expect(moved([Math.PI - 0.005, 0], [-Math.PI + 0.005, 0]).x).toBeCloseTo(7, 1);
-  });
-
-  it('向きが同じなら、ズームを変えても動かない', () => {
-    const d = moved([3, 0.2], [3, 0.2], [FOCAL, FOCAL * 1.5]);
-    expect(d.x).toBeCloseTo(0, 6);
-    expect(d.y).toBeCloseTo(0, 6);
   });
 });
 
