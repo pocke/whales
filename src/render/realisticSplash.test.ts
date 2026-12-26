@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { waveHeight } from '../sim/terrainWaves';
 import { createWaterFx, stepWaterFx, type Body, type WaterFx } from '../sim/waterFx';
 import { createLighting } from './material';
 import { createRealisticSplash } from './realisticSplash';
@@ -28,6 +29,17 @@ describe('createRealisticSplash', () => {
     const splash = make();
     splash.draw(origin, 0, eye);
     expect(meshes(splash).filter((mesh) => mesh.visible)).toEqual([]);
+  });
+
+  it('stands the sheets on the wave where the body went in', () => {
+    const fx = createWaterFx();
+    enter(fx, 1);
+    const splash = make(fx);
+    splash.draw(origin, 7, eye);
+    const [sheet] = meshes(splash);
+    const height = waveHeight(1100, -2000, 7);
+    expect(Math.abs(height)).toBeGreaterThan(0.01);
+    expect(sheet!.geometry.getAttribute('iPlace').getY(0)).toBeCloseTo(height);
   });
 
   it('keeps the newest splashes when there are too many, relative to the origin', () => {

@@ -53,6 +53,12 @@ describe('writeSplashPuffs', () => {
     expect(puffs(splash(), 0.8).some((p) => p.kind === PUFF_WATER && p.y < -1)).toBe(true);
   });
 
+  it('keeps every bubble wholly below the surface, however long it has risen', () => {
+    for (const age of [0.3, 1, 2, 3, 4, 5]) {
+      for (const p of puffs(splash(), age).filter((p) => p.kind === PUFF_WATER)) expect(p.y).toBeLessThanOrEqual(-0.6 * p.radius + 1e-4);
+    }
+  });
+
   it('does not make billows from drips', () => {
     expect(puffs(splash({ kind: 'drip' }), 0.5)).toEqual([]);
   });
