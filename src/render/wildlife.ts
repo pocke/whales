@@ -498,14 +498,15 @@ export function createWildlifeView(lighting: Lighting, style: StyleId, wildlife:
       object.visible = wildlife.placed;
       birdTime.value = shared.time.value = time;
       let at = 0;
+      const player = wildlife.last;
       for (const flock of wildlife.flocks) {
         for (const bird of flock.birds) {
-          shows.setX(at, smoothstep(flock.age / 4));
+          // プレイヤーから遠くの鳥は点より小さくする。sim はこの先で群れを置き直す
+          shows.setX(at, 1 - smoothstep((Math.hypot(bird.x - player.x, bird.y - player.y, bird.z - player.z) - 300) / 120));
           places.setXYZW(at++, bird.x - origin.x, bird.y, bird.z - origin.z, flock.yaw);
         }
       }
       places.needsUpdate = shows.needsUpdate = true;
-      const player = wildlife.last;
       riverWake(wildlife).forEach((p, i) => shared.wake.value[i].set(p.x - origin.x, p.y, p.z - origin.z, p.strength));
       shared.room.value = wildlife.length * 0.3 + 2;
       rivers.forEach((view, i) => {

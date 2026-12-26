@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { createCamera, stepCamera, type CameraState } from './camera';
-import { createWhale } from './flight';
 import { wrapAngle } from './math';
 import { riverPoint } from './river';
 import { BIRDS, createWildlife, moveWildlife, stepWildlife, type Flock, type Swimmer } from './wildlife';
@@ -82,10 +80,13 @@ describe('bird flocks', () => {
     const low = whale(0, -50, 0);
     run(wildlife, 5, low);
     const flock = wildlife.flocks[0];
+    // クジラから離れ切った群れは置き直されるので、その前まで見る
+    const born = flock.born;
     let slowest = Infinity;
     let closest = Infinity;
     let before = flock.birds.map((b) => ({ ...b }));
-    run(wildlife, 40, low, [], () => {
+    run(wildlife, 30, low, [], () => {
+      if (flock.born !== born) return;
       flock.birds.forEach((b, i) => {
         const forward = (b.x - before[i].x) * Math.cos(flock.yaw) + (b.z - before[i].z) * Math.sin(flock.yaw);
         slowest = Math.min(slowest, forward / DT);
@@ -119,7 +120,7 @@ describe('bird flocks', () => {
     const ground = (x: number, z: number) => Math.max(0, 300 - Math.hypot(x - 700, z) * 0.8);
     moveWildlife(wildlife, low, [], ground, DT);
     const flock = wildlife.flocks[0];
-    Object.assign(flock, { x: 0, z: 0, y: 45, yaw: 0 });
+    Object.assign(flock, { x: 0, z: 0, y: 45, yaw: 0, course: 0, bend: 0, level: 45 });
     for (const b of flock.birds) Object.assign(b, { x: -20, y: 45, z: 0 });
     let buried = 0;
     for (let t = 0; t < 80; t += DT) {
@@ -136,7 +137,7 @@ describe('bird flocks', () => {
     const ground = (x: number, z: number) => (Math.abs(z) > 10 && x > 100 ? 120 : 0);
     moveWildlife(wildlife, low, [], ground, DT);
     const flock = wildlife.flocks[0];
-    Object.assign(flock, { x: 0, z: 0, y: 45, yaw: 0 });
+    Object.assign(flock, { x: 0, z: 0, y: 45, yaw: 0, course: 0, bend: 0, level: 45 });
     for (const b of flock.birds) Object.assign(b, { x: -20, y: 45, z: 0 });
     let lowest = Infinity;
     for (let t = 0; t < 30; t += DT) {
@@ -150,8 +151,8 @@ describe('bird flocks', () => {
     const wildlife = createWildlife(1);
     run(wildlife, 1);
     const far = whale(20000, 100, -8000);
-    run(wildlife, 1, far);
-    for (const flock of wildlife.flocks) expect(Math.hypot(flock.x - far.x, flock.z - far.z)).toBeLessThan(900);
+    run(wildlife, 2, far);
+    for (const flock of wildlife.flocks) expect(Math.hypot(flock.x - far.x, flock.z - far.z)).toBeLessThan(2000);
   });
 });
 
@@ -180,12 +181,9 @@ describe('stepWildlife', () => {
   });
 });
 
-/** クジラの向きを基準にした、前と横の位置。右が正 */
-const seenFrom = (whale: { x: number; z: number }, p: { x: number; z: number }, yaw = 0) => {
-  const dx = p.x - whale.x;
-  const dz = p.z - whale.z;
-  return { ahead: dx * Math.cos(yaw) + dz * Math.sin(yaw), side: -dx * Math.sin(yaw) + dz * Math.cos(yaw) };
-};
+/** 群れのいちばん近い鳥までの距離 */
+const nearestBird = (flock: Flock, p: { x: number; y: number; z: number }) =>
+  Math.min(...flock.birds.map((b) => Math.hypot(b.x - p.x, b.y - p.y, b.z - p.z)));
 
 /** +x へ泳ぎ続ける。each は 1 ステップごとに呼ぶ */
 function swim(wildlife: ReturnType<typeof createWildlife>, player: Swimmer, seconds: number, speed: number, each = () => {}) {
@@ -195,215 +193,109 @@ function swim(wildlife: ReturnType<typeof createWildlife>, player: Swimmer, seco
   });
 }
 
-/** 群れが前方の横に並んでいる */
-const beside = (player: Swimmer, flock: Flock) => {
-  const { ahead, side } = seenFrom(player, flock);
-  return ahead > 12 && ahead < 36 && Math.abs(side) < 16 && flock.y - player.y > 3 && flock.y - player.y < 20;
-};
-
-describe('meeting a swimming whale', () => {
-  it.each([1, 2, 3, 4])('a flock flies beside it for a long while, then leaves (seed %i)', (seed) => {
-    const wildlife = createWildlife(seed);
-    const player = whale(0, 100, 0);
-    let longest = 0;
-    let stretch = 0;
-    let apart = 0;
-    swim(wildlife, player, 90, 14, () => {
-      const near = wildlife.flocks.some((flock) => beside(player, flock));
-      stretch = near ? stretch + DT : 0;
-      longest = Math.max(longest, stretch);
-      if (longest > 15 && !near) apart += DT;
-    });
-    expect(longest).toBeGreaterThan(18);
-    expect(longest).toBeLessThan(40);
-    expect(apart).toBeGreaterThan(10);
+describe('a migrating flock', () => {
+  it('flies the same course whatever the player does', () => {
+    const calm = createWildlife(1);
+    const busy = createWildlife(1);
+    run(calm, DT);
+    run(busy, DT);
+    const flock = busy.flocks[0];
+    const born = flock.born;
+    const player = whale();
+    for (let t = 0; t < 12; t += DT) {
+      const yaw = Math.atan2(flock.z - player.z, flock.x - player.x) + Math.sin(t);
+      Object.assign(player, { x: player.x + Math.cos(yaw) * 28 * DT, z: player.z + Math.sin(yaw) * 28 * DT, y: flock.y, yaw });
+      moveWildlife(busy, player, [], flat, DT);
+      run(calm, DT);
+    }
+    expect(flock.born).toBe(born);
+    expect([flock.x, flock.z, flock.yaw, flock.speed]).toEqual([calm.flocks[0].x, calm.flocks[0].z, calm.flocks[0].yaw, calm.flocks[0].speed]);
   });
 
-  it('a flock never hurries or changes speed suddenly to keep up with a whale dashing away', () => {
-    const wildlife = createWildlife(1);
-    const player = whale(0, 100, 0);
-    swim(wildlife, player, 25, 14);
-    let fastest = 0;
+  it.each([1, 2, 3, 4, 5, 6])('keeps an unhurried speed and only meanders (seed %i)', (seed) => {
+    const wildlife = createWildlife(seed);
+    run(wildlife, DT);
+    for (const flock of wildlife.flocks) {
+      expect(flock.speed).toBeGreaterThanOrEqual(9);
+      expect(flock.speed).toBeLessThanOrEqual(14);
+    }
+    const [flock] = wildlife.flocks;
+    let before = flock.yaw;
     let sharpest = 0;
-    let before = wildlife.flocks.map((f) => f.speed);
-    swim(wildlife, player, 20, 45, () => {
-      wildlife.flocks.forEach((f, i) => {
-        fastest = Math.max(fastest, f.speed);
-        sharpest = Math.max(sharpest, Math.abs(f.speed - before[i]) / DT);
-      });
-      before = wildlife.flocks.map((f) => f.speed);
+    run(wildlife, 15, whale(), [], () => {
+      sharpest = Math.max(sharpest, Math.abs(wrapAngle(flock.yaw - before)) / DT);
+      before = flock.yaw;
     });
-    expect(fastest).toBeLessThanOrEqual(30);
-    expect(sharpest).toBeLessThan(40);
+    expect(sharpest).toBeLessThan(0.05);
   });
 
-  it('a flock beside the player leaves when the player dives', () => {
-    const wildlife = createWildlife(1);
-    const player = whale(0, 100, 0);
-    swim(wildlife, player, 20, 14);
-    expect(wildlife.flocks.some((f) => f.mode === 'escort')).toBe(true);
-    player.y = -40;
-    swim(wildlife, player, DT, 14);
-    expect(wildlife.flocks.every((f) => f.mode === 'away')).toBe(true);
-  });
-});
-
-/** 点から、カメラとクジラを結ぶ線分までの距離 */
-function fromSightLine(player: Swimmer, p: { x: number; y: number; z: number }) {
-  const whale = { ...createWhale(), position: player, yaw: player.yaw ?? 0 };
-  return fromLine(createCamera(whale), p);
-}
-
-function fromLine({ position: a, target: b }: CameraState, p: { x: number; y: number; z: number }) {
-  const d = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z };
-  const along = ((p.x - a.x) * d.x + (p.y - a.y) * d.y + (p.z - a.z) * d.z) / (d.x * d.x + d.y * d.y + d.z * d.z);
-  const t = Math.min(1, Math.max(0, along));
-  return Math.hypot(p.x - a.x - d.x * t, p.y - a.y - d.y * t, p.z - a.z - d.z * t);
-}
-
-describe('out of the way of the camera', () => {
-  it.each([6, 14, 24, 28])('no bird crosses the view of the whale swimming at %i m/s', (speed) => {
-    for (const seed of [1, 2, 3]) {
+  describe.each([6, 14, 28])('with a whale swimming at %i m/s', (speed) => {
+    it.each([1, 2, 3, 4, 5, 6])('comes close every minute or two (seed %i)', (seed) => {
       const wildlife = createWildlife(seed);
-      const player = whale(0, 100, 0);
-      let closest = Infinity;
-      swim(wildlife, player, 180, speed, () => {
-        for (const flock of wildlife.flocks) for (const bird of flock.birds) closest = Math.min(closest, fromSightLine(player, bird));
-      });
-      expect(closest).toBeGreaterThan(5);
-    }
-  });
-});
-
-describe('beside a slow whale', () => {
-  it.each([6, 8])('a flock keeps heading the way of the whale at %i m/s', (speed) => {
-    for (const seed of [1, 2, 3]) {
-      const wildlife = createWildlife(seed);
-      const player = whale(0, 100, 0);
-      let widest = 0;
-      let slowest = Infinity;
-      let escorting = 0;
-      let before = wildlife.flocks.map((f) => f.birds.map((b) => ({ ...b })));
-      swim(wildlife, player, 90, speed, () => {
-        wildlife.flocks.forEach((flock, i) => {
-          if (flock.mode === 'escort') {
-            escorting += DT;
-            widest = Math.max(widest, Math.abs(wrapAngle(flock.yaw)));
-            flock.birds.forEach((b, j) => {
-              const was = before[i][j];
-              slowest = Math.min(slowest, ((b.x - was.x) * Math.cos(flock.yaw) + (b.z - was.z) * Math.sin(flock.yaw)) / DT);
-            });
-          }
-        });
-        before = wildlife.flocks.map((f) => f.birds.map((b) => ({ ...b })));
-      });
-      expect(escorting).toBeGreaterThan(20);
-      expect(widest).toBeLessThan(0.6);
-      expect(slowest).toBeGreaterThan(0);
-    }
-  });
-});
-
-it('moves a flock away only while it is behind, out of view', () => {
-  for (const speed of [14, 28, 45]) {
-    const wildlife = createWildlife(2);
-    const player = whale(0, 100, 0);
-    const places = () => wildlife.flocks.map((g) => ({ x: g.x, z: g.z }));
-    swim(wildlife, player, DT, speed);
-    let before = places();
-    let seen = 0;
-    swim(wildlife, player, 120, speed, () => {
-      places().forEach((p, i) => {
-        if (Math.hypot(p.x - before[i].x, p.z - before[i].z) > 20 && seenFrom(player, before[i]).ahead > 0) seen++;
-      });
-      before = places();
-    });
-    expect(seen).toBe(0);
-  }
-});
-
-it('a flock beside the player does not climb out of sight of a whale swimming along', () => {
-  for (const seed of [1, 2, 3]) {
-    const wildlife = createWildlife(seed);
-    const player = whale(0, 100, 0);
-    const other = { ...whale(0, 100, 45), yaw: 0 };
-    let highest = 0;
-    run(wildlife, 120, player, [other], () => {
-      player.x += 10 * DT;
-      other.x += 10 * DT;
-      for (const flock of wildlife.flocks) if (flock.mode !== 'away') for (const b of flock.birds) highest = Math.max(highest, b.y - player.y);
-    });
-    expect(highest).toBeLessThan(30);
-  }
-});
-
-it('no bird crosses the view of a whale which keeps turning', () => {
-  for (const seed of [1, 2, 3]) {
-    const wildlife = createWildlife(seed);
-    const player = { ...whale(0, 100, 0), yaw: 0 };
-    const body = { ...createWhale(), position: player };
-    const camera = createCamera(body);
-    let closest = Infinity;
-    run(wildlife, 180, player, [], () => {
-      player.yaw = wrapAngle(player.yaw + 0.25 * DT);
-      player.x += Math.cos(player.yaw) * 14 * DT;
-      player.z += Math.sin(player.yaw) * 14 * DT;
-      body.yaw = player.yaw;
-      stepCamera(camera, body, { freeLook: false, title: false }, DT, flat);
-      for (const flock of wildlife.flocks) {
-        for (const bird of flock.birds) {
-          const { x, y, z } = camera.position;
-          // カメラのすぐ前の鳥は、頂点シェーダーが縮める
-          if (Math.hypot(bird.x - x, bird.y - y, bird.z - z) > 12) closest = Math.min(closest, fromLine(camera, bird));
-        }
-      }
-    });
-    expect(closest).toBeGreaterThan(4);
-  }
-});
-
-describe('over ten minutes a flock comes beside again and again', () => {
-  const swims: [string, number, (t: number) => number][] = [
-    ['slowly', 6, () => 0],
-    ['straight', 14, () => 0],
-    ['turning gently', 14, () => 0.1],
-    ['turning now and then', 14, (t) => (t % 40 < 6 ? 0.5 : 0)],
-  ];
-  it.each(swims)('to a whale swimming %s', (_, speed, turn) => {
-    for (const seed of [1, 2, 3, 4]) {
-      const wildlife = createWildlife(seed);
-      const player = { ...whale(0, 100, 0), yaw: 0 };
-      let t = 0;
-      let escorting = 0;
+      const player = whale();
       let alone = 0;
       let longest = 0;
-      run(wildlife, 600, player, [], () => {
-        t += DT;
-        player.yaw = wrapAngle(player.yaw + turn(t) * DT);
-        player.x += Math.cos(player.yaw) * speed * DT;
-        player.z += Math.sin(player.yaw) * speed * DT;
-        const beside = wildlife.flocks.some((f) => f.mode === 'escort');
-        if (beside) escorting += DT;
-        alone = beside ? 0 : alone + DT;
+      swim(wildlife, player, 600, speed, () => {
+        const met = wildlife.flocks.some((flock) => nearestBird(flock, player) < 60);
+        alone = met ? 0 : alone + DT;
         longest = Math.max(longest, alone);
       });
-      expect(escorting / 600).toBeGreaterThan(0.3);
-      expect(longest).toBeLessThan(90);
+      expect(longest).toBeLessThan(120);
+    });
+
+    it('never appears or vanishes where it can be seen', () => {
+      for (const seed of [1, 2, 3, 4]) {
+        const wildlife = createWildlife(seed);
+        const player = whale();
+        run(wildlife, DT, player);
+        let before = wildlife.flocks.map((f) => ({ born: f.born, gap: nearestBird(f, player) }));
+        let closest = Infinity;
+        swim(wildlife, player, 600, speed, () => {
+          wildlife.flocks.forEach((flock, i) => {
+            if (flock.born !== before[i].born) closest = Math.min(closest, before[i].gap, nearestBird(flock, player));
+          });
+          before = wildlife.flocks.map((f) => ({ born: f.born, gap: nearestBird(f, player) }));
+        });
+        expect(closest).toBeGreaterThan(420);
+      }
+    });
+  });
+
+  it('is met both crossing and going the same way', () => {
+    const angles: number[] = [];
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const wildlife = createWildlife(seed);
+      const player = whale();
+      swim(wildlife, player, 600, 14, () => {
+        for (const flock of wildlife.flocks) if (nearestBird(flock, player) < 60) angles.push(Math.abs(wrapAngle(flock.yaw)));
+      });
     }
+    expect(angles.filter((a) => a < 0.5).length).toBeGreaterThan(0);
+    expect(angles.filter((a) => a > 1 && a < 2.1).length).toBeGreaterThan(0);
+  });
+
+  it.each([1, 2, 3])('lets a dashing whale through without jumping, then forms up again (seed %i)', (seed) => {
+    const wildlife = createWildlife(seed);
+    run(wildlife, DT);
+    const flock = wildlife.flocks[0];
+    // 1.5 秒後に群れの真ん中を通る向きでダッシュする
+    const player = { ...whale(flock.x + Math.cos(flock.yaw) * flock.speed * 1.5, flock.y, flock.z + Math.sin(flock.yaw) * flock.speed * 1.5 - 120), yaw: Math.PI / 2 };
+    Object.assign(wildlife.last, player);
+    let before = flock.birds.map((b) => ({ ...b }));
+    let longest = 0;
+    let furthest = 0;
+    run(wildlife, 4, player, [], () => {
+      player.z += 80 * DT;
+      flock.birds.forEach((b, i) => {
+        longest = Math.max(longest, Math.hypot(b.x - before[i].x, b.y - before[i].y, b.z - before[i].z) / DT);
+        furthest = Math.max(furthest, Math.hypot(b.ox, b.oy, b.oz));
+      });
+      before = flock.birds.map((b) => ({ ...b }));
+    });
+    expect(furthest).toBeGreaterThan(4);
+    expect(longest).toBeLessThan(35);
+    run(wildlife, 12, player);
+    for (const b of flock.birds) expect(Math.hypot(b.ox, b.oy, b.oz)).toBeLessThan(1);
   });
 });
 
-it.each([6, 14])('a flock which has left turns smoothly beside a whale swimming at %i m/s', (speed) => {
-  const wildlife = createWildlife(1);
-  const player = whale(0, 100, 0);
-  let before = wildlife.flocks.map((f) => ({ yaw: f.yaw, turn: 0 }));
-  let reversals = 0;
-  swim(wildlife, player, 600, speed, () => {
-    before = wildlife.flocks.map((f, i) => {
-      const turn = wrapAngle(f.yaw - before[i].yaw);
-      if (f.mode === 'away' && turn * before[i].turn < 0 && Math.abs(turn) > 0.001) reversals++;
-      return { yaw: f.yaw, turn };
-    });
-  });
-  expect(reversals).toBeLessThan(100);
-});

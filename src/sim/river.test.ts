@@ -4,7 +4,7 @@ import { createCamera } from './camera';
 import { DASH_SPEED } from './flight';
 import { applyPlayerInput } from './input';
 import { wrapAngle } from './math';
-import { RIVER_HIDDEN, riverPoint, riverWake, type River } from './river';
+import { HIDDEN, riverPoint, riverWake, type River } from './river';
 import { createTerrain, SEA_LEVEL } from './terrain';
 import { findStart, placeAt } from './terrainStart';
 import { createWildlife, moveWildlife, stepWildlife, type Swimmer, type Wildlife } from './wildlife';
@@ -138,7 +138,7 @@ describe('a river of fish', () => {
           });
           before = wildlife.rivers.map((river) => ({ born: river.born, points: band(river) }));
         });
-        expect(closest).toBeGreaterThan(RIVER_HIDDEN - 30);
+        expect(closest).toBeGreaterThan(HIDDEN - 30);
       }
     });
   });

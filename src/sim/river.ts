@@ -15,14 +15,14 @@ const SLOPE = 5;
 const CLEARANCE = 16;
 /** 帯の厚みの外側にいる魚の分だけ、地面は横にも見る */
 const HALF_WIDTH = 18;
-/** プレイヤーから帯がこれより遠ければ、置き直しても見えない。魚が消える距離は render/wildlife.ts */
-export const RIVER_HIDDEN = 460;
+/** プレイヤーからこれより遠い魚や鳥は、置き直しても見えない。消える距離は render/wildlife.ts */
+export const HIDDEN = 460;
 /** 出会うまでの秒数の下限と上限、2 本の川の到着をずらす秒数 */
 const SOON = 20;
 const LATE = 100;
 const APART = 40;
-/** まだ見えない川を、クジラの行く先へ引き直す間隔 (秒) */
-const AIM = 1;
+/** まだ見えない川や群れを、クジラの行く先へ向け直す間隔 (秒) */
+export const AIM = 1;
 /** 高さの見込みに、今の上り下りが続くと数える秒数 */
 const CLIMB = 30;
 
@@ -172,21 +172,26 @@ function lay(river: River, meet: Vec3, flow: number, wait: number, ground: Floor
 const hidden = (river: River, player: Vec3) => {
   for (let s = river.head + RIVER_STEP; s > river.head - river.length - RIVER_STEP; s -= RIVER_STEP) {
     const p = riverPoint(river, s);
-    if (Math.hypot(p.x - player.x, p.y - player.y, p.z - player.z) < RIVER_HIDDEN) return false;
+    if (Math.hypot(p.x - player.x, p.y - player.y, p.z - player.z) < HIDDEN) return false;
   }
   return true;
 };
 
 /** wait 秒後のクジラの高さの見込み。上り下りは長く続かないので、先の分は数えない */
-const heightAt = (player: Vec3, drift: Vec3, wait: number) => Math.max(player.y + drift.y * Math.min(wait, CLIMB), 0) + 6;
+export const heightAt = (player: Vec3, drift: Vec3, wait: number) => Math.max(player.y + drift.y * Math.min(wait, CLIMB), 0) + 6;
 
-/** クジラが今の調子で泳げば、この川に出会う */
-function coming(river: River, player: Vec3, drift: Vec3) {
-  if (river.due < -river.length / river.speed / 2) return false;
-  const wait = Math.max(river.due, 0);
-  const miss = Math.hypot(player.x + drift.x * wait - river.meet.x, player.z + drift.z * wait - river.meet.z);
-  return miss < 90 + wait && Math.abs(heightAt(player, drift, wait) - river.meet.y) < 50;
+/**
+ * クジラが今の調子で泳げば、due 秒後に meet で出会う。
+ * @param linger due を過ぎても meet の近くに相手がいる秒数
+ */
+export function onCourse(due: number, meet: Vec3, linger: number, player: Vec3, drift: Vec3) {
+  if (due < -linger) return false;
+  const wait = Math.max(due, 0);
+  const miss = Math.hypot(player.x + drift.x * wait - meet.x, player.z + drift.z * wait - meet.z);
+  return miss < 90 + wait && Math.abs(heightAt(player, drift, wait) - meet.y) < 50;
 }
+
+const coming = (river: River, player: Vec3, drift: Vec3) => onCourse(river.due, river.meet, river.length / river.speed / 2, player, drift);
 
 /** wait 秒後のクジラの行く先へ引いた川が、まだどこからも見えなければそれにする */
 function aimAt(river: River, player: Vec3, drift: Vec3, wait: number, ground: FloorHeight) {
