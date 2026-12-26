@@ -112,6 +112,27 @@ test('changes only the whale when chosen from the menu', async ({ page }) => {
   expect(await position()).toEqual(before);
 });
 
+test('closes the menu by pressing outside of its panel', async ({ page }) => {
+  await open(page);
+  await page.locator('#start').click();
+  await shown(page, 'playing');
+  await page.keyboard.press('Escape');
+  await shown(page, 'menu');
+
+  await page.locator('#menu-heading').click();
+  await shown(page, 'menu');
+
+  const heading = (await page.locator('#menu-heading').boundingBox())!;
+  await page.mouse.move(heading.x + 5, heading.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(8, 8);
+  await page.mouse.up();
+  await shown(page, 'menu');
+
+  await page.mouse.click(8, 8);
+  await shown(page, 'playing');
+});
+
 test('goes through every screen with the keyboard alone', async ({ page }) => {
   await open(page);
   const press = (key: string) => page.keyboard.press(key);

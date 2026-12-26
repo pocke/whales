@@ -344,6 +344,16 @@ body[data-input='touch'] #hud {
   .panel {
     padding: 1.2rem 1.4rem;
   }
+
+  /* 押すと閉じる外側を、パネルの周りに残す */
+  #menu {
+    padding-block: calc(3rem + env(safe-area-inset-top)) calc(3rem + env(safe-area-inset-bottom));
+  }
+
+  #menu .panel {
+    max-width: calc(100% - 2.5rem);
+    box-sizing: border-box;
+  }
 }
 
 @media (max-height: 420px) {

@@ -140,6 +140,12 @@ export function createUi(actions: UiActions) {
 
   start.addEventListener('click', actions.requestPlay);
   resume.addEventListener('click', actions.requestPlay);
+  // パネルの中から外へドラッグして離しても、click は両方を含む menu に届く
+  let pressedOutside = false;
+  menu.addEventListener('pointerdown', (event) => (pressedOutside = event.target === menu));
+  menu.addEventListener('click', (event) => {
+    if (event.target === menu && pressedOutside) actions.requestPlay();
+  });
   unlockedButton.addEventListener('click', actions.playUnlocked);
   element('to-title').addEventListener('click', actions.toTitle);
   for (const button of [titleSelect, menuSelect]) button.addEventListener('click', actions.openSelect);
