@@ -18,6 +18,7 @@ import { createStyleStage } from './render/styleStage';
 import { createTerrainSource } from './render/terrainSource';
 import { cameraScaleFor, createCamera, stepCamera } from './sim/camera';
 import { MAX_DT } from './sim/flight';
+import { createDrawPace, frameTimes } from './sim/pace';
 import { createHerd, createSurroundings, observe, stepHerd } from './sim/herd';
 import { createSettings } from './settings/settings';
 import { applyPlayerInput, IDLE_INPUT, tuneInput } from './sim/input';
@@ -69,7 +70,7 @@ function requestStyle(next: StyleId) {
   if (!stage || screen.name === 'bed' || screen.name === 'sleeping') return;
   stage.requestStyle(next);
   shownStyle = next;
-  riftHint(stage.rift.phase === 'preparing');
+  riftHint(stage.rift.phase);
   saveStyle(storage, next);
   ui.showStyle(next);
 }
@@ -334,7 +335,10 @@ function start() {
   const terrainSource = createTerrainSource(terrain, renderer.maxTextureLayers);
   let settling = 0;
   if (options.debug) debugPanel = createDebugPanel(world, () => (needsRender = true));
+  /** 大きさを変えると画面が消えるので、次の 1 回は必ず描く */
+  let resized = false;
   const resize = () => {
+    resized = true;
     renderer.resize(innerWidth, innerHeight, Math.min(devicePixelRatio, 1.5));
     needsRender = true;
   };
@@ -403,7 +407,9 @@ function start() {
   const started = performance.now();
   let last = performance.now();
   let drawn = -Infinity;
-  const frame = (now: number) => {
+  const pace = createDrawPace();
+  /** final でない呼び出しは、時間だけを進めて描かない */
+  const frame = (now: number, final: boolean) => {
     const elapsed = Math.max(0, now - last) / 1000;
     const dt = Math.min(elapsed, MAX_DT);
     last = now;
@@ -465,7 +471,7 @@ function start() {
       stepCamera(preview.camera, world.whale, { freeLook: true, title: false }, dt, cameraFloor);
       needsRender = true;
     }
-    riftHint(rifts.rift.phase === 'preparing');
+    riftHint(rifts.rift.phase, screen.name !== 'photo' && screen.name !== 'select');
     terrainSource.stream(world, camera);
     if (!terrainReady && terrainSource.isReady()) {
       terrainReady = true;
@@ -489,16 +495,29 @@ function start() {
       listener: { position: { x: x + origin.x, y, z: z + origin.z }, yaw: camera.yaw + camera.lookYaw },
     });
     photo.step(dt);
+    if (!final) return;
     if (needsRender) settling = rifts.settleFrames;
-    if (settling > 0 && now - drawn >= drawInterval) {
+    // 選択画面と写真モードは画を見て操作するので、用意の間も描く回数を減らさない
+    const thinning = rifts.warming && screen.name !== 'photo' && screen.name !== 'select';
+    if (settling > 0 && now - drawn >= drawInterval && (resized || pace.shouldDraw(now / 1000, interval, thinning))) {
+      resized = false;
       drawn = now;
       draw();
       needsRender = false;
       settling--;
     }
-    requestAnimationFrame(frame);
   };
-  requestAnimationFrame(frame);
+  let interval = 0;
+  const tick = (now: number) => {
+    interval = Math.max(0, now - last) / 1000;
+    // 眠りは経過した時間をそのまま受け取る。裂け目が閉じるまでは、まだ眠り始めない
+    const split = screen.name !== 'sleeping' || rifts.rift.phase !== 'idle';
+    const { from, times } = split ? frameTimes(last, now, rifts.rift.phase) : { from: last, times: [now] };
+    last = from;
+    times.forEach((time, i) => frame(time, i === times.length - 1));
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
 }
 
 const selector = createSelector<Individual>({

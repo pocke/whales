@@ -73,6 +73,12 @@ export const createRift = (style: StyleId): Rift => ({
 });
 
 export function requestStyle(rift: Rift, style: StyleId): void {
+  // 裂け目が開く前なら、行き先は選び直せる
+  if (rift.phase === 'preparing') {
+    if (style === rift.style) cancelRift(rift);
+    else rift.next = style;
+    return;
+  }
   if (rift.phase !== 'idle') {
     rift.queued = style;
     return;
