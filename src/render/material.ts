@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { START_HOUR } from '../sim/time';
 import { daylight } from '../sim/timeLight';
 import { createSeaSplash } from './seaSplash';
+import { SEE_THROUGH_LEVEL } from './seeThrough';
 import type { StyleId } from './style';
 import { causticTexture, waterPalette } from './waterAssets';
 
@@ -42,7 +43,7 @@ export function createLighting(style: StyleId = 'pictureBook') {
     waterTime: { value: 0 },
     /** 水中の光を揺らすうねり 2 つの位相 */
     swellLens: { value: new THREE.Vector2() },
-    waveReach: { value: 0.65 },
+    waveReach: { value: SEE_THROUGH_LEVEL },
     causticMap: { value: causticTexture() },
     ...createSeaSplash(style),
     /** 水から出て濡れている体。xyz: 中心, w: 体長 */
