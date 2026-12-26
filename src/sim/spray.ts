@@ -123,16 +123,16 @@ export function writeSplashPuffs(out: Float32Array, at: number, splash: Splash, 
     });
   }
   // 遅れて中央に立つ柱
-  each(200, leaving ? 16 : 60, (i, h, turn) => {
-    const l = age - rise * (leaving ? 0.1 : 0.35 + 0.2 * h(1));
+  each(200, leaving ? 16 : 100, (i, h, turn) => {
+    const l = age - rise * (leaving ? 0.1 : 0.3 + 0.45 * h(1));
     if (l <= 0) return;
     const reach = h(4);
-    const up = Math.sqrt(2 * GRAVITY * height * (0.15 + 0.85 * reach));
-    const travel = radius * 0.22 * Math.sqrt(h(2)) * (1 + l / rise);
-    const r = size * (0.015 + 0.036 * (1 - reach) + 0.01 * h(5)) * power * (1 + (0.9 * l) / rise);
+    const up = Math.sqrt(2 * GRAVITY * height * (0.15 + (leaving ? 0.85 : 1.4) * reach));
+    const travel = radius * 0.13 * Math.sqrt(h(2)) * (1 + l / rise);
+    const r = size * (0.014 + 0.028 * (1 - reach) + 0.008 * h(5)) * power * (1 + (0.7 * l) / rise);
     const { y, vy, shown } = thrown(up, l, r);
     // 落ち始めた柱の先は、離れた塊に分かれて見えないように薄くする
-    const loose = 1 - 0.6 * smoothstep((l / rise - 0.9) / 0.8) * smoothstep((y / height - 0.4) / 0.4);
+    const loose = 1 - 0.6 * smoothstep((l / rise - 1.1) / 0.8) * smoothstep((y / height - 0.6) / 0.4);
     const alpha = 0.95 * shown * loose * (1 - smoothstep((l / rise - 1.5) / 1.1));
     put(i, Math.cos(turn) * travel, Math.sin(turn) * travel, Math.max(y, r * 0.15), r, alpha, l / (2.6 * rise), PUFF_AIR, 0, 0, vy);
   });

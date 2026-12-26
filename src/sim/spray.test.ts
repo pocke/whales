@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { farthestFirst, PUFF, PUFF_STRIDE, PUFF_WATER, splashShape, writeCollarPuffs, writeSplashPuffs } from './spray';
+import { farthestFirst, PUFF, PUFF_AIR, PUFF_STRIDE, PUFF_WATER, splashShape, writeCollarPuffs, writeSplashPuffs } from './spray';
 import type { Crossing, Splash } from './waterFx';
 
 const splash = (over: Partial<Splash> = {}): Splash => ({
@@ -36,7 +36,7 @@ describe('writeSplashPuffs', () => {
     const early = top(s, rise * 0.4);
     expect(early).toBeGreaterThan(height * 0.2);
     expect(top(s, rise * 1.5)).toBeGreaterThan(early * 1.3);
-    expect(top(s, rise * 1.5)).toBeLessThan(height * 1.2);
+    expect(top(s, rise * 1.5)).toBeLessThan(height * 1.7);
   });
 
   it('spreads out sideways as time passes', () => {
@@ -72,6 +72,14 @@ describe('writeSplashPuffs', () => {
     expect(shared(0).count).toBe(0);
     for (let share = 0; share < 1; share += 0.02) expect(shared(share + 0.02).alpha - shared(share).alpha).toBeLessThan(whole.alpha * 0.08);
     expect(puffs(splash(), 0.8).length).toBe(whole.count);
+  });
+
+  it('sends a narrow column well above the wall', () => {
+    const s = splash();
+    const { height, radius, rise } = splashShape(s);
+    const high = [1, 1.2, 1.4, 1.6].flatMap((k) => puffs(s, rise * k)).filter((p) => p.kind === PUFF_AIR && p.y > height * 1.15);
+    expect(high.length).toBeGreaterThan(3);
+    for (const p of high) expect(Math.hypot(p.x - s.x, p.z - s.z)).toBeLessThan(radius * 0.35);
   });
 
   it('does not make billows from drips', () => {

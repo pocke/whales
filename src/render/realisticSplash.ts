@@ -145,8 +145,12 @@ void main() {
       alpha = min(body_ * (.6 + .4 * fine) + speck * .9 * (1. - body_), 1.);
     }
     float crease = .74 + .26 * smoothstep(.15, .75, clump.r);
-    color = vSunLight * diffuse * diffuse * side * .7 * crease
-      + ambientColor * mix(vec3(.52, .66, .82), vec3(.92, .95, 1.), height) * (.62 + .2 * crease)
+    // しぶきの奥側と低い内側は、手前の水に光を遮られて青灰に沈む
+    float behind = clamp(dot(vOffset.xz, view.xz) / max(length(view.xz), 1e-3) * 2.2 + .1, 0., 1.);
+    float core = (1. - smoothstep(.1, .8, length(vOffset.xz))) * (1. - smoothstep(-.3, .5, vOffset.y));
+    float shade = max(behind, core * .9);
+    color = vSunLight * diffuse * diffuse * side * .7 * crease * (1. - .8 * shade)
+      + ambientColor * mix(vec3(.5, .64, .82), vec3(.92, .95, 1.), height) * (.62 + .2 * crease) * mix(vec3(1.), vec3(.41, .59, .73), shade)
       + vSunLight * forwardScatter(view) * (1. - .75 * body_) * 1.3
       + vSunLight * speck * diffuse * .12;
   }
