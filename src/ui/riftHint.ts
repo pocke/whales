@@ -12,20 +12,19 @@ export interface RiftHintState {
   progress: number;
   /** すぐに開く見込み */
   quick: boolean;
+  /** 次に開く裂け目の縁の形を決める値 */
+  seed: number;
 }
 
 /** quick の輪が現れるまでの時間 (ミリ秒)。riftHint.css の animation-delay と揃える */
 const QUICK_DELAY = 300;
-const SEED = 7;
 /** 輪郭の座標の -VIEW〜VIEW を要素の幅と高さに当てる */
 const VIEW = 1.6;
 
-const outline = riftOutline(SEED);
-
-function ringImage() {
+function ringImage(seed: number, outline: readonly RiftPoint[]) {
   const path = (points: readonly RiftPoint[]) => points.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(3)} ${(-y).toFixed(3)}`).join('');
   const lines = `${path(outline)}Z`;
-  const cracks = riftCracks(SEED, outline).map(path).join('');
+  const cracks = riftCracks(seed, [...outline]).map(path).join('');
   const stroke = (d: string, color: string, width: number, opacity: number) =>
     `<path d='${d}' fill='none' stroke='${color}' stroke-width='${width}' stroke-opacity='${opacity}' stroke-linejoin='round'/>`;
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='${-VIEW} ${-VIEW} ${2 * VIEW} ${2 * VIEW}' preserveAspectRatio='none'>${[
@@ -37,9 +36,10 @@ function ringImage() {
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 
-const insideClip = `polygon(${outline
-  .map(([x, y]) => `${(((x + VIEW) / (2 * VIEW)) * 100).toFixed(1)}% ${(((VIEW - y) / (2 * VIEW)) * 100).toFixed(1)}%`)
-  .join(',')})`;
+const insideClip = (outline: readonly RiftPoint[]) =>
+  `polygon(${outline
+    .map(([x, y]) => `${(((x + VIEW) / (2 * VIEW)) * 100).toFixed(1)}% ${(((VIEW - y) / (2 * VIEW)) * 100).toFixed(1)}%`)
+    .join(',')})`;
 
 /**
  * 次の画風を用意する間はメインスレッドが止まるので、止まっていても動く
@@ -50,8 +50,16 @@ export function createRiftHint(after: Element) {
   element.className = 'rift-hint';
   element.hidden = true;
   element.innerHTML = '<div class="spot"><div class="ring"><div class="creep"><i><s></s></i><b></b></div></div><span></span></div>';
-  element.querySelector('b')!.style.backgroundImage = ringImage();
-  element.querySelector('i')!.style.clipPath = insideClip;
+  const edge = element.querySelector('b')!;
+  const inside = element.querySelector('i')!;
+  let seed: number | null = null;
+  const tear = (next: number) => {
+    if (next === seed) return;
+    seed = next;
+    const outline = riftOutline(seed);
+    edge.style.backgroundImage = ringImage(seed, outline);
+    inside.style.clipPath = insideClip(outline);
+  };
   const label = element.querySelector('span')!;
   after.after(element);
   element.addEventListener('animationend', (event) => {
@@ -64,17 +72,16 @@ export function createRiftHint(after: Element) {
     element.hidden = true;
     element.classList.remove('leaving');
   };
-  /**
-   * visible が false の画面では、用意の途中でも出さない。
-   * exit は本物の裂け目が開く画面上の位置で、輪をそこへ寄せながら消す
-   */
-  return (state: RiftHintState, visible = true, exit?: () => { x: number; y: number } | null) => {
+  /** quick の輪は、現れる前に隠すことがある */
+  const appeared = () => !element.classList.contains('quick') || performance.now() - shown >= QUICK_DELAY;
+
+  /** visible が false の画面では、用意の途中でも出さない */
+  const show = (state: RiftHintState, visible = true) => {
     const { phase, next } = state;
     if (phase === 'preparing' && visible && next) {
       if (element.hidden || element.classList.contains('leaving')) {
         hide();
         element.classList.toggle('quick', state.quick);
-        element.style.translate = '';
         shown = performance.now();
       }
       if (element.dataset.style !== next) {
@@ -87,14 +94,29 @@ export function createRiftHint(after: Element) {
         element.dataset.progress = progress;
         element.style.setProperty('--progress', progress);
       }
+      tear(state.seed);
       element.hidden = false;
     } else if (phase === 'opening' && visible) {
       if (element.hidden || element.classList.contains('leaving')) return;
       // まだ現れていない輪に消えるアニメーションを当てると、一瞬だけ光る
-      if (element.classList.contains('quick') && performance.now() - shown < QUICK_DELAY) return hide();
-      const to = exit?.();
-      if (to) element.style.translate = `${to.x - innerWidth * 0.5}px ${to.y - innerHeight * 0.38}px`;
+      if (!appeared()) return hide();
       element.classList.add('leaving');
     } else if (phase === 'idle' || !visible) hide();
+  };
+
+  return {
+    show,
+    /** 見えている輪の位置と大きさ。画面の端から端を -1〜1 とする (上が正)。見えていなければ null */
+    shape() {
+      if (element.hidden || element.classList.contains('leaving') || !appeared()) return null;
+      const { left, top, width, height } = edge.getBoundingClientRect();
+      // 輪郭の半径 1 は、要素の幅と高さの 1 / (2 * VIEW)
+      return {
+        x: ((left + width / 2) / innerWidth) * 2 - 1,
+        y: 1 - ((top + height / 2) / innerHeight) * 2,
+        halfWidth: width / VIEW / innerWidth,
+        halfHeight: height / VIEW / innerHeight,
+      };
+    },
   };
 }

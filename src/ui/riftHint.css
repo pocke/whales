@@ -1,10 +1,11 @@
 .rift-hint {
+  /* 輪の要素の高さ。縁はこの 1 / 1.6 の高さになるので、用意の始めに画面の 1 割、終わりに 3 割ほどになる */
+  --height: min(48vh, 90vw);
+  --size: calc(0.333 + 0.667 * var(--progress, 0));
   position: fixed;
   left: 50%;
   top: 38%;
   pointer-events: none;
-  translate: 0 0;
-  transition: translate 0.25s ease-out;
 }
 
 .rift-hint[hidden] {
@@ -19,19 +20,19 @@
   animation-delay: 0.3s;
 }
 
-/* 裂け目が開くのに合わせて、広がりながら消える */
+/* 本物の窓が同じ形から広がるので、光だけを短く薄れさせる */
 .rift-hint.leaving .spot {
-  animation: rift-leave 0.35s ease-in forwards;
+  animation: rift-leave 0.3s ease-out forwards;
 }
 
 /* 用意の進み具合まで大きくなる。進み具合が止まっている間は、creep が少しずつ広げる */
 .rift-hint .ring {
   position: absolute;
-  left: -21vmin;
-  top: -15vmin;
-  width: 42vmin;
-  height: 30vmin;
-  scale: calc(0.28 + 0.72 * var(--progress, 0));
+  left: calc(var(--height) * -0.7);
+  top: calc(var(--height) * -0.5);
+  width: calc(var(--height) * 1.4);
+  height: var(--height);
+  scale: var(--size);
   transition: scale 1.2s ease-out;
 }
 
@@ -48,7 +49,7 @@
 
 .rift-hint b {
   background-size: 100% 100%;
-  animation: rift-pulse 0.6s ease-in-out infinite alternate;
+  animation: rift-pulse 0.45s ease-in-out infinite alternate;
 }
 
 .rift-hint i {
@@ -93,14 +94,17 @@
 .rift-hint span {
   position: absolute;
   left: 0;
-  top: -13vmin;
-  translate: -50% 0;
+  top: 0;
+  /* 縁の上の端より上に置く */
+  translate: -50% calc(var(--height) * var(--size) * -0.35 - 100%);
+  transition: translate 1.2s ease-out;
   white-space: nowrap;
-  font-size: 0.95rem;
+  font-size: 1.15rem;
+  font-weight: bold;
   color: #fff;
-  text-shadow:
-    0 0 4px #1b2a6b,
-    0 0 10px #1b2a6b;
+  -webkit-text-stroke: 4px #14205a;
+  paint-order: stroke fill;
+  text-shadow: 0 1px 8px #14205a;
 }
 
 @keyframes rift-open {
@@ -112,20 +116,22 @@
 
 @keyframes rift-leave {
   to {
-    scale: 2 3;
+    scale: 1.2;
     opacity: 0;
   }
 }
 
 @keyframes rift-creep {
   to {
-    scale: 1.2;
+    scale: 1.1;
   }
 }
 
+/* 縁の揺れ */
 @keyframes rift-pulse {
   to {
-    opacity: 0.7;
+    scale: 1.06 0.95;
+    opacity: 0.75;
   }
 }
 
@@ -136,7 +142,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rift-hint,
+  .rift-hint span,
   .rift-hint .ring {
     transition: none;
   }

@@ -192,6 +192,52 @@ void main() {
   outColor = vec4(0.);
 }`;
 
+/** 画面の上の位置と大きさ。-1〜1 で画面の端から端 (上が正) */
+export interface ScreenShape {
+  x: number;
+  y: number;
+  halfWidth: number;
+  halfHeight: number;
+}
+
+/**
+ * 開きかけの窓の、裂け目の面の上の形。画面の from の位置と大きさから、世界の裂け目の形へ広がる。
+ * across は面に沿った横の向き、up は縦の、裂け目の中心からのずれ
+ */
+export function windowShape(
+  pose: RiftPose,
+  origin: { x: number; z: number },
+  camera: THREE.Camera,
+  from: ScreenShape,
+  openness: number,
+) {
+  const center = new THREE.Vector3(pose.x - origin.x, pose.y, pose.z - origin.z);
+  const normal = new THREE.Vector3(Math.cos(pose.yaw), 0, Math.sin(pose.yaw));
+  const side = new THREE.Vector3(Math.sin(pose.yaw), 0, -Math.cos(pose.yaw));
+  const eye = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld);
+  /** 画面の点の先にある、裂け目の面の上の点 */
+  const cast = (x: number, y: number) => {
+    const ray = new THREE.Vector3(x, y, 0.5).unproject(camera).sub(eye);
+    const reach = center.clone().sub(eye).dot(normal) / ray.dot(normal);
+    if (!(reach > 0 && Number.isFinite(reach))) return null;
+    const hit = ray.multiplyScalar(reach).add(eye).sub(center);
+    return { across: hit.dot(side), up: hit.y };
+  };
+  const at = cast(from.x, from.y);
+  const right = cast(from.x + from.halfWidth, from.y);
+  const top = cast(from.x, from.y + from.halfHeight);
+  const start = at && right && top
+    ? { across: at.across, up: at.up, halfWidth: Math.abs(right.across - at.across), halfHeight: Math.abs(top.up - at.up) }
+    : { across: 0, up: 0, halfWidth: pose.halfHeight * 0.14, halfHeight: pose.halfHeight * 0.1 };
+  const mix = (a: number, b: number) => a * (1 - openness) + b * openness;
+  return {
+    across: mix(start.across, 0),
+    up: mix(start.up, 0),
+    halfWidth: mix(start.halfWidth, pose.halfWidth),
+    halfHeight: mix(start.halfHeight, pose.halfHeight),
+  };
+}
+
 /** root 以下の材質のうち change が戻し方を返したものだけを変え、描いた後で戻す */
 function altered(
   root: THREE.Object3D,
@@ -500,14 +546,21 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
         dispose();
       }
     },
-    place(pose: RiftPose, origin: { x: number; z: number }, openness: number, seconds: number) {
-      const x = pose.x - origin.x;
-      const z = pose.z - origin.z;
-      // 開き始めは縦の細いひびで、そこから横に広がる
-      halfSize.value.set(pose.halfWidth * (0.015 + 0.985 * openness ** 2), pose.halfHeight * Math.min(1, openness * 2.2));
+    place(
+      pose: RiftPose,
+      origin: { x: number; z: number },
+      openness: number,
+      seconds: number,
+      camera: THREE.Camera,
+      from: ScreenShape,
+    ) {
+      const { across, up, halfWidth, halfHeight } = windowShape(pose, origin, camera, from, openness);
+      const x = pose.x - origin.x + Math.sin(pose.yaw) * across;
+      const z = pose.z - origin.z - Math.cos(pose.yaw) * across;
+      halfSize.value.set(halfWidth, halfHeight);
       time.value = seconds;
       for (const mesh of meshes) {
-        mesh.position.set(x, pose.y, z);
+        mesh.position.set(x, pose.y + up, z);
         mesh.rotation.y = Math.PI / 2 - pose.yaw;
       }
       // 面と同じ深度にならないように、縁は少し手前に置く

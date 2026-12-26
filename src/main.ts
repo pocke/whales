@@ -1,5 +1,4 @@
 import './ui/style.css';
-import { Vector3 } from 'three';
 import { createAbilityControls } from './abilityControls';
 import { swimSound } from './audio/ambience';
 import { createAudio } from './audio/audio';
@@ -79,13 +78,11 @@ function leaveSharedView() {
   if (shared) history.replaceState(null, '', keptUrl(location.href, terrainSeed));
 }
 let stage: ReturnType<typeof createStyleStage> | undefined;
-/** 本物の裂け目の中心の、画面上の位置。start() でカメラができてから差し替える */
-let riftOnScreen: () => { x: number; y: number } | null = () => null;
 function showRiftHint() {
   if (!stage) return;
   const { phase, next } = stage.rift;
   const visible = screen.name !== 'photo' && screen.name !== 'select';
-  riftHint({ phase, next, progress: stage.progress, quick: stage.quick }, visible, riftOnScreen);
+  riftHint.show({ phase, next, progress: stage.progress, quick: stage.quick, seed: stage.seed }, visible);
 }
 function requestStyle(next: StyleId) {
   // 眠る長さを数字キーで選べるように、眠る画面でも切り替えない
@@ -477,7 +474,10 @@ function start() {
     initial: style,
     floor: seabed,
     onEvent(event) {
-      if (event === 'open') audio.playEffect('riftOpen');
+      if (event === 'open') {
+        audio.playEffect('riftOpen');
+        rifts.openFrom(riftHint.shape());
+      }
       if (event === 'enter') audio.playEffect('riftPass');
       if (event === 'switch' && quality.style(rifts.rift.style)) resize();
       if (query.has('debug')) document.body.dataset.rift = `${rifts.rift.phase} ${rifts.rift.style}`;
@@ -487,13 +487,6 @@ function start() {
     mayPrewarm: () => screen.name === 'title' || screen.name === 'menu' || screen.name === 'settings',
   }));
   if (query.has('debug')) Object.assign((window as unknown as { whales: object }).whales, { rift: rifts.rift });
-  riftOnScreen = () => {
-    const { pose } = rifts.rift;
-    if (!pose) return null;
-    const point = new Vector3(pose.x - world.origin.x, pose.y, pose.z - world.origin.z).project(renderer.camera);
-    // カメラの後ろの点は、映すと画面の反対側に出る
-    return point.z < 1 && point.z > -1 ? { x: ((point.x + 1) / 2) * innerWidth, y: ((1 - point.y) / 2) * innerHeight } : null;
-  };
   rifts.view.preload();
   // 予熱に失敗しても、最初に描くときにコンパイルされるので遊べる
   warmed = renderer.warmUp(rifts.view.warmUpTargets()).catch((error: unknown) => console.error(error));

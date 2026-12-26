@@ -14,7 +14,7 @@ import {
   type RiftEvent,
 } from '../sim/rift';
 import type { World } from '../sim/world';
-import { createRiftPortal, type RiftSide } from './rift';
+import { createRiftPortal, type RiftSide, type ScreenShape } from './rift';
 import { setRiftClip, type RiftClip } from './riftClip';
 import type { createRenderer, RiftPass, View } from './renderer';
 import { STYLES, type StyleId } from './style';
@@ -46,6 +46,9 @@ export interface StageOptions {
   mayPrewarm?(): boolean;
 }
 
+/** 輪が出ていないときに窓が開き始める場所。輪が出る位置 (画面の幅の 50%、高さの 38%) と、出た直後の大きさ */
+const RING_PLACE = { x: 0, y: 0.24, halfHeight: 0.1 };
+
 /** 今の画風の場面を持ち、切り替えの裂け目を進める */
 export function createStyleStage(options: StageOptions) {
   const { renderer, createView, load, floor, onEvent, onChange, mayPrewarm = () => true } = options;
@@ -62,6 +65,8 @@ export function createStyleStage(options: StageOptions) {
   let preparing: StyleId | null = null;
   let ready: StyleId | null = null;
   let seed = 1;
+  /** 裂け目が開き始める、画面の上の形 */
+  let opensFrom: ScreenShape | null = null;
   /** preparing の用意が済んだ割合 */
   let progress = 0;
   /** 一度用意し終えた画風。次に選ばれたときは、ほとんど待たない */
@@ -78,7 +83,7 @@ export function createStyleStage(options: StageOptions) {
     progress = 0.05;
     const view = viewOf(style);
     view.update(world, herd, renderer.camera);
-    portal.shape(seed++);
+    portal.shape(seed);
     await view.warmUp?.(renderer.webgl, renderer.camera);
     if (!wanted(style)) return false;
     progress = 0.2;
@@ -191,6 +196,14 @@ export function createStyleStage(options: StageOptions) {
     get quick() {
       return rift.next !== null && warmed.has(rift.next);
     },
+    /** 次に開く裂け目の縁の形を決める値 */
+    get seed() {
+      return seed;
+    },
+    /** 次に開く裂け目が広がり始める形。null なら、輪が出る位置の小さな形から */
+    openFrom(shape: ScreenShape | null) {
+      opensFrom = shape;
+    },
     requestStyle(style: StyleId) {
       requestStyle(rift, style);
       if (ready !== null && ready !== rift.next) drop(ready);
@@ -226,7 +239,9 @@ export function createStyleStage(options: StageOptions) {
         dt,
       );
       for (const event of events) {
+        if (event === 'open') opensFrom = null;
         if (event === 'switch') {
+          seed++;
           current.release?.();
           current = viewOf(rift.style);
           for (const view of views.values()) setRiftClip(view.clip, 0);
@@ -246,7 +261,11 @@ export function createStyleStage(options: StageOptions) {
       setRiftClip(current.clip, -1, pose, world.origin);
       setRiftClip(next.clip, 1, pose, world.origin);
       const passed = rift.phase === 'diving' ? rift.time : 0;
-      portal.place(pose, world.origin, riftOpenness(rift), rift.phase === 'opening' ? rift.time : passed + OPEN_SECONDS);
+      // 画面の上で、横が縦の 1.4 倍の輪
+      const projection = (camera as THREE.PerspectiveCamera).projectionMatrix.elements;
+      const from = opensFrom ?? { ...RING_PLACE, halfWidth: (RING_PLACE.halfHeight * 1.4 * projection[0]) / projection[5] };
+      camera.updateMatrixWorld();
+      portal.place(pose, world.origin, riftOpenness(rift), rift.phase === 'opening' ? rift.time : passed + OPEN_SECONDS, camera, from);
       return { view: current, pass: portal.pass(current, next) };
     },
   };
