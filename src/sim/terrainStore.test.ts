@@ -14,6 +14,26 @@ describe('terrain store', () => {
     expect(store.update([id(0), id(1), id(2)], 2)).toEqual([id(2)]);
   });
 
+  it('requests the next chunks of the same list after one arrives', () => {
+    const store = createStore(8);
+    store.update([id(0), id(1), id(2), id(3)], 2);
+    store.receive(id(0), range);
+    expect(store.next(2)).toEqual([id(2)]);
+    store.receive(id(2), range);
+    store.receive(id(1), range);
+    expect(store.next(2)).toEqual([id(3)]);
+    expect(store.next(2)).toEqual([]);
+  });
+
+  it('asks again for a chunk without a slot only when the list is chosen again', () => {
+    const store = createStore(1);
+    store.update([id(0), id(1)], 2);
+    store.receive(id(0), range);
+    expect(store.receive(id(1), range)).toBeNull();
+    expect(store.next(2)).toEqual([]);
+    expect(store.update([id(0), id(1)], 2)).toEqual([id(1)]);
+  });
+
   it('discards a result which is no longer wanted', () => {
     const store = createStore(8);
     store.update([id(0)], 4);

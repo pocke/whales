@@ -39,7 +39,6 @@ export function createTerrainSource(terrain: Terrain, maxLayers: number) {
   detail.anisotropy = 4;
   detail.needsUpdate = true;
 
-  let wanted: ChunkId[] = [];
   let draw: DrawChunk[] = [];
   let complete = false;
   let dirty = true;
@@ -65,7 +64,7 @@ export function createTerrainSource(terrain: Terrain, maxLayers: number) {
         dirty = true;
         source.onChange();
       }
-      dispatch();
+      dispatch(store.next(workers.length * PER_WORKER));
     };
     worker.onerror = (event) => {
       console.error(event.message || 'terrain worker failed');
@@ -74,8 +73,8 @@ export function createTerrainSource(terrain: Terrain, maxLayers: number) {
     return state;
   });
 
-  function dispatch() {
-    for (const id of store.update(wanted, workers.length * PER_WORKER)) {
+  function dispatch(ids: readonly ChunkId[]) {
+    for (const id of ids) {
       const worker = workers.reduce((a, b) => (b.busy < a.busy ? b : a));
       worker.busy++;
       worker.send({ id });
@@ -118,9 +117,8 @@ export function createTerrainSource(terrain: Terrain, maxLayers: number) {
       const length = Math.hypot(dx, dz) || 1;
       const view = { x, z, forwardX: dx / length, forwardZ: dz / length };
       const selection = selectChunks(view, splitFactor, (id) => store.get(chunkKey(id)) !== undefined);
-      wanted = selection.wanted;
       complete = selection.complete;
-      dispatch();
+      dispatch(store.update(selection.wanted, workers.length * PER_WORKER));
       draw = selection.draw.flatMap((id) => {
         const chunk = store.get(chunkKey(id));
         return chunk ? [{ ...id, ...chunk }] : [];
