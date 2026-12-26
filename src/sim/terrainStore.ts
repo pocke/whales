@@ -7,10 +7,10 @@ export interface LoadedChunk extends HeightRange {
 
 /** 読み込んだチャンクと、生成中のチャンクを管理する。slot はテクスチャの層の番号 */
 export function createStore(capacity: number) {
-  const loaded = new Map<string, LoadedChunk & { usedAt: number }>();
-  const pending = new Set<string>();
+  const loaded = new Map<number, LoadedChunk & { usedAt: number }>();
+  const pending = new Set<number>();
   const free = Array.from({ length: capacity }, (_, i) => capacity - 1 - i);
-  let wantedNow = new Set<string>();
+  let wantedNow = new Set<number>();
   let now = 0;
   /** 直前の update の wanted と、そのうち見終えた数 */
   let queue: ChunkId[] = [];
@@ -18,7 +18,7 @@ export function createStore(capacity: number) {
 
   function takeSlot() {
     if (free.length) return free.pop()!;
-    let oldest: string | undefined;
+    let oldest: number | undefined;
     let usedAt = now;
     for (const [key, chunk] of loaded) {
       if (chunk.usedAt < usedAt) {
@@ -47,7 +47,7 @@ export function createStore(capacity: number) {
 
   return {
     next,
-    get: (key: string): LoadedChunk | undefined => loaded.get(key),
+    get: (key: number): LoadedChunk | undefined => loaded.get(key),
     get pendingCount() {
       return pending.size;
     },

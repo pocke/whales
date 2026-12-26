@@ -356,11 +356,12 @@ function instanced(shape: THREE.BufferGeometry, capacity: number, grounded = fal
   return {
     geometry,
     clear: () => void (count = 0),
-    add(x: number, y: number, z: number, height: number, tint: number, rank: number, slope?: ArrayLike<number>) {
+    /** slope は slopes の at から 3 つ。部分配列を作ると、草の数だけごみが出る */
+    add(x: number, y: number, z: number, height: number, tint: number, rank: number, slopes?: ArrayLike<number>, at = 0) {
       if (count >= capacity) return;
       place.setXYZW(count, x, y, z, height);
       form.setXY(count, tint, rank);
-      if (slope) ground.setXYZ(count, slope[0]!, slope[1]!, slope[2]!);
+      if (slopes) ground.setXYZ(count, slopes[at]!, slopes[at + 1]!, slopes[at + 2]!);
       count++;
     },
     flush() {
@@ -440,8 +441,12 @@ export function createForest(lighting: Lighting, style: StyleId, terrain: Terrai
         const tx = data[at]!;
         const tz = data[at + 1]!;
         const ground = data[at + low]!;
-        const dist = Math.hypot(tx - x, ground - y, tz - z);
-        const [height, kind, tint, rank] = [data[at + 4]!, data[at + 5]!, data[at + 6]!, data[at + 7]!];
+        // Math.hypot と分割代入は確保するので、木の数だけ繰り返すここでは使わない
+        const dist = Math.sqrt((tx - x) ** 2 + (ground - y) ** 2 + (tz - z) ** 2);
+        const height = data[at + 4]!;
+        const kind = data[at + 5]!;
+        const tint = data[at + 6]!;
+        const rank = data[at + 7]!;
         if (!shown(rank, dist, detail)) continue;
         if (dist < NEAR_END + REFILL) near[kind]!.add(tx - origin.x, ground, tz - origin.z, height, tint, rank);
         if (dist > NEAR_START - REFILL) far.add(tx - origin.x, ground, tz - origin.z, height, tint, kind + Math.min(rank, 0.999));
@@ -457,8 +462,8 @@ export function createForest(lighting: Lighting, style: StyleId, terrain: Terrai
       for (let at = 0; at < data.length; at += GRASS_STRIDE) {
         const gx = data[at]!;
         const gz = data[at + 1]!;
-        if (Math.hypot(gx - x, gz - z) > GRASS_RADIUS + REFILL || data[at + 5]! > detail) continue;
-        grass.add(gx - origin.x, data[at + low]!, gz - origin.z, data[at + 4]!, data[at + 5]!, 0, data.subarray(at + 6, at + 9));
+        if ((gx - x) ** 2 + (gz - z) ** 2 > (GRASS_RADIUS + REFILL) ** 2 || data[at + 5]! > detail) continue;
+        grass.add(gx - origin.x, data[at + low]!, gz - origin.z, data[at + 4]!, data[at + 5]!, 0, data, at + 6);
       }
     }
     grass.flush();
