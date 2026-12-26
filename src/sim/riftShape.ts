@@ -14,6 +14,12 @@ function random(seed: number) {
   };
 }
 
+/** 低く飛んでいるときの裂け目は地面のすぐ上に開く。高さによらず、半高より下へはほとんど伸ばさない */
+const squash = (y: number) => (y < -1 ? -1 + (y + 1) * 0.15 : y);
+
+/** 下へ伸びるはずだった長さは、地面に沿うように side の向きへ回す。点ごとに向きを決めると、真下でひびが左右に飛ぶ */
+const bend = (x: number, y: number, side: number): RiftPoint => [x + side * (squash(y) - y), squash(y)];
+
 const polar = (angle: number, radius: number): RiftPoint => [Math.cos(angle) * radius, Math.sin(angle) * radius];
 
 /** 反時計回りのぎざぎざの輪郭。どこも半径 0.75 より内側には入らない */
@@ -27,7 +33,8 @@ export function riftOutline(seed: number): RiftPoint[] {
     // 内向きと外向きを交互にして、破れた縁の歯を作る
     const tooth = (i % 2 === 0 ? 1 : -1) * (0.02 + 0.07 * next() ** 2);
     const shard = next() < 0.08 ? 0.1 : 0;
-    return polar(angle, 0.96 + swell + tooth + shard);
+    const [x, y] = polar(angle, 0.96 + swell + tooth + shard);
+    return [x, squash(y)];
   });
 }
 
@@ -38,11 +45,12 @@ export function riftCracks(seed: number, outline: readonly RiftPoint[]): RiftPoi
   const walk = (from: RiftPoint, heading: number, length: number, segments: number) => {
     const points = [from];
     let [x, y] = from;
+    const side = x < 0 ? -1 : 1;
     for (let i = 0; i < segments; i++) {
       const angle = heading + (next() - 0.5) * 1.1;
       x += (Math.cos(angle) * length) / segments;
       y += (Math.sin(angle) * length) / segments;
-      points.push([x, y]);
+      points.push(bend(x, y, side));
     }
     return points;
   };
@@ -53,7 +61,10 @@ export function riftCracks(seed: number, outline: readonly RiftPoint[]): RiftPoi
     const trunk = walk([x, y], out, 0.2 + 0.55 * next() ** 1.5, 4);
     // 曲がりが重なって内へ戻る幹は、まっすぐ外へ伸ばし直す
     const [endX, endY] = trunk[trunk.length - 1];
-    if (Math.hypot(endX, endY) <= Math.hypot(x, y) + 0.1) trunk.splice(1, 4, polar(out, Math.hypot(x, y) + 0.3));
+    if (Math.hypot(endX, endY) <= Math.hypot(x, y) + 0.1) {
+      const [farX, farY] = polar(out, Math.hypot(x, y) + 0.5);
+      trunk.splice(1, 4, bend(farX, farY, x < 0 ? -1 : 1));
+    }
     cracks.push(trunk);
     if (next() < 0.6 && trunk.length > 2) cracks.push(walk(trunk[2], out + (next() < 0.5 ? -0.9 : 0.9), 0.1 + 0.15 * next(), 2));
   }
