@@ -58,7 +58,7 @@ test('hurries to the hour chosen when woken by a key', async ({ page }) => {
   await page.locator('#sleep-start').click();
   await expect.poll(() => hour(page), WAKE).toBeGreaterThan(20.5);
   await Promise.all([hurried(page), page.keyboard.press('KeyW')]);
-  await expect(page.locator('#sleep-notice')).toBeHidden();
+  await expect(page.locator('#sleep-notice')).toHaveAttribute('hidden', '');
   await shown(page, 'playing', WAKE);
   expect(await hour(page)).toBeCloseTo(2, 2);
 });
