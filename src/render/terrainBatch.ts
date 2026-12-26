@@ -95,6 +95,7 @@ export function createBatch(
 ) {
   const data = new Float32Array(source.capacity * 4);
   const instances = new THREE.DataTexture(data, source.capacity, 1, THREE.RGBAFormat, THREE.FloatType);
+  instances.needsUpdate = true;
   material.uniforms['instances'] = { value: instances };
 
   const mesh = new THREE.Mesh(geometry, material);
@@ -105,19 +106,33 @@ export function createBatch(
   mesh.onBeforeRender = (_renderer, _scene, camera) => {
     matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(matrix, camera.coordinateSystem, camera.reversedDepth);
-    let count = 0;
-    for (const chunk of source.draw) {
+    const { draw } = source;
+    let end = 0;
+    let changed = false;
+    const write = (value: number) => {
+      if (data[end] !== value) {
+        data[end] = value;
+        changed = true;
+      }
+      end++;
+    };
+    for (let i = 0; i < draw.length; i++) {
+      const chunk = draw[i]!;
       if (!visible(chunk, camera)) continue;
       const size = chunkSize(chunk.level);
       const { x, z } = chunkOffset(chunk, origin);
-      const [low, high] = heightRange(chunk);
-      box.min.set(x, low, z);
-      box.max.set(x + size, high, z + size);
+      // 分割代入は配列のイテレータを確保する
+      const range = heightRange(chunk);
+      box.min.set(x, range[0], z);
+      box.max.set(x + size, range[1], z + size);
       if (!frustum.intersectsBox(box)) continue;
-      data.set([x, z, chunk.level, chunk.slot], count++ * 4);
+      write(x);
+      write(z);
+      write(chunk.level);
+      write(chunk.slot);
     }
-    geometry.instanceCount = count;
-    instances.needsUpdate = true;
+    geometry.instanceCount = end / 4;
+    if (changed) instances.needsUpdate = true;
     material.uniformsNeedUpdate = true;
   };
   return mesh;
