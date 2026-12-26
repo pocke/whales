@@ -670,3 +670,33 @@ describe('a head which stands above the line to the nose', () => {
     expect(at(-nose - 0.5)).toEqual(['breach']);
   });
 });
+
+describe('the nose of a jumping body touching the water again', () => {
+  it('leaves the water running off the body as it was', () => {
+    const fx = createWaterFx();
+    const since: number[] = [];
+    for (let i = 0; i < 200; i++) {
+      const t = i / 60;
+      const y = -6 + 14 * t - 4.9 * t * t;
+      const vy = 14 - 9.8 * t;
+      stepWaterFx(fx, [{ ...body(y, vy, 7), x: 8 * t, pitch: Math.atan2(vy, 8) }], 1 / 60);
+      if (y > 0 && fx.wet[0]) since.push(fx.wet[0].since);
+      else if (since.length > 0 && y > 0) since.push(-1);
+    }
+    expect(bursts(fx).map((s) => s.kind)).toContain('enter');
+    expect(since).toEqual([...since].sort((a, b) => a - b));
+  });
+});
+
+describe('a head which stands higher than the rest, going into the water', () => {
+  it('does not splash before the underside touches', () => {
+    for (const pitch of [-0.5, 0.5]) {
+      const fx = createWaterFx();
+      const low = 8 * Math.sin(0.5);
+      const whale = (y: number) => ({ ...body(y, -8, 16), pitch, brow: 0.055 });
+      stepWaterFx(fx, [whale(low + 1.2)], 1 / 60);
+      expect(stepWaterFx(fx, [whale(low + 0.2)], 1 / 60)).toEqual([]);
+      expect(stepWaterFx(fx, [whale(low - 0.2)], 1 / 60).map((e) => e.kind)).toEqual(['enter']);
+    }
+  });
+});

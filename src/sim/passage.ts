@@ -29,10 +29,11 @@ export function girthAt(a: number) {
   return low + ((high - low) * (at - from)) / (to - from);
 }
 
-/** 体の中心から、いちばん高い所 (いちばん低い所) までの高さ */
+/** 体の中心から、いちばん高い所までと、いちばん低い所までの高さ。brow は頭の上側だけの張り出し */
 export function bodyExtent({ length, pitch, brow = 0 }: Pick<Body, 'length' | 'pitch' | 'brow'>) {
-  const radius = length * GIRTH;
-  return Math.max((length / 2) * Math.abs(Math.sin(pitch)) + brow * length * Math.cos(pitch), radius * Math.cos(pitch));
+  const bottom = Math.max((length / 2) * Math.abs(Math.sin(pitch)), length * GIRTH * Math.cos(pitch));
+  const head = (length / 2) * Math.sin(pitch) + brow * length * Math.cos(pitch);
+  return { top: Math.max(bottom, head), bottom };
 }
 
 /** 弾け始めの広がりと、頭が抜け切るまでの時間が通り抜けに占める割合 */
@@ -62,12 +63,13 @@ export function passageOf(body: Body, kind: 'enter' | 'exit', velocity: { vx: nu
   // 水平に近い体は端から端まで一度に触れるので、中心で始まっても全体を通り道にする
   const half = fromCentre && Math.abs(body.pitch) > 0.2;
   const headFirst = kind === 'exit' ? body.pitch >= 0 : body.pitch <= 0;
-  const extent = bodyExtent(body);
+  const { top, bottom } = bodyExtent(body);
+  const [leading, trailing] = kind === 'exit' ? [top, bottom] : [bottom, top];
   const speed = Math.max(Math.abs(body.vy), CALM_SPEED);
   // 跳ねるときは中心が水面を越えた所で加速するので (flight.ts の launch)、後ろ半分は速く抜ける
   const leaps = kind === 'exit' && body.vy >= BREACH_VERTICAL && body.pitch > 0.2;
-  const rest = extent / (leaps ? Math.max(speed, leapSpeed(body.vy, body.length)) : speed);
-  const seconds = half ? rest : extent / speed + rest;
+  const rest = trailing / (leaps ? Math.max(speed, leapSpeed(body.vy, body.length)) : speed);
+  const seconds = half ? rest : leading / speed + rest;
   const reach = (headFirst ? 1 : -1) * (body.length / 2) * Math.cos(body.pitch);
   const from = half ? 0 : reach;
   const first = { x: body.x + Math.cos(body.yaw) * from, z: body.z + Math.sin(body.yaw) * from };
@@ -93,7 +95,7 @@ export interface Dome {
 export function domeOf(body: Body, velocity: { vx: number; vz: number }): Dome | null {
   if (body.vy <= 0.3 || body.y >= 0) return null;
   const radius = body.length * GIRTH;
-  const depth = -(body.y + bodyExtent(body));
+  const depth = -(body.y + bodyExtent(body).top);
   const lead = Math.max(1, body.vy * 0.3);
   if (depth >= lead || depth <= -radius) return null;
   const near = depth > 0 ? smoothstep(1 - depth / lead) : 1 - smoothstep(-depth / radius);

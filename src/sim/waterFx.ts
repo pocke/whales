@@ -106,7 +106,8 @@ export function surfaceCrossing(body: Body): Crossing | null {
   const radius = body.length * GIRTH;
   const half = body.length / 2;
   const slope = Math.sin(body.pitch);
-  const reach = bodyExtent(body);
+  const extent = bodyExtent(body);
+  const reach = body.y >= 0 ? extent.bottom : extent.top;
   if (Math.abs(body.y) >= reach) return null;
   // -y / slope は水平の前後で符号ごと跳ぶので、水平に近づくと 0 へ寄せる
   const along = clamp((-body.y * slope) / (slope ** 2 + LEVEL_SLOPE ** 2), -half, half);
@@ -284,8 +285,8 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
     if (!track) {
       track = {
         y: body.y,
-        top: body.y + bodyExtent(body),
-        bottom: body.y - bodyExtent(body),
+        top: body.y + bodyExtent(body).top,
+        bottom: body.y - bodyExtent(body).bottom,
         passed: null,
         quiet: false,
         pending: null,
@@ -306,8 +307,9 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
       fx.tracks.set(body.id, track);
     }
     if (crossing) wake(fx, track, body, crossing);
-    const top = body.y + bodyExtent(body);
-    const bottom = body.y - bodyExtent(body);
+    const extent = bodyExtent(body);
+    const top = body.y + extent.top;
+    const bottom = body.y - extent.bottom;
     const centre = track.y >= 0 && body.y < 0 ? 'enter' : track.y < 0 && body.y >= 0 ? 'exit' : null;
     // 体の中心を待たずに、先の端が触れた時に始める
     const leading =
@@ -358,7 +360,7 @@ export function stepWaterFx(fx: WaterFx, bodies: Iterable<Body>, dt: number): Sp
       // 入る体は、中心が越えるまで胴の大半が水の上にあって、水が流れ続ける
       if (kind === 'exit' || !leading) track.dripUntil = kind === 'exit' && !calm && strength > 0.2 ? fx.time + DRIP_SECONDS : 0;
       track.nextDrip = fx.time + DRIP_INTERVAL;
-      if (track.dripUntil > 0) track.leftAt = fx.time;
+      if (kind === 'exit' && track.dripUntil > 0) track.leftAt = fx.time;
     }
     if (fx.time < track.dripUntil && fx.time >= track.nextDrip && body.y > 0) {
       track.nextDrip = fx.time + DRIP_INTERVAL;
