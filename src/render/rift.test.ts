@@ -182,3 +182,57 @@ describe('requestAll', () => {
     expect(asked()).toBe(0);
   });
 });
+
+describe('warmUp of shaders which are already compiled', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** 1 回描くと次のフレームが cost だけ延びる。フレームごとに、描いた物の数を数える */
+  async function drawsPerFrame(cost: number, parallel: boolean) {
+    let now = 0;
+    let pending = 0;
+    const frames = [0];
+    vi.stubGlobal('requestAnimationFrame', (callback: (now: number) => void) => {
+      now += 16 + pending;
+      pending = 0;
+      frames.push(0);
+      callback(now);
+    });
+    const webgl = {
+      autoClear: true,
+      extensions: { has: () => parallel },
+      setRenderTarget() {},
+      setClearAlpha() {},
+      getDrawingBufferSize: (size: THREE.Vector2) => size.set(8, 8),
+      compileAsync: async () => {},
+      render(object: THREE.Object3D) {
+        if (!object.name.startsWith('m')) return;
+        frames[frames.length - 1]!++;
+        pending += cost;
+      },
+    } as unknown as THREE.WebGLRenderer;
+    const side = (count: number) => {
+      const scene = new THREE.Scene();
+      for (let i = 0; i < count; i++) scene.add(mesh(`m${i}`));
+      return { scene, clipped: new THREE.Group() } as unknown as RiftSide;
+    };
+    const portal = createRiftPortal(true);
+    portal.shape(1);
+    await portal.warmUp(webgl, new THREE.PerspectiveCamera(), side(0), side(40));
+    return frames;
+  }
+
+  it('draws several in a frame while the frames stay even', async () => {
+    const frames = await drawsPerFrame(0, true);
+    expect(Math.max(...frames)).toBeGreaterThanOrEqual(4);
+    expect(frames.filter((count) => count > 0).length).toBeLessThanOrEqual(12);
+  });
+
+  it('goes back to one a frame where drawing stretches it', async () => {
+    const frames = await drawsPerFrame(20, true);
+    expect(Math.max(...frames)).toBeLessThanOrEqual(2);
+  });
+
+  it('draws one a frame without the parallel compile', async () => {
+    expect(Math.max(...(await drawsPerFrame(0, false)))).toBe(1);
+  });
+});

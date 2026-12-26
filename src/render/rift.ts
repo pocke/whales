@@ -296,6 +296,10 @@ export const punching = (root: THREE.Object3D, draw: () => void) =>
 /** 描いたことのある物を、1 フレームでまとめて温める時間 (ミリ秒) */
 const WARM_SLICE = 8;
 
+/** 裏でコンパイルできる環境で、1 フレームに初めて描く物の数の上限と、数を 1 に戻すフレームの延び (ミリ秒) */
+const BATCH_DRAWS = 8;
+const DRAW_STRETCH = 8;
+
 /** 選ばれた画風の用意で、描く物より先にコンパイルを頼んでおく数 */
 const AHEAD = 4;
 /**
@@ -588,8 +592,8 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
       }
     },
     /**
-     * 裂け目を開く瞬間に止まらないように、画面の外へ先に描く。
-     * シェーダーのコンパイルと描画の状態の用意は、初めて描く材質ごとにフレームを譲って分散する
+     * 裂け目を開く瞬間に止まらないように、画面の外へ先に描く。初めて描く材質は、フレームを譲りながら分散する。
+     * 裏でコンパイルできる環境では、フレームが延びない間、1 フレームに描く数を増やす
      */
     async warmUp(
       webgl: THREE.WebGLRenderer,
@@ -604,7 +608,15 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
       const buffer = createBuffer();
       const { passes, dispose } = passesOf(next);
       try {
+        const frame = () => new Promise<number>(requestAnimationFrame);
+        // 何も描かないフレームの長さを、延びを調べる基準にする
+        let last = parallel(webgl) ? await frame() : 0;
+        const shortest = parallel(webgl) ? (await frame()) - last : 0;
+        last += shortest;
         let slice = performance.now();
+        /** このフレームで初めて描いてよい数と、描いた数 */
+        let quota = 1;
+        let count = 0;
         for (const [i, item] of passes.entries()) {
           if (!wanted()) return;
           const later = passes[i + AHEAD - 1];
@@ -612,8 +624,12 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
           const first = fresh(item);
           await warmOne(webgl, camera, item, buffer);
           onProgress((i + 1) / passes.length);
-          if (!first && performance.now() - slice < WARM_SLICE) continue;
-          await new Promise(requestAnimationFrame);
+          if (first) count++;
+          if (performance.now() - slice < WARM_SLICE && count < quota) continue;
+          const now = await frame();
+          if (parallel(webgl)) quota = now - last - shortest > DRAW_STRETCH ? 1 : Math.min(BATCH_DRAWS, quota * 2);
+          last = now;
+          count = 0;
           slice = performance.now();
         }
         if (!wanted()) return;
