@@ -1,5 +1,5 @@
 import type { Vec3 } from '../sim/flight';
-import { ambienceLevels, type Surroundings } from './ambience';
+import { ambienceLevels, ambienceTimeConstant, type Surroundings } from './ambience';
 import { whaleCall, type CallKind, type Species } from './calls';
 import { effectScore, type EffectName } from './effects';
 import { impulseResponse } from './impulse';
@@ -14,6 +14,8 @@ export type { CallKind, EffectName, Listener, Species };
 
 export interface AudioState extends Surroundings {
   listener: Listener;
+  /** 蹴りの強さ (kick.amount) */
+  kickAmount?: number;
 }
 
 /** どれも 0〜1 */
@@ -425,7 +427,7 @@ export function createAudio({ createContext = defaultContext, musicSeed = Date.n
       try {
         const levels = ambienceLevels(state);
         for (const [name, param] of Object.entries(graph.ambience)) {
-          param.setTargetAtTime(levels[name as keyof typeof levels], now, 0.6);
+          param.setTargetAtTime(levels[name as keyof typeof levels], now, ambienceTimeConstant(name, state.kickAmount));
         }
         for (const { position, place } of playing) if (position) place(spatialize(listener, position));
         scheduleMusic(state.hour);

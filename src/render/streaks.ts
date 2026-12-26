@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { MAX_DT, type WhaleState } from '../sim/flight';
+import { kickSurge } from '../sim/kick';
 import { createRandom } from '../sim/math';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
@@ -123,13 +124,14 @@ export function createStreaks(lighting: Lighting, style: StyleId) {
     draw(whale: WhaleState | null, length: number, time: number) {
       const dt = Math.min(Math.max(0, time - last), MAX_DT);
       last = time;
-      mesh.visible = whale !== null && whale.dash > 0.02;
+      const amount = whale ? Math.min(1, whale.dash + 0.5 * kickSurge(whale, whale.tempo)) : 0;
+      mesh.visible = amount > 0.02;
       if (!whale || !mesh.visible) return;
       const { position, yaw, pitch } = whale;
       uniforms.head.value.set(position.x, position.y, position.z);
       uniforms.forward.value.set(Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch), Math.sin(yaw) * Math.cos(pitch));
       uniforms.flow.value = (uniforms.flow.value + (whale.speed * dt) / (SPAN * length)) % 1;
-      uniforms.amount.value = whale.dash;
+      uniforms.amount.value = amount;
       uniforms.bodyLength.value = length;
     },
   };

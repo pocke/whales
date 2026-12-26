@@ -191,8 +191,32 @@ describe('restWorld', () => {
   it('lets go of a dash it fell asleep in', () => {
     const world = createWorld();
     world.whale.dash = 1;
+    Object.assign(world.whale.kick, { amount: 1, brace: 1, left: 2, power: 1, held: true });
+    restWorld(world, 'humpback', 14, () => 0, 1 / 60);
+    expect(world.whale.kick.amount).toBeGreaterThan(0.9);
+    expect(world.whale.kick.brace).toBeGreaterThan(0.9);
     run(5, (dt) => restWorld(world, 'humpback', 14, () => 0, dt));
     expect(world.whale.dash).toBeLessThan(0.01);
+    expect(world.whale.kick.amount).toBeLessThan(0.01);
+    expect(world.whale.kick.brace).toBeLessThan(0.01);
+  });
+
+  it('slows a kicking tail down gradually', () => {
+    const world = createWorld();
+    const { whale } = world;
+    const advance = (step: () => void) => {
+      const from = whale.swimPhase;
+      step();
+      return whale.swimPhase - from;
+    };
+    const dash = () => stepWhale(whale, { ...NO_CONTROLS, dash: 1 }, 1 / 60, () => -100);
+    for (let i = 0; i < 30; i++) dash();
+    let previous = advance(dash);
+    for (let i = 0; i < 120; i++) {
+      const next = advance(() => restWorld(world, 'humpback', 14, () => -100, 1 / 60));
+      expect(Math.abs(next - previous)).toBeLessThan(0.15);
+      previous = next;
+    }
   });
 
   it('beats the tail on as it was', () => {

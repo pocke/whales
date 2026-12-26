@@ -11,4 +11,8 @@ export function verticalFov(aspect: number): number {
 /** ダッシュ中に広げる画角 (度) */
 const DASH_WIDENING = 7;
 
-export const dashWidening = (dash: number, reducedMotion: boolean) => (reducedMotion ? 0 : DASH_WIDENING * dash);
+/** 尾の打ち下ろしに合わせて、さらに広げる画角 (度) */
+const KICK_WIDENING = 1.5;
+
+export const dashWidening = (dash: number, reducedMotion: boolean, surge = 0) =>
+  reducedMotion ? 0 : DASH_WIDENING * dash + KICK_WIDENING * surge;

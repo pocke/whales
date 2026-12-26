@@ -19,6 +19,7 @@ import { createStyleStage } from './render/styleStage';
 import { createTerrainSource } from './render/terrainSource';
 import { cameraScaleFor, createCamera, stepCamera } from './sim/camera';
 import { MAX_DT, MAX_SPEED } from './sim/flight';
+import { createKick, kickSurge } from './sim/kick';
 import { createDrawPace, frameTimes } from './sim/pace';
 import { createHerd, createSurroundings, observe, stepHerd } from './sim/herd';
 import { createQualityControl } from './settings/quality';
@@ -444,9 +445,9 @@ function start() {
     const { whale } = world;
     // 選択画面ではクジラと時計を止めたまま、泳ぐ動きと雨や波だけを進める
     const viewed = name === 'photo' ? photo.camera(whale, photoFloor) : name === 'select' ? preview.camera : camera;
-    const swimming = { ...whale, swimPhase: whale.swimPhase + preview.seconds * 1.2, roll: 0, yawRate: 0, speed: Math.min(whale.speed, MAX_SPEED), dash: 0 };
+    const swimming = { ...whale, swimPhase: whale.swimPhase + preview.seconds * 1.2, roll: 0, yawRate: 0, speed: Math.min(whale.speed, MAX_SPEED), dash: 0, kick: createKick() };
     // 選択画面と写真は、止めた画を落ち着いて見る
-    renderer.widen(name === 'select' || name === 'photo' ? 0 : dashWidening(whale.dash, reducedMotion.matches));
+    renderer.widen(name === 'select' || name === 'photo' ? 0 : dashWidening(whale.dash, reducedMotion.matches, kickSurge(whale, whale.tempo)));
     renderer.setFraming(name === 'photo' ? photo.framing() : ui.framing());
     const { view, pass } = rifts.update(name === 'select' ? { ...world, whale: swimming } : world, herd, renderer.aim(viewed));
     renderer.render(view, viewed, pass);
@@ -525,7 +526,7 @@ function start() {
         stepSkies(world, dt, seabed);
       }
       const freeLook = !rifts.busy && (played.lookingAround || cruise.holdsCamera);
-      const cameraInput = { freeLook, title: name !== 'playing' && name !== 'sleeping' && !rifts.busy };
+      const cameraInput = { freeLook, title: name !== 'playing' && name !== 'sleeping' && !rifts.busy, calm: reducedMotion.matches };
       stepCamera(camera, world.whale, cameraInput, dt, cameraFloor);
       observe(surroundings, world, camera);
       stepHerd(herd, surroundings, dt, floor);
@@ -546,7 +547,7 @@ function start() {
       // 雨や波は world.time の経過秒で動く
       world.time += dt;
       preview.camera.lookYaw = wrapAngle(preview.camera.lookYaw + dt * 0.35);
-      stepCamera(preview.camera, { ...world.whale, dash: 0 }, { freeLook: true, title: false }, dt, cameraFloor);
+      stepCamera(preview.camera, { ...world.whale, dash: 0, kick: createKick() }, { freeLook: true, title: false }, dt, cameraFloor);
       needsRender = true;
     }
     riftHint(rifts.rift.phase, screen.name !== 'photo' && screen.name !== 'select');
@@ -566,6 +567,8 @@ function start() {
     const { x, y, z } = camera.position;
     audio.update({
       speed: whale.speed,
+      kick: kickSurge(whale, whale.tempo),
+      kickAmount: whale.kick.amount,
       altitude: whale.position.y - SEA_LEVEL,
       cloud: cloudDensityAt(world, whale.position),
       underwater: y < waveHeight(x + origin.x, z + origin.z, world.time),
@@ -613,6 +616,7 @@ const selector = createSelector<Individual>({
     camera.scale = preview.camera.scale = cameraScaleFor(SPECIES[individual.species].length);
     surroundings.player.length = individual.length;
     surroundings.player.species = individual.species;
+    world.whale.tempo = SPECIES[individual.species].swim.tempo;
     needsRender = true;
     document.body.dataset.whale = `${individual.species} ${individual.variant} ${individual.length.toFixed(1)}`;
     if (terrainReady) ui.ready();
