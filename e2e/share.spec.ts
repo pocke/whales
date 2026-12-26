@@ -76,11 +76,16 @@ test('keeps what was changed in a shared view over a reload', async ({ page }) =
 
 test('flies through a rift opened on the title of a shared view', async ({ page }) => {
   await open(page, './?debug&s=1.1.0.420.0.0.720.0.humpback.1');
+  const along = () =>
+    page.evaluate(() => {
+      const { whale, origin } = (window as unknown as { whales: { world: World } }).whales.world;
+      return whale.position.x + origin.x;
+    });
+  const before = await along();
   await page.keyboard.press('2');
   await expect(page.locator('body')).toHaveAttribute('data-rift', 'idle lowPoly', { timeout: 120_000 });
-  const speed = await page.evaluate(() => (window as unknown as { whales: { world: World } }).whales.world.whale.speed);
-  // 泳げずに裂け目の時間切れを待つと、急ぐ速さの 34 m/s が残る
-  expect(speed).toBeLessThan(33);
+  // クジラが止まったままでも、裂け目は時間切れで切り替わる
+  expect((await along()) - before).toBeGreaterThan(30);
 });
 
 test('starts as usual from a broken link', async ({ page }) => {
