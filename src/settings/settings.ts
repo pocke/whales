@@ -23,6 +23,19 @@ export const SETTINGS = [
   { key: 'touchSensitivity', label: 'touchSensitivity', initial: 1, ...sensitivity },
   { key: 'invertY', label: 'invertY', type: 'toggle', initial: false, group: 'controls' },
   {
+    key: 'quality',
+    label: 'quality',
+    group: 'displayGroup',
+    type: 'choice',
+    initial: 'auto',
+    options: [
+      { value: 'auto', label: 'qualityAuto' },
+      { value: 'high', label: 'qualityHigh' },
+      { value: 'medium', label: 'qualityMedium' },
+      { value: 'low', label: 'qualityLow' },
+    ],
+  },
+  {
     key: 'weather',
     label: 'weather',
     type: 'choice',

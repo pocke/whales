@@ -379,8 +379,6 @@ export function createSky(lighting: Lighting, style: StyleId) {
     shader({
       uniforms: { ...lighting, ...view },
       defines: styleDefines(style),
-      // 深度の向き (通常・反転・対数) に左右されないよう、深度を使わずに最初に描く
-      depthTest: false,
       depthWrite: false,
       vertexShader: /* glsl */ `
         out vec3 vDir;
@@ -388,12 +386,18 @@ export function createSky(lighting: Lighting, style: StyleId) {
           // [2].xy は、選択画面で画面の中心をずらしたときに 0 でなくなる
           vec3 ray = vec3((position.xy + projectionMatrix[2].xy) / vec2(projectionMatrix[0][0], projectionMatrix[1][1]), -1.);
           vDir = transpose(mat3(viewMatrix)) * ray;
+          #ifdef USE_REVERSED_DEPTH_BUFFER
           gl_Position = vec4(position.xy, 0., 1.);
+          #else
+          gl_Position = vec4(position.xy, 1., 1.);
+          #endif
         }`,
       fragmentShader,
     }),
   );
-  sky.renderOrder = -1;
+  // 地形と海の後に最も奥の深度で描いて、隠れる画素の計算を省く
+  // 不透明な雲 (renderOrder 1 以上) は alpha を大きい方で残すので、空が先に alpha を 1 にしておく
+  sky.renderOrder = 0.5;
   const meteors = createMeteors(style);
   const rain = createRain(lighting, style);
   const object = new THREE.Group().add(sky, meteors.object);

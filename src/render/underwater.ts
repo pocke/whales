@@ -332,7 +332,13 @@ function quads(count: number, name: string, size: number, value: (i: number, c: 
 }
 
 /** 海の中の物。カメラが水面の近くか水中にある間だけ描く */
-export function createUnderwater(lighting: Lighting, style: StyleId, seabed: Seabed) {
+export function createUnderwater(
+  lighting: Lighting,
+  style: StyleId,
+  seabed: Seabed,
+  /** 海底の物のうち、描く割合 */
+  density: () => number = () => 1,
+) {
   const object = new THREE.Group();
   object.visible = false;
   const patternOffset = { value: new THREE.Vector2() };
@@ -414,7 +420,7 @@ export function createUnderwater(lighting: Lighting, style: StyleId, seabed: Sea
     }),
   );
 
-  let drawn = { version: -1, x: 0, z: 0 };
+  let drawn = { version: -1, x: 0, z: 0, density: 1 };
   let schoolsAt = '';
 
   const fillDecor = (origin: { x: number; z: number }) => {
@@ -423,7 +429,8 @@ export function createUnderwater(lighting: Lighting, style: StyleId, seabed: Sea
       for (const item of items) {
         const index = KINDS.indexOf(item.kind);
         const n = counts[index];
-        if (n >= MAX_ITEMS) continue;
+        // tint は 0〜1 に一様に散るので、間引く物の選び分けにも使う。そのまま比べると色が片側に偏る
+        if (n >= MAX_ITEMS || (item.tint * 7.31) % 1 > drawn.density) continue;
         counts[index]++;
         const { place, form } = decor[index];
         place.setXYZW(n, item.x - origin.x, item.y - 0.15, item.z - origin.z, item.size);
@@ -482,8 +489,9 @@ export function createUnderwater(lighting: Lighting, style: StyleId, seabed: Sea
       object.visible = camera.position.y < VISIBLE_HEIGHT;
       if (camera.position.y > PREPARE_HEIGHT) return;
       stepSeabed(seabed, x, z);
-      if (seabed.version !== drawn.version || origin.x !== drawn.x || origin.z !== drawn.z) {
-        drawn = { version: seabed.version, x: origin.x, z: origin.z };
+      const kept = density();
+      if (seabed.version !== drawn.version || origin.x !== drawn.x || origin.z !== drawn.z || kept !== drawn.density) {
+        drawn = { version: seabed.version, x: origin.x, z: origin.z, density: kept };
         fillDecor(origin);
       }
       fillSchools(x, z, origin);
