@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { cellHash, KINDS, stepSeabed, type Seabed, type SeabedKind } from '../sim/seabed';
 import { lensPhase, PATTERN_PERIOD, SWELLS, waveHeight } from '../sim/terrainWaves';
+import { cullPlaced, createViewCheck } from '../sim/viewCull';
 import type { World } from '../sim/world';
+import { createCullViewReader } from './cullView';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
 import { RIFT_CLIP_PARS } from './riftClip';
@@ -536,7 +538,12 @@ export function createUnderwater(
         side: THREE.DoubleSide,
       }),
     );
-    return { kind, geometry, place, form };
+    source.computeBoundingSphere();
+    // 根元から一番遠い頂点まで。海藻は揺れる分を足す
+    const reach = source.boundingSphere!.center.length() + source.boundingSphere!.radius + (kind === 'weed' ? 0.17 : 0);
+    /** 周りのすべて。このうち視界にかかるものだけを描く */
+    const all = { place: new Float32Array(MAX_ITEMS * 4), form: new Float32Array(MAX_ITEMS * 2), count: 0 };
+    return { kind, geometry, place, form, reach, all, stale: createViewCheck() };
   });
 
   const fish = fishGeometry();
@@ -598,26 +605,46 @@ export function createUnderwater(
   );
 
   let drawn = { version: -1, x: 0, z: 0, density: 1 };
+  /** all を書き直した回数 */
+  let filled = 0;
+  const readView = createCullViewReader();
   let schoolsAt = '';
 
   const fillDecor = (origin: { x: number; z: number }) => {
-    const counts = KINDS.map(() => 0);
+    for (const { all } of decor) all.count = 0;
     for (const items of seabed.cells.values()) {
       for (const item of items) {
-        const index = KINDS.indexOf(item.kind);
-        const n = counts[index];
+        const { all } = decor[KINDS.indexOf(item.kind)]!;
+        const n = all.count;
         // tint は 0〜1 に一様に散るので、間引く物の選び分けにも使う。そのまま比べると色が片側に偏る
         if (n >= MAX_ITEMS || (item.tint * 7.31) % 1 > drawn.density) continue;
-        counts[index]++;
-        const { place, form } = decor[index];
-        place.setXYZW(n, item.x - origin.x, item.y - 0.15, item.z - origin.z, item.size);
-        form.setXY(n, item.yaw, item.tint);
+        all.count++;
+        all.place[n * 4] = item.x - origin.x;
+        all.place[n * 4 + 1] = item.y - 0.15;
+        all.place[n * 4 + 2] = item.z - origin.z;
+        all.place[n * 4 + 3] = item.size;
+        all.form[n * 2] = item.yaw;
+        all.form[n * 2 + 1] = item.tint;
       }
     }
-    decor.forEach(({ geometry, place, form }, i) => {
-      geometry.instanceCount = counts[i];
-      place.needsUpdate = form.needsUpdate = true;
-    });
+    filled++;
+  };
+
+  const cull = (camera: THREE.PerspectiveCamera) => {
+    const view = readView(camera, object);
+    for (const { geometry, place, form, reach, all, stale } of decor) {
+      if (!stale(filled, view)) continue;
+      const out = { place: place.array as Float32Array, form: form.array as Float32Array };
+      geometry.instanceCount = cullPlaced(all, out, view, reach);
+      // 長さ 0 の範囲は、WebGL2 では配列の終わりまでを意味する
+      if (geometry.instanceCount === 0) continue;
+      for (const attribute of [place, form]) {
+        // 使っている分だけを送る
+        attribute.clearUpdateRanges();
+        attribute.addUpdateRange(0, geometry.instanceCount * attribute.itemSize);
+        attribute.needsUpdate = true;
+      }
+    }
   };
 
   const fillSchools = (x: number, z: number, origin: { x: number; z: number }) => {
@@ -646,6 +673,10 @@ export function createUnderwater(
 
   return {
     object,
+    /** 描く直前に、向きを決めた後の camera で呼ぶ */
+    prepare(camera: THREE.PerspectiveCamera) {
+      if (object.visible) cull(camera);
+    },
     warmUpTargets() {
       return object.children.map((child) => {
         const mesh = child as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;

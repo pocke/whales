@@ -4,8 +4,9 @@ import { buildWhaleMesh } from '../whale/buildMesh';
 import { individualOf } from '../whale/individual';
 import type { LoadedMesh, WhaleMeshes } from '../whale/loadMesh';
 import { createWhale } from '../sim/flight';
+import { createSwap } from '../sim/swap';
 import { createLighting } from './material';
-import { createInstance, createWhaleView, lodFor, writePlayer, type WhaleInstance } from './whale';
+import { createInstance, createWhaleView, lodFor, writePlayer, writeSwimmer, type WhaleInstance } from './whale';
 
 const whale: WhaleInstance = {
   individual: individualOf('humpback', 1),
@@ -182,5 +183,34 @@ describe('writePlayer', () => {
     own.extra = [0.5, 0, 0, 0];
     expect(writePlayer(own, state).swimStrength).toBeGreaterThan(usual * 1.2);
     expect(own.extra).toEqual([0.5, 0, 0, 0.5]);
+  });
+});
+
+describe('writeSwimmer', () => {
+  const state = createWhale();
+  state.position = { x: 10, y: 120, z: 20 };
+  state.yaw = Math.PI / 2;
+  const member = createSwap(individualOf('orca', 1), { lookYaw: 0, swimPhase: 3 }).members[0]!;
+
+  it('puts the whale ahead of or behind the spot, along the way it faces', () => {
+    member.offset = -40;
+    const instance = writeSwimmer(createInstance(member.individual), member, state);
+
+    expect(instance.position.x).toBeCloseTo(10);
+    expect(instance.position.z).toBeCloseTo(-20);
+    expect(instance.swimPhase).toBe(3);
+  });
+
+  it('draws its own tail beat, fading and body brace', () => {
+    member.offset = 0;
+    const usual = writeSwimmer(createInstance(member.individual), member, state).swimStrength;
+    Object.assign(member, { opacity: 0.5, drive: 1 });
+    Object.assign(member.kick, { amount: 1, brace: 0.7 });
+    const instance = writeSwimmer(createInstance(member.individual), member, state);
+
+    expect(instance.swimStrength).toBeGreaterThan(usual);
+    expect(instance.opacity).toBe(0.5);
+    expect(instance.extra![3]).toBe(0.7);
+    expect(state.position).toEqual({ x: 10, y: 120, z: 20 });
   });
 });
