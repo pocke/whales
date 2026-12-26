@@ -665,3 +665,28 @@ describe('a context restored halfway through the preparation ahead', () => {
     expect(count('lowPoly')).toBe(MESHES);
   });
 });
+
+describe('a context restored while the last step of the preparation ahead waits', () => {
+  it.each([
+    ['succeeds', false],
+    ['fails', true],
+  ])('does not count the style when the step %s', async (_, fails) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let finish = () => {};
+    let first = true;
+    const { stage, world, herd, frames, canvas, count } = setup((view, style) => {
+      if (style !== 'lowPoly') return;
+      view.warmUp = () => {
+        if (!first) return Promise.resolve();
+        first = false;
+        return new Promise((resolve, reject) => (finish = () => (fails ? reject(new Error('lost')) : resolve())));
+      };
+    });
+    stage.prewarm(world, herd);
+    while (first) await frames(1);
+    canvas.dispatchEvent(new Event('webglcontextrestored'));
+    finish();
+    await frames(600);
+    expect(count('lowPoly')).toBe(2 * MESHES);
+  });
+});

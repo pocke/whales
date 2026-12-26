@@ -219,7 +219,7 @@ export function createStyleStage(options: StageOptions) {
       try {
         await view.warmUp?.(renderer.webgl, renderer.camera);
         view.restart?.();
-        warmed.add(style);
+        if (born === generation) warmed.add(style);
       } finally {
         if (unused() && rift.next !== style) view.release?.();
       }
@@ -232,6 +232,7 @@ export function createStyleStage(options: StageOptions) {
     // 場面を作るのは数十 ms 掛かるので、泳ぎ始める前に全部作っておく
     for (const style of STYLES) {
       if (warmed.has(style) || pacing() === 'paced') continue;
+      const born = generation;
       try {
         await load(style);
         await spare();
@@ -240,7 +241,7 @@ export function createStyleStage(options: StageOptions) {
         current.update(world, herd, renderer.camera);
       } catch (error) {
         console.error(error);
-        failed.add(style);
+        if (born === generation) failed.add(style);
       }
     }
     for (;;) {
@@ -252,9 +253,10 @@ export function createStyleStage(options: StageOptions) {
       }
       const style = preferred !== null && open.includes(preferred) ? preferred : open[0];
       // 失敗しても、選ばれたときにもう一度用意する
+      const born = generation;
       await prewarmStyle(style, world, herd).catch((error: unknown) => {
         console.error(error);
-        failed.add(style);
+        if (born === generation) failed.add(style);
       });
     }
     prewarming = 'done';
