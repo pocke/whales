@@ -66,6 +66,54 @@ export function findStart(terrain: Terrain): Start {
   return best;
 }
 
+const SEA_STEP = 750;
+/** この距離まで探して無ければ、海は無いことにする */
+const SEA_REACH = 36_000;
+/** これより深いと、海底の景色が水にかすむ */
+const DEEPEST_BED = -48;
+const SHALLOWEST_BED = -28;
+/** 周りと行く手は、泳いでいても海底に持ち上げられない深さにする */
+const PATH_BED = -24;
+const PATH_LENGTH = 800;
+const SEA_ALTITUDE = -14;
+
+function isDeepAround(terrain: Terrain, x: number, z: number) {
+  for (let k = 0; k < DIRECTIONS; k++) {
+    const a = (k / DIRECTIONS) * Math.PI * 2;
+    for (const d of [60, 150]) {
+      if (terrain.height(x + Math.cos(a) * d, z + Math.sin(a) * d) > PATH_BED) return false;
+    }
+  }
+  return true;
+}
+
+function isDeepAhead(terrain: Terrain, x: number, z: number, yaw: number) {
+  for (let d = 40; d <= PATH_LENGTH; d += 40) {
+    if (terrain.height(x + Math.cos(yaw) * d, z + Math.sin(yaw) * d) > PATH_BED) return false;
+  }
+  return true;
+}
+
+/** 海底が見える深さの海を、原点に近い方から探す */
+export function findSeaStart(terrain: Terrain): Start | null {
+  for (let ring = 0; ring <= SEA_REACH / SEA_STEP; ring++) {
+    for (let i = -ring; i <= ring; i++) {
+      for (let j = -ring; j <= ring; j++) {
+        if (Math.max(Math.abs(i), Math.abs(j)) !== ring) continue;
+        const x = i * SEA_STEP;
+        const z = j * SEA_STEP;
+        const bed = terrain.height(x, z);
+        if (bed > SHALLOWEST_BED || bed < DEEPEST_BED || !isDeepAround(terrain, x, z)) continue;
+        for (let k = 0; k < DIRECTIONS; k++) {
+          const yaw = (k / DIRECTIONS) * Math.PI * 2;
+          if (isDeepAhead(terrain, x, z, yaw)) return { x, z, yaw, altitude: SEA_ALTITUDE };
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export function placeAt(world: World, start: Start) {
   const snap = (v: number) => Math.round(v / REBASE_DISTANCE) * REBASE_DISTANCE;
   world.origin = { x: snap(start.x), z: snap(start.z) };

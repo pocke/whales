@@ -29,7 +29,8 @@ import { decodeScene, keptUrl, PARAM } from './share/scene';
 import { sceneOf, sceneStart } from './share/sceneWorld';
 import { loadWorld } from './share/worldSeed';
 import { createTerrain, SEA_LEVEL } from './sim/terrain';
-import { findStart, overrideStart, placeAt } from './sim/terrainStart';
+import { overrideStart, placeAt } from './sim/terrainStart';
+import { createStartControl, relocate } from './sim/startPlace';
 import { setHour } from './sim/time';
 import { gatherSleepers } from './sim/sleepCompany';
 import { lowPolyGround } from './sim/lowPolyGround';
@@ -90,7 +91,8 @@ let choice = shared ? { species: shared.species, seed: shared.seed } : loadChoic
 let ownSeed = shared ? loadChoice(storage, query).seed : null;
 let player = individualOf(choice.species, choice.seed);
 const floor = (x: number, z: number) => Math.max(SEA_LEVEL, terrain.height(x, z));
-placeAt(world, shared ? sceneStart(shared, terrain) : overrideStart(findStart(terrain), options, floor));
+const starting = createStartControl(storage, terrain);
+placeAt(world, shared ? sceneStart(shared, terrain) : overrideStart(starting.start(), options, floor));
 /** カメラは原点からの相対座標で床を調べる */
 const cameraFloor = (x: number, z: number) => cameraFloorAt(terrain.height(x + world.origin.x, z + world.origin.z), world.whale.position.y);
 /** 泳ぐ床。海の上では海底まで潜れる */
@@ -161,7 +163,7 @@ const mode = watchInputMode(matchMedia('(pointer: coarse)').matches, (next) => {
 });
 const touch = createTouchInput(canvas, { isPlaying: () => screen.name === 'playing' });
 let debugPanel: ReturnType<typeof createDebugPanel> | undefined;
-const cruise = createAutoCruise(world, camera, floor, options.at !== null || options.yaw !== null || options.pitch !== null, {
+const cruise = createAutoCruise(world, camera, floor, seabed, options.at !== null || options.yaw !== null || options.pitch !== null, {
   isPlaying: () => screen.name === 'playing',
   discardInput: () => {
     input.releaseAll();
@@ -210,6 +212,7 @@ const dispatch = (event: ScreenEvent) => {
     preview = { camera: createCamera(world.whale, camera.scale), seconds: 0 };
     preview.camera.lookYaw = -2.3;
   }
+  if (previous === 'select' && screen.name !== 'select') starting.closed();
   if (screen.name === 'photo' && previous !== 'photo') photo.enter(camera, world.clock, world.whale, player.length);
   if (previous === 'photo' && screen.name !== 'photo') photo.exit();
   needsRender = true;
@@ -304,6 +307,10 @@ const ui = createUi({
   openSleep: bedtime.open,
   back: () => dispatch('back'),
   chooseWhale,
+  chooseStartPlace(place) {
+    starting.choose(place);
+    ui.showStartPlace(place);
+  },
   chooseStyle(next) {
     requestStyle(next);
     requestPlay();
@@ -350,6 +357,7 @@ ui.setLanguage(loadLanguage(storage, navigator.language));
 ui.setInputMode(mode.current);
 ui.showChoice(choice, player);
 ui.showStyle(style);
+ui.showStartPlace(starting.place);
 ui.show(screen);
 
 function start() {
@@ -444,6 +452,14 @@ function start() {
     const dt = Math.min(elapsed, MAX_DT);
     last = now;
     const { name, from } = screen;
+    const moved = starting.take(rifts.busy);
+    if (moved) {
+      relayVoices.silence(surroundings.player);
+      hush(chorus);
+      relocate(world, camera, water, ability.abilities, moved);
+      cruise.relocated();
+      needsRender = true;
+    }
     const resting = name === 'sleeping' && bedtime.rest(elapsed, rifts.rift.phase === 'idle', player);
     if (resting) {
       observe(surroundings, world, camera);

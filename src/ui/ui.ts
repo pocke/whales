@@ -13,6 +13,7 @@ import {
 import { previewFraming } from './framing';
 import type { Framing } from '../render/renderer';
 import type { StyleId } from '../render/style';
+import type { StartPlace } from '../sim/startPlace';
 import type { Screen } from './screen';
 import { createSelectView, type LoadState } from './selectView';
 import { fillSettings } from './settingsView';
@@ -72,6 +73,7 @@ export interface UiActions {
   back(): void;
   chooseWhale(choice: Choice): void;
   chooseStyle(style: StyleId): void;
+  chooseStartPlace(place: StartPlace): void;
   settings: ReturnType<typeof createSettings>;
 }
 
@@ -124,6 +126,7 @@ export function createUi(actions: UiActions) {
   let mode: InputMode = 'desktop';
   const languageButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-language]')];
   const styleButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-style]')];
+  const placeButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-start-place]')];
   let language: Language = 'en';
   let statusKey: MessageKey | null = 'loading';
   let helpRemaining = HELP_SECONDS;
@@ -149,6 +152,10 @@ export function createUi(actions: UiActions) {
 
   for (const button of styleButtons) {
     button.addEventListener('click', () => actions.chooseStyle(button.dataset.style as StyleId));
+  }
+
+  for (const button of placeButtons) {
+    button.addEventListener('click', () => actions.chooseStartPlace(button.dataset.startPlace as StartPlace));
   }
 
   function setStatus(key: MessageKey | null) {
@@ -227,6 +234,9 @@ export function createUi(actions: UiActions) {
     },
     showChoice: selectView.show,
     showSetting: settingsView.show,
+    showStartPlace(place: StartPlace) {
+      for (const button of placeButtons) button.setAttribute('aria-pressed', String(button.dataset.startPlace === place));
+    },
     showStyle(style: StyleId) {
       for (const button of styleButtons) button.setAttribute('aria-pressed', String(button.dataset.style === style));
     },

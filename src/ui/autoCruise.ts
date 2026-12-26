@@ -4,6 +4,7 @@ import {
   createTakeover,
   directCamera,
   releaseCamera,
+  stepDivePilot,
   stepPilot,
   type Pilot,
 } from '../sim/autopilot';
@@ -27,6 +28,7 @@ export function createAutoCruise(
   world: World,
   camera: CameraState,
   floor: FloorHeight,
+  seabed: FloorHeight,
   fixedTitle: boolean,
   actions: CruiseActions,
 ) {
@@ -75,6 +77,11 @@ export function createAutoCruise(
 
   return {
     toggle,
+    /** 別の場所へ移ったら、前の場所の針路を忘れる */
+    relocated() {
+      titlePilot = null;
+      if (pilot) pilot = createPilot(world.whale);
+    },
     /** 追いかけるカメラが、自分で後ろへ戻らないようにする間は true */
     get holdsCamera() {
       return pilot !== null || returning;
@@ -86,7 +93,10 @@ export function createAutoCruise(
         returning = false;
         if (fixedTitle) return manual;
         titlePilot ??= createPilot(world.whale);
-        return stepPilot(titlePilot, world, floor, dt);
+        // 海の中の画面では、空へ上がらない
+        return world.whale.position.y < 0
+          ? stepDivePilot(titlePilot, world, seabed, dt)
+          : stepPilot(titlePilot, world, floor, dt);
       }
       titlePilot = null;
       if (!pilot) {

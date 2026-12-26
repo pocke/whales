@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { PATTERN_PERIOD, WAVES, wavePhase } from '../sim/terrainWaves';
-import { SAMPLES, TEXELS } from '../sim/terrainChunk';
+import { chunkSize, SAMPLES, TEXELS } from '../sim/terrainChunk';
 import { COMMON } from './glsl';
+import { REALISTIC_SEA_PARS, SWELL_GLSL, SWELL_REACH, type RealisticSea } from './realisticSea';
 import { SEA_GLOW_SPOTS, shader } from './material';
 import { SEA_SPLASH_PARS } from './seaSplash';
 import { styleDefines, type StyleId } from './style';
+import { chunkOffset } from '../sim/terrainPlacement';
 import { CHUNK_VERTEX, chunkGrid, createBatch, type TerrainUniforms } from './terrainBatch';
-import type { TerrainSource } from './terrainSource';
+import type { DrawChunk, TerrainSource } from './terrainSource';
 
 /** sim/terrainWaves.ts の waveHeight と同じ式。p は patternOffset を足した座標 */
 const WAVE_GLSL = /* glsl */ `
@@ -23,6 +25,7 @@ const vertexShader = /* glsl */ `
 #include <logdepthbuf_pars_vertex>
 ${CHUNK_VERTEX}
 ${WAVE_GLSL}
+${SWELL_GLSL}
 uniform vec2 patternOffset;
 out vec3 vWorld;
 out vec2 vTexel;
@@ -36,6 +39,10 @@ void main() {
   // 遠くは格子が波より粗くなるので、平らにする
   float fade = 1. - smoothstep(200., 600., distance(xz, cameraPosition.xz));
   float y = fade > 0. ? waveHeight(xz + patternOffset) * fade : 0.;
+#if STYLE == 3
+  float raised = swellFade(vec3(xz.x, 0., xz.y));
+  if (raised > 0.) y += swell(xz + patternOffset, 0.).z * raised;
+#endif
   vWorld = vec3(xz.x, y, xz.y);
   vTexel = position.xy;
 #if STYLE == 1
@@ -69,15 +76,6 @@ ${SEA_SPLASH_PARS}
 // テクスチャの繰り返しの幅が PATTERN_PERIOD を割り切れば、原点の移動で模様は動かない
 vec2 ripple(vec2 p, float period, vec2 speed) {
   return texture(detailMap, (p + speed * time) / period).ba - .5;
-}
-
-/**
- * ripple を、タイルの繰り返しが軸に沿わない向きにずらして読む。軸に沿うと、遠くへ収束する筋に見える。
- * 整数の行列なので、原点が移っても模様は動かない
- */
-vec2 turned(vec2 p, float period, vec2 speed, mat2 turn) {
-  vec2 q = turn * (p + speed * time) / (2. * period);
-  return (texture(detailMap, q).ba - .5) * turn / sqrt(5.);
 }
 
 #if STYLE == 1
@@ -184,6 +182,9 @@ float ripples(vec2 p, float cell, float speed, float footprint) {
   if (size < .3) return 0.;
   return (1. - smoothstep(0., width, abs(r - phase * (.12 + .26 * size)))) * (1. - phase) * min(1., .05 / blur);
 }
+
+${SWELL_GLSL}
+${REALISTIC_SEA_PARS}
 
 #if STYLE == 2
 /** size は面の模様の大きさ。長さ方向は 4 倍、幅は半分にして、横に引いた筆の跡にする */
@@ -321,9 +322,8 @@ void main() {
   vec2 faceTexel = clamp(vTexel + (faceAt.xz - vWorld.xz) / vSpacing, 0., ${TEXELS}.);
   float faceHeight = textureLod(heightMap, vec3((faceTexel + .5) / ${SAMPLES}., float(vLayer)), 0.).r;
 #elif STYLE == 3
-  vec2 slope = turned(p, 32., vec2(1.6, .7), mat2(2., 1., -1., 2.)) * .22 * exp(-dist / 500.)
-    + turned(p, 128., vec2(-1.2, 2.3), mat2(2., -1., 1., 2.)) * .3 * exp(-dist / 2500.)
-    + turned(p, 1024., vec2(2., -1.), mat2(1., 2., -2., 1.)) * .12;
+  Sea sea;
+  vec2 slope = realisticSlope(p, dist, footprint, sea);
   vec2 stirred;
   float froth, aerated;
   splashSea(vWorld.xz, footprint, stirred, froth, aerated);
@@ -337,9 +337,11 @@ void main() {
     outColor = vec4(applyWater(fromBelow(-V, p, dist, footprint) + (seaDarkness > 0. ? seaLight(p, 0., dist, footprint) * .7 : vec3(0)), vWorld), 1);
     return;
   }
-#if STYLE != 1
+#if STYLE == 3
+  vec3 swell_ = normalize(vec3(-sea.broad.x, 1., -sea.broad.y));
+#elif STYLE != 1
   // 浅瀬の網目の座標は、細かい波を足す前の法線でずらす。足した後だと網目が千切れる
-  vec3 swell = n;
+  vec3 swell_ = n;
   // カメラの近くが一色の面に見えないように、細かい波を足す
   float fine = exp(-dist / 160.);
   vec2 wavelet = vec2(0.);
@@ -351,9 +353,9 @@ void main() {
     vec2 read = textureGrad(detailMap, mat2(1., 2., -2., 1.) * bent / 32., turn * dpdx / 32., turn * dpdy / 32.).ba;
     wavelet = (read - .5) * turn / sqrt(5.) * fine;
   }
-  n = normalize(n - vec3(wavelet.x, 0., wavelet.y) * (STYLE == 3 ? .7 : .45));
+  n = normalize(n - vec3(wavelet.x, 0., wavelet.y) * .45);
 #else
-  vec3 swell = n;
+  vec3 swell_ = n;
 #endif
 
   // 水面より少し下のカメラでも、水面より上の画素には海面の表を描く
@@ -416,7 +418,7 @@ void main() {
     // 細かい網目は色を段にすると、まだらに割れる
     float web = 0.;
 #else
-    vec2 q = p + swell.xz * 14. - sunDir.xz * h / max(sunDir.y, .35);
+    vec2 q = p + swell_.xz * 14. - sunDir.xz * h / max(sunDir.y, .35);
     // 太陽が低いほど網目は薄く、線は太くぼやける。場所ごとのぼやけ方の差で、線の太さにむらを付ける
     float high = smoothstep(.15, .9, sunDir.y);
     float uneven = sin(dot(q, vec2(197., 83.)) * ${(Math.PI * 2) / PATTERN_PERIOD}) * sin(dot(q, vec2(-71., 233.)) * ${(Math.PI * 2) / PATTERN_PERIOD});
@@ -441,16 +443,22 @@ void main() {
 #elif STYLE == 2
   float crest = dot(wavelet, vec2(.6, .8));
   color *= 1. + smoothstep(.02, .16, crest) * .22 - (smoothstep(.01, .05, -crest) - smoothstep(.05, .14, -crest) * .5) * .2;
-#elif STYLE == 3
-  color *= 1. + clamp(dot(wavelet, vec2(.6, .8)) * 2.2, -.3, .4);
 #endif
 
   // 雲の影の中は、空の色だけが届くので冷たくする
   color *= mix(vec3(1.), vec3(.7, .86, 1.05), cover * cloudShadowFrame.w);
 
+#if STYLE == 3
+  // 高さだけが残る距離では陰影が無く、青緑の丸いむらになるので、傾きと一緒に消す
+  float relief = vWorld.y * (1. - smoothstep(50., 200., dist));
+  color = realisticSurface(color, n, V, slope, sea, p, footprint, relief, lit, unclouded);
+  // オーロラは、平らな海の映り込みとして重ねる
+  vec3 R = reflect(-V, n);
+  float fresnel = .02 + .98 * pow(1. - max(dot(n, V), 0.), 5.);
+#else
   vec3 R = reflect(-V, n);
   R.y = abs(R.y);
-  float fresnel = min(.02 + .98 * pow(1. - max(dot(n, V), 0.), 5.), STYLE == 3 ? .75 : STYLE == 2 ? .35 : .5);
+  float fresnel = min(.02 + .98 * pow(1. - max(dot(n, V), 0.), 5.), STYLE == 2 ? .35 : .5);
 #if STYLE == 1
   // 段に丸めると、波が動くたびに面の色が一度に切り替わって瞬くので、丸めない
   fresnel = min(fresnel, .375);
@@ -510,17 +518,7 @@ void main() {
   color *= 1. - smoothstep(.52, .7, brush) * .3 * fading;
   color = mix(color, vec3(.9) * (sunColor * .8 * lit + ambientColor), smoothstep(.33, .2, brush) * .5 * fading);
 #endif
-#if STYLE == 3
-  // 太陽の側の波は、光が抜けて緑がかる
-  float toward = max(dot(normalize(-V.xz + 1e-5), normalize(sunDir.xz + 1e-5)), 0.);
-  color += vec3(.004, .07, .055) * sunColor * pow(toward, 3.) * smoothstep(.02, .2, length(slope)) * (1. - fresnel) * lit;
-#endif
   float highlight = max(dot(n, normalize(V + sunDir)), 0.);
-#if STYLE == 3
-  // 遠くは法線のばらつきを指数の小ささに置き換えて、ちらつきを防ぐ
-  float shininess = mix(700., 180., smoothstep(300., 5000., dist));
-  color += sunColor * pow(highlight, shininess) * 3. * shininess / 700. * unclouded;
-#else
   // 月の光は弱いので、色はそのままに明るさをそろえて帯が見えるようにする
   vec3 glint = sunColor / max(max(sunColor.r, max(sunColor.g, sunColor.b)), .35);
 #if STYLE == 1
@@ -540,7 +538,7 @@ void main() {
     color += vec3(.02, .19, .13) * facing * streak * auroraShine.z * (.12 + fresnel * .6);
   }
   if (rainRipple > 0. && dist < 420.) {
-    float rings = ripples(p, STYLE == 3 ? 4. : 8., 1.3, footprint) + ripples(p + 3.7, STYLE == 3 ? 2. : 8., 1.7, footprint);
+    float rings = ripples(p, STYLE == 3 ? 2. : 8., 1.3, footprint) + ripples(p + 3.7, STYLE == 3 ? 1. : 8., 1.7, footprint);
     vec3 splash = (sunColor * .5 + ambientColor) * (STYLE == 3 ? .5 : .9);
     color = mix(color, splash, min(rings, 1.) * rainRipple * .65 * (1. - smoothstep(220., 420., dist)));
   }
@@ -569,6 +567,7 @@ void main() {
   }
 #endif
 #if STYLE == 3
+  color = whitecaps(color, p, sea.crest, footprint, sunColor * .7 * lit + ambientColor);
   color = mix(color, vec3(.7) * (sunColor * .7 * lit + ambientColor), surf * .6);
   color = splashColor(color, froth, aerated, sunColor * .7 * lit + ambientColor);
 #elif STYLE == 0
@@ -604,16 +603,32 @@ void main() {
 }`;
 
 /** 海面。海があるチャンクの上にだけ、高さの層を共有して張る。裏側も描く */
-export function createSea(source: TerrainSource, origin: { x: number; z: number }, uniforms: TerrainUniforms, style: StyleId) {
+export function createSea(
+  source: TerrainSource,
+  origin: { x: number; z: number },
+  uniforms: TerrainUniforms,
+  style: StyleId,
+  realistic?: RealisticSea,
+) {
   const wavePhases = { value: WAVES.map(() => 0) };
   const group = new THREE.Group();
-  for (const [cells, matches] of [
-    [TEXELS / 2, (level: number) => level < 2],
-    [TEXELS / 8, (level: number) => level >= 2],
-  ] as const) {
+  /** うねりの届く所は、波の形が出るように格子を細かくする */
+  const swelling = (chunk: DrawChunk, camera: THREE.Camera) => {
+    if (!realistic || chunk.level > 0) return false;
+    const { x, z } = chunkOffset(chunk, origin);
+    const size = chunkSize(chunk.level);
+    const beside = (at: number, from: number) => Math.max(from - at, 0, at - from - size);
+    return Math.hypot(beside(camera.position.x, x), camera.position.y, beside(camera.position.z, z)) < SWELL_REACH;
+  };
+  const grids: [number, (chunk: DrawChunk, camera: THREE.Camera) => boolean][] = [
+    [TEXELS / 2, (chunk, camera) => chunk.level < 2 && !swelling(chunk, camera)],
+    [TEXELS / 8, (chunk) => chunk.level >= 2],
+  ];
+  if (realistic) grids.push([TEXELS * 2, swelling]);
+  for (const [cells, matches] of grids) {
     const material = shader({
       defines: styleDefines(style),
-      uniforms: { ...uniforms, wavePhases },
+      uniforms: { ...uniforms, ...realistic?.uniforms, wavePhases },
       vertexShader,
       fragmentShader,
       side: THREE.DoubleSide,
@@ -623,8 +638,8 @@ export function createSea(source: TerrainSource, origin: { x: number; z: number 
       origin,
       chunkGrid(cells, false),
       material,
-      () => [-1, 1],
-      (chunk) => matches(chunk.level) && chunk.minHeight < 1,
+      () => (realistic ? [-2, 2] : [-1, 1]),
+      (chunk, camera) => matches(chunk, camera) && chunk.minHeight < 1,
     );
     // 先に描いて、水に隠れる海底の塗りを深度テストで省く
     mesh.renderOrder = -0.5;

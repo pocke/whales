@@ -135,3 +135,41 @@ export function applyTakeover(takeover: Takeover, input: PlayerInput, dt: number
     Math.hypot(takeover.yaw, takeover.pitch) > DELIBERATE
   );
 }
+
+const DIVE_HEIGHT = -14;
+/** 岸は大きく回り込まないと避けられないので、後ろ寄りの向きも調べる */
+const DIVE_OFFSETS = [-2.4, -1.7, -1.05, -0.7, -0.35, 0, 0.35, 0.7, 1.05, 1.7, 2.4];
+const DIVE_TURN_RATE = 0.3;
+
+/** 海の中のまま、深い方へ向きを選んで泳ぐ。seabed は海の上で海底の高さを返す */
+export function stepDivePilot(pilot: Pilot, world: World, seabed: FloorHeight, dt: number): PlayerInput {
+  const { whale, origin } = world;
+  pilot.seconds += dt;
+  if (pilot.seconds >= pilot.nextPlan) {
+    pilot.nextPlan = pilot.seconds + PLAN_INTERVAL;
+    const x = origin.x + whale.position.x;
+    const z = origin.z + whale.position.z;
+    let best = -Infinity;
+    for (const offset of DIVE_OFFSETS) {
+      const heading = whale.yaw + offset;
+      let value = -0.1 * Math.abs(offset);
+      for (const d of [60, 150, 300, 500]) {
+        const depth = -seabed(x + Math.cos(heading) * d, z + Math.sin(heading) * d);
+        // 十分な深さより先は差を付けず、浅い所は近いほど重く避ける
+        value -= clamp((30 - depth) / 10, 0, 3) * (200 / (d + 100));
+      }
+      if (value > best) {
+        best = value;
+        pilot.heading = heading;
+      }
+    }
+  }
+  const limit = (value: number, rate: number) => clamp(value, -rate * dt, rate * dt);
+  return {
+    ...IDLE_INPUT,
+    steerYaw: limit(wrapAngle(pilot.heading - whale.targetYaw), DIVE_TURN_RATE),
+    steerPitch: limit(-whale.targetPitch, PITCH_RATE),
+    climb: clamp((DIVE_HEIGHT - whale.position.y) / 10, -0.45, 0.45),
+    throttle: -0.2,
+  };
+}
