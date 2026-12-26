@@ -17,6 +17,7 @@ export default defineConfig({
   expect: { timeout: 30_000 },
   use: {
     baseURL: url,
+    screenshot: 'only-on-failure',
     // 裂け目の演出のように時間で進むものを、描画の遅さに引きずられずに実時間で進める
     storageState: {
       cookies: [],
