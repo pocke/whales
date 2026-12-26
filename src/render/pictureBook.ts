@@ -122,6 +122,7 @@ export function createPictureBook(
           ...terrain.warmUpTargets(),
           ...forest.warmUpTargets(),
         ),
+    whales,
     preload: () => whales.preload(),
     update(state: World, herd: Herd, camera: THREE.Camera) {
       own.individual = player();

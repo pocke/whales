@@ -604,6 +604,10 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
       wanted: () => boolean = () => true,
       /** 描き終えた物の割合 (0〜1) を受け取る */
       onProgress: (done: number) => void = () => {},
+      /** true を返す物は、ここでは待たない */
+      skip: (object: THREE.Object3D) => boolean = () => false,
+      /** 画面の大きさで next を描く直前に呼ぶ */
+      beforeWhole: () => void = () => {},
     ) {
       const buffer = createBuffer();
       const { passes, dispose } = passesOf(next);
@@ -611,14 +615,15 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
         const frame = () => new Promise<number>(requestAnimationFrame);
         // 何も描かないフレームの長さを、延びを調べる基準にする
         let last = parallel(webgl) ? await frame() : 0;
-        const shortest = parallel(webgl) ? (await frame()) - last : 0;
-        last += shortest;
+        let usual = parallel(webgl) ? (await frame()) - last : 0;
+        last += usual;
         let slice = performance.now();
         /** このフレームで初めて描いてよい数と、描いた数 */
         let quota = 1;
         let count = 0;
         for (const [i, item] of passes.entries()) {
           if (!wanted()) return;
+          if (skip(item.object)) continue;
           const later = passes[i + AHEAD - 1];
           if (i > 0 && parallel(webgl) && later && unasked(later)) request(webgl, camera, later, buffer);
           const first = fresh(item);
@@ -627,7 +632,11 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
           if (first) count++;
           if (performance.now() - slice < WARM_SLICE && count < quota) continue;
           const now = await frame();
-          if (parallel(webgl)) quota = now - last - shortest > DRAW_STRETCH ? 1 : Math.min(BATCH_DRAWS, quota * 2);
+          if (parallel(webgl)) {
+            // 基準のフレームがたまたま長くても、後の短いフレームで下がる
+            usual = Math.min(usual, now - last);
+            quota = now - last - usual > DRAW_STRETCH ? 1 : Math.min(BATCH_DRAWS, quota * 2);
+          }
           last = now;
           count = 0;
           slice = performance.now();
@@ -643,6 +652,7 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
         webgl.getDrawingBufferSize(size);
         matched().setSize(size.x, size.y);
         behind.resolveDepthBuffer = next.composite !== undefined;
+        beforeWhole();
         webgl.setRenderTarget(behind);
         drawNext(webgl, camera, behind);
         next.composite?.(webgl, camera, behind);
@@ -657,6 +667,18 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
       } finally {
         buffer.dispose();
         dispose();
+      }
+    },
+    /** 頼んだシェーダーが、画面を止めずに裏でコンパイルされる */
+    aside: (webgl: THREE.WebGLRenderer) => parallel(webgl) && compilesAside(webgl),
+    ready: (material: THREE.Material) => drawn.has(material),
+    /** コンパイルを待って、画面の外へ 1 回描く */
+    async draw(webgl: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, object: THREE.Object3D) {
+      const buffer = createBuffer();
+      try {
+        await warmOne(webgl, camera, { object }, buffer, () => new Promise(requestAnimationFrame));
+      } finally {
+        buffer.dispose();
       }
     },
     /** どのキャッシュにも無い小さなシェーダーを 1 つ作る。コンパイルで画面が止まる環境かを調べるのに使う */

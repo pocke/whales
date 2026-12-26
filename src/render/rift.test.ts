@@ -187,12 +187,13 @@ describe('warmUp of shaders which are already compiled', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   /** 1 回描くと次のフレームが cost だけ延びる。フレームごとに、描いた物の数を数える */
-  async function drawsPerFrame(cost: number, parallel: boolean) {
+  async function drawsPerFrame(cost: number, parallel: boolean, baseline = 0) {
     let now = 0;
     let pending = 0;
     const frames = [0];
     vi.stubGlobal('requestAnimationFrame', (callback: (now: number) => void) => {
-      now += 16 + pending;
+      // 2 回目のフレームは、延びを調べる基準になる
+      now += 16 + pending + (frames.length === 2 ? baseline : 0);
       pending = 0;
       frames.push(0);
       callback(now);
@@ -229,6 +230,11 @@ describe('warmUp of shaders which are already compiled', () => {
 
   it('goes back to one a frame where drawing stretches it', async () => {
     const frames = await drawsPerFrame(20, true);
+    expect(Math.max(...frames)).toBeLessThanOrEqual(2);
+  });
+
+  it('does not take one long frame at the start as usual', async () => {
+    const frames = await drawsPerFrame(20, true, 600);
     expect(Math.max(...frames)).toBeLessThanOrEqual(2);
   });
 
