@@ -16,6 +16,7 @@ import {
 import type { World } from '../sim/world';
 import { createRiftPortal, type RiftSide, type ScreenShape } from './rift';
 import { setRiftClip, type RiftClip } from './riftClip';
+import type { SpeciesId } from '../whale/species';
 import { createPrewarmPace } from './prewarmPace';
 import type { createRenderer, RiftPass, View } from './renderer';
 import { STYLES, type StyleId } from './style';
@@ -27,6 +28,14 @@ export interface StyleView extends RiftSide, View {
   restart?(): void;
   warmUp?(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera): Promise<void>;
   warmUpTargets(): THREE.Object3D;
+  /** クジラのシェーダーは大きいので、画面にいない種の分は、切り替えの後に用意する */
+  whales?: {
+    drawnSpecies(): ReadonlySet<SpeciesId>;
+    speciesOf(material: THREE.Material): SpeciesId | undefined;
+    samples(): { species: SpeciesId; mesh: THREE.Mesh }[];
+    /** 種の個体を描かない */
+    hold(species: ReadonlySet<SpeciesId>): void;
+  };
   preload(): void;
   /** 別の画風へ替わったときに、描画先を手放す */
   release?(): void;
@@ -65,6 +74,7 @@ export function createStyleStage(options: StageOptions) {
     return view;
   };
   let current = viewOf(rift.style);
+  const initial = current;
   let preparing: StyleId | null = null;
   let ready: StyleId | null = null;
   let seed = 1;
@@ -78,8 +88,70 @@ export function createStyleStage(options: StageOptions) {
   let generation = 0;
   const wanted = (style: StyleId) => rift.phase === 'preparing' && rift.next === style;
 
+  /** 画風ごとの、クジラのシェーダーがまだ描ける状態でない種。起動時の画風は全部用意してある */
+  const unready = new Map<StyleView, Set<SpeciesId>>();
+  const unreadyOf = (view: StyleView) => unready.get(view) ?? new Set<SpeciesId>();
+
+  /** view の種ごとの、まだ描いていない材質を持つ見本 */
+  function pending(view: StyleView) {
+    const samples = view.whales?.samples() ?? [];
+    const rest = samples.filter(({ mesh }) => !portal.ready(mesh.material as THREE.Material));
+    return { samples: rest, species: new Set(rest.map((sample) => sample.species)), dispose: () => samples[0]?.mesh.geometry.dispose() };
+  }
+
+  /** 残りの種がある finish の数。先回りは、これが残る間は待つ */
+  let finishing = 0;
+  /** finish が描いている最中の数 */
+  let drawing = 0;
+
+  /** 残りの種を 1 つずつ描けるようにする。最初の描画は画面を止めることがあるので、切り替えが終わってから進める */
+  async function finish(view: StyleView) {
+    const born = generation;
+    const { samples, dispose } = pending(view);
+    // 描き始めてから数えると、切り替えの終わりを待っていた先回りが先に動き出す
+    const counted = samples.length > 0;
+    if (counted) finishing++;
+    try {
+      for (const species of new Set(samples.map((sample) => sample.species))) {
+        for (const sample of samples) {
+          if (sample.species !== species) continue;
+          while (switching()) await new Promise(requestAnimationFrame);
+          if (born !== generation) return;
+          drawing++;
+          try {
+            await portal.draw(renderer.webgl, renderer.camera, sample.mesh);
+          } catch (error) {
+            // 描かないままにすると、その種がいつまでも現れない
+            console.error(error);
+          } finally {
+            drawing--;
+          }
+        }
+        if (born !== generation) return;
+        unready.get(view)?.delete(species);
+        hold();
+        onChange();
+      }
+    } finally {
+      if (counted) finishing--;
+      dispose();
+    }
+  }
+
+  /** 開く前の待ちが済んだ画風 */
+  let settled: StyleId | null = null;
+
+  /** 裂け目の両側では、どちらかで描けない種を新しく出さない。開き始める前に現れると開いた途端に消えるので、待ちが済んだら止める */
+  function hold() {
+    const open = rift.next && settled === rift.next ? viewOf(rift.next) : null;
+    current.whales?.hold(new Set([...unreadyOf(current), ...(open ? unreadyOf(open) : [])]));
+    open?.whales?.hold(unreadyOf(open));
+  }
+
   /** 途中で要らなくなったら打ち切って false を返す */
   async function warm(style: StyleId, world: World, herd: Herd) {
+    settled = null;
+    const born = generation;
     const loading = load(style);
     // 合図を画面に出してから、止まる処理を始める
     await new Promise(requestAnimationFrame);
@@ -87,6 +159,18 @@ export function createStyleStage(options: StageOptions) {
     if (!wanted(style)) return false;
     progress = 0.05;
     const view = viewOf(style);
+    /** 今の画面にいたことのある種。用意の途中で現れた種も待つ */
+    const needed = new Set<SpeciesId>();
+    const note = () => {
+      for (const species of current.whales?.drawnSpecies() ?? []) needed.add(species);
+    };
+    note();
+    const first = pending(view);
+    // 起動時の画風は全部の種を用意してあるので、残りは無い。裏でコンパイルできないと、後で描くときに画面が止まるので、全部待つ
+    if (view !== initial && portal.aside(renderer.webgl)) unready.set(view, first.species);
+    else unready.delete(view);
+    first.dispose();
+    view.whales?.hold(unreadyOf(view));
     view.update(world, herd, renderer.camera);
     portal.shape(seed);
     await portal.requestAll(renderer.webgl, renderer.camera, view, () => wanted(style));
@@ -94,10 +178,46 @@ export function createStyleStage(options: StageOptions) {
     await view.warmUp?.(renderer.webgl, renderer.camera);
     if (!wanted(style)) return false;
     progress = 0.2;
-    await portal.warmUp(renderer.webgl, renderer.camera, current, view, () => wanted(style), (done) => (progress = 0.2 + 0.75 * done));
+    await portal.warmUp(
+      renderer.webgl,
+      renderer.camera,
+      current,
+      view,
+      () => wanted(style),
+      (done) => (progress = 0.2 + 0.75 * done),
+      (object) => {
+        note();
+        const species = view.whales?.speciesOf((object as THREE.Mesh).material as THREE.Material);
+        return species !== undefined && unreadyOf(view).has(species) && !needed.has(species);
+      },
+      () => {
+        // 描ける種のクジラは通し描画に入れて、頂点とインスタンスの転送を開く前に済ませる
+        const { species, dispose } = pending(view);
+        dispose();
+        view.whales?.hold(new Set([...unreadyOf(view)].filter((one) => species.has(one))));
+        view.update(world, herd, renderer.camera);
+      },
+    );
+    for (;;) {
+      // 復帰で用意したシェーダーが失われたら、用意をやり直す
+      if (!wanted(style) || born !== generation) return false;
+      note();
+      const { samples, dispose } = pending(view);
+      // 描き終えた種は、描けない種から外す
+      const left = new Set(samples.map((sample) => sample.species));
+      for (const species of unreadyOf(view)) if (!left.has(species)) unreadyOf(view).delete(species);
+      const missing = samples.find((sample) => needed.has(sample.species) && unreadyOf(view).has(sample.species));
+      try {
+        if (missing) await portal.draw(renderer.webgl, renderer.camera, missing.mesh);
+      } finally {
+        dispose();
+      }
+      if (!missing) break;
+    }
+    settled = style;
     // 用意の描画は窓の外が無いので、雲の履歴に残さない
     view.restart?.();
-    return wanted(style);
+    return wanted(style) && born === generation;
   }
 
   /** 切り替えないことになった画風の描画先は持ち続けない */
@@ -119,6 +239,7 @@ export function createStyleStage(options: StageOptions) {
           ready = style;
           progress = 1;
           if (born === generation) warmed.add(style);
+          void finish(viewOf(style));
         }
         if (rift.next !== style) drop(style);
         if (!rift.next) portal.release();
@@ -145,7 +266,7 @@ export function createStyleStage(options: StageOptions) {
   /** ほかの画風の用意に使ってよいフレームまで待つ。切り替えの間は待たせて、選ばれた画風を先に用意する */
   async function spare() {
     do await new Promise(requestAnimationFrame);
-    while (switching() || (pacing() === 'paced' && pace.halted));
+    while (switching() || finishing > 0 || (pacing() === 'paced' && pace.halted));
   }
 
   /** 先回りの 1 回分の作業。泳いでいる間は、フレームの延びを調べながら進める */
@@ -162,7 +283,7 @@ export function createStyleStage(options: StageOptions) {
           working = true;
           return work();
         };
-        const allowed = () => pacing() === 'paced' && !switching();
+        const allowed = () => pacing() === 'paced' && !switching() && finishing === 0;
         if (await pace.measure(run, allowed, allowed)) return;
       } finally {
         // 作業の後に遅れて止まる分も、作業中に含める
@@ -219,7 +340,7 @@ export function createStyleStage(options: StageOptions) {
       try {
         await view.warmUp?.(renderer.webgl, renderer.camera);
         view.restart?.();
-        warmed.add(style);
+        if (born === generation) warmed.add(style);
       } finally {
         if (unused() && rift.next !== style) view.release?.();
       }
@@ -232,6 +353,7 @@ export function createStyleStage(options: StageOptions) {
     // 場面を作るのは数十 ms 掛かるので、泳ぎ始める前に全部作っておく
     for (const style of STYLES) {
       if (warmed.has(style) || pacing() === 'paced') continue;
+      const born = generation;
       try {
         await load(style);
         await spare();
@@ -240,7 +362,7 @@ export function createStyleStage(options: StageOptions) {
         current.update(world, herd, renderer.camera);
       } catch (error) {
         console.error(error);
-        failed.add(style);
+        if (born === generation) failed.add(style);
       }
     }
     for (;;) {
@@ -252,9 +374,10 @@ export function createStyleStage(options: StageOptions) {
       }
       const style = preferred !== null && open.includes(preferred) ? preferred : open[0];
       // 失敗しても、選ばれたときにもう一度用意する
+      const born = generation;
       await prewarmStyle(style, world, herd).catch((error: unknown) => {
         console.error(error);
-        failed.add(style);
+        if (born === generation) failed.add(style);
       });
     }
     prewarming = 'done';
@@ -266,6 +389,7 @@ export function createStyleStage(options: StageOptions) {
     portal.forget();
     compiled.clear();
     failed.clear();
+    unready.clear();
     warmed.clear();
     warmed.add(rift.style);
     if (prewarming === 'done') prewarming = 'waiting';
@@ -295,9 +419,9 @@ export function createStyleStage(options: StageOptions) {
     get prewarming() {
       return prewarming === 'running';
     },
-    /** 先回りの作業をしている最中。フレームが延びるのは描画の重さのせいではない */
+    /** 先回りか、切り替えた画風の残りの種の用意をしている最中。フレームが延びるのは描画の重さのせいではない */
     get prewarmWorking() {
-      return working;
+      return working || drawing > 0;
     },
     /** 次に選ばれそうな画風を、先回りの先頭に回す */
     prefer(style: StyleId) {
@@ -328,6 +452,7 @@ export function createStyleStage(options: StageOptions) {
       // 取りやめたら、奥の画風を持ち越さない。用意の途中なら、終わりに解放する
       if (rift.phase === 'idle') {
         ready = null;
+        settled = null;
         if (preparing === null) portal.release();
       }
       onChange();
@@ -362,6 +487,7 @@ export function createStyleStage(options: StageOptions) {
           seed++;
           current.release?.();
           current = viewOf(rift.style);
+          hold();
           for (const view of views.values()) setRiftClip(view.clip, 0);
           portal.release();
           ready = null;
@@ -371,6 +497,7 @@ export function createStyleStage(options: StageOptions) {
     },
     /** 描く場面を今の世界に合わせて返す。裂け目が開いていれば pass も返す */
     update(world: World, herd: Herd, camera: THREE.Camera): { view: View; pass?: RiftPass } {
+      hold();
       current.update(world, herd, camera);
       const { pose } = rift;
       if (!active() || !pose) return { view: current };

@@ -529,6 +529,8 @@ export function createWhaleView(lighting: Lighting, style: StyleId, meshes: Whal
   const projection = new THREE.Matrix4();
   const sphere = new THREE.Sphere();
   const drawnLod = new WeakMap<Individual, Lod>();
+  /** シェーダーの用意が終わっていないので描かない種 */
+  let held: ReadonlySet<SpeciesId> = new Set();
 
   const materialAt = (index: number) =>
     (materials[index] ??= materialFor(lighting, style, variants[index].species, variants[index].variant));
@@ -605,25 +607,34 @@ export function createWhaleView(lighting: Lighting, style: StyleId, meshes: Whal
     for (let i = 0; i < 4; i++) array[at + 20 + i] = extra ? extra[i] : 0;
   }
 
+  /** 全種と全変種の材質を 1 回ずつ描くメッシュ。形は 1 つを使い回すので、使い終わったら dispose する */
+  function samples() {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9), 3));
+    return variants.map(({ species }, i) => {
+      const mesh = new THREE.Mesh(geometry, materialAt(i));
+      mesh.frustumCulled = false;
+      return { species, mesh };
+    });
+  }
+
   return {
     object: group,
+    samples,
+    speciesOf: (material: THREE.Material): SpeciesId | undefined =>
+      variants[materials.indexOf(material as THREE.ShaderMaterial)]?.species,
+    /** 直前の draw で描いた個体の種 */
+    drawnSpecies: (): ReadonlySet<SpeciesId> => new Set(buckets.filter((bucket) => bucket.count > 0).map((bucket) => bucket.species)),
+    hold(species: ReadonlySet<SpeciesId>) {
+      held = species;
+    },
     /** 遠くの粗さは数ミリ秒で作れるので先に頼み、初めて現れた個体がすぐ描けるようにする */
     preload() {
       for (const bucket of buckets) if (bucket.lod === 'far' || (style === 'lowPoly' && bucket.lod === 'lowPoly')) request(bucket);
     },
     /** 初めて現れた種で止まらないように、始める前に一度描いておく対象 */
-    warmUpTargets() {
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
-      geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9), 3));
-      return new THREE.Group().add(
-        ...variants.map((_, i) => {
-          const mesh = new THREE.Mesh(geometry, materialAt(i));
-          mesh.frustumCulled = false;
-          return mesh;
-        }),
-      );
-    },
+    warmUpTargets: () => new THREE.Group().add(...samples().map((sample) => sample.mesh)),
     dispose() {
       for (const bucket of buckets) {
         if (bucket.batch) disposeGeometry(bucket.batch);
@@ -641,7 +652,7 @@ export function createWhaleView(lighting: Lighting, style: StyleId, meshes: Whal
       }
       for (const bucket of buckets) bucket.count = 0;
       for (const whale of whales) {
-        if (whale.opacity <= 0) continue;
+        if (whale.opacity <= 0 || held.has(whale.individual.species)) continue;
         const { individual, position } = whale;
         const { species, variant, length } = individual;
         const distance = Math.hypot(position.x - viewpoint.x, position.y - viewpoint.y, position.z - viewpoint.z);

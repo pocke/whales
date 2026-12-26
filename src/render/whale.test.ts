@@ -214,3 +214,32 @@ describe('writeSwimmer', () => {
     expect(state.position).toEqual({ x: 10, y: 120, z: 20 });
   });
 });
+
+describe('holding back a species whose shader is not ready', () => {
+  const shown = (view: ReturnType<typeof createWhaleView>) => view.object.children.filter((child) => child.visible).length;
+
+  it('leaves its whales out until it is let go', () => {
+    const view = createWhaleView(lighting(), 'pictureBook', loadedMeshes());
+    view.hold(new Set(['humpback']));
+    view.draw([whale], viewpoint);
+    expect(shown(view)).toBe(0);
+    view.hold(new Set());
+    view.draw([whale], viewpoint);
+    expect(shown(view)).toBe(1);
+  });
+
+  it('tells the species drawn last time', () => {
+    const view = createWhaleView(lighting(), 'pictureBook', loadedMeshes());
+    view.draw([whale], viewpoint);
+    expect([...view.drawnSpecies()]).toEqual(['humpback']);
+    view.draw([], viewpoint);
+    expect([...view.drawnSpecies()]).toEqual([]);
+  });
+
+  it('tells which species a material of a sample is for', () => {
+    const view = createWhaleView(lighting(), 'pictureBook', loadedMeshes());
+    const samples = view.samples();
+    expect(new Set(samples.map((sample) => sample.species)).size).toBeGreaterThan(1);
+    for (const { species, mesh } of samples) expect(view.speciesOf(mesh.material as THREE.Material)).toBe(species);
+  });
+});
