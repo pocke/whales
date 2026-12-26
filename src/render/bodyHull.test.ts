@@ -4,6 +4,7 @@ import { headSwell } from '../whale/headSwell';
 import { calfOf, HEAD_PIVOT, individualOf, type Individual } from '../whale/individual';
 import { BLUE_FEATURES } from '../whale/shapes/blue';
 import { shapeOf, SPECIES, SPECIES_IDS } from '../whale/species';
+import { cullRadius } from './anchored';
 import { bodyHull, HULL_SLICES, type BodyHull } from './bodyHull';
 
 /** surfaceAt が画素を体とみなす判定 */
@@ -87,6 +88,15 @@ describe('体を囲む形', () => {
     expect(hull.slices).toHaveLength(HULL_SLICES);
     for (const point of [[0, 0.3 * L, 0], [0, -0.45 * L, 0], [0, 0, 0.6 * L], [0.6 * L, 0, 0], [-0.6 * L, 0, 0], [0.2 * L, 0.2 * L, 0]]) {
       expect(hullContains(hull, point as [number, number, number])).toBe(false);
+    }
+  });
+});
+
+describe('画面に入るかを調べる球', () => {
+  it.each(everyVariant)('$species $variant の体を囲む形は、createAnchor が画面に入るかを調べる球に収まる', ({ species, variant }) => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const individual = { ...individualOf(species, seed), variant };
+      expect(bodyHull(individual, true, true).radius / individual.length).toBeLessThanOrEqual(cullRadius(individual) / individual.length);
     }
   });
 });
