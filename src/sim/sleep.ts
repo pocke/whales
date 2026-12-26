@@ -114,7 +114,10 @@ export function restWorld(
   whale.position.z += Math.sin(whale.yaw) * whale.speed * dt;
   whale.swimPhase += 2 * restingPose(species, 0, 0).swimStrength * dt;
   world.time += dt;
+  const { hour, skip } = world.clock;
   stepClock(world.clock, dt);
+  // 時間の速さを上げていると、起き上がる間に選んだ時刻を過ぎる
+  if (waking && !skip) world.clock.hour = hour;
   stepSkies(world, dt, floor);
   rebase(world);
 }

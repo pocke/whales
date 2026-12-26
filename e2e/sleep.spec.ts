@@ -25,6 +25,10 @@ const shown = (page: Page, name: string, options?: { timeout: number }) =>
 const hour = (page: Page) =>
   page.evaluate(() => (window as unknown as { whales: { world: World } }).whales.world.clock.hour);
 
+/** 押さなくても十数秒で同じ時刻に起きるので、早送りが縮んだことを見る */
+const hurried = (page: Page) =>
+  page.waitForFunction(() => ((window as unknown as { whales: { world: World } }).whales.world.clock.skip?.duration ?? 14) < 14, null, WAKE);
+
 async function swim(page: Page, url = './?debug&time=20&speed=0') {
   await page.addInitScript(() => Object.assign(Element.prototype, { requestPointerLock: undefined }));
   await page.goto(url);
@@ -53,7 +57,8 @@ test('hurries to the hour chosen when woken by a key', async ({ page }) => {
   await page.locator('#sleep-hours').selectOption('6');
   await page.locator('#sleep-start').click();
   await expect.poll(() => hour(page), WAKE).toBeGreaterThan(20.5);
-  await page.keyboard.press('KeyW');
+  await Promise.all([hurried(page), page.keyboard.press('KeyW')]);
+  await expect(page.locator('#sleep-notice')).toBeHidden();
   await shown(page, 'playing', WAKE);
   expect(await hour(page)).toBeCloseTo(2, 2);
 });
@@ -69,7 +74,8 @@ test('opens from the button on the screen, leaves the digits to the length, and 
   expect(await page.evaluate(() => localStorage.getItem('whales.style'))).toBeNull();
   await page.locator('#sleep-start').click();
   await shown(page, 'sleeping');
-  await page.keyboard.press('Escape');
+  await page.waitForTimeout(700);
+  await Promise.all([hurried(page), page.keyboard.press('Escape')]);
   await shown(page, 'playing', WAKE);
   expect(await hour(page)).toBeCloseTo(16, 2);
 });
@@ -98,8 +104,8 @@ test('hurries to the hour chosen when pressed before the rift has closed', async
   await page.keyboard.press('2');
   await page.keyboard.press('KeyN');
   await page.locator('#sleep-start').click();
-  await page.keyboard.press('KeyW');
-  await expect(page.locator('body')).toHaveAttribute('data-rift', 'idle lowPoly', { timeout: 180_000 });
+  await Promise.all([hurried(page), page.keyboard.press('KeyW')]);
+  await expect(page.locator('body')).toHaveAttribute('data-rift', 'idle lowPoly');
   await shown(page, 'playing', WAKE);
   expect(await hour(page)).toBeCloseTo(4, 2);
 });
@@ -119,7 +125,7 @@ test.describe('touch', () => {
     await page.locator('#sleep-start').tap();
     await shown(page, 'sleeping');
     await page.waitForTimeout(700);
-    await page.locator('canvas').first().tap();
+    await Promise.all([hurried(page), page.locator('canvas').first().tap()]);
     await shown(page, 'playing', WAKE);
     expect(await hour(page)).toBeCloseTo(4, 2);
   });

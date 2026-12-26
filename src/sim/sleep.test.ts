@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CLOUD_TOP } from './clouds';
-import { createClock, stepClock } from './time';
+import { summonAurora } from './nightSky';
+import { createClock, setHour, stepClock } from './time';
 import {
   COMPANIONS,
   createSleep,
@@ -13,7 +14,7 @@ import {
   stepSleep,
   wake,
 } from './sleep';
-import { createWorld, REBASE_DISTANCE } from './world';
+import { createWorld, REBASE_DISTANCE, stepSkies, type World } from './world';
 
 const run = (seconds: number, step: (dt: number) => void) => {
   for (let i = 0; i < Math.round(seconds * 30); i++) step(1 / 30);
@@ -57,6 +58,7 @@ describe('sleep', () => {
       step(state)(dt);
       if (state.sleep.phase === 'awake') expect(state.clock.hour).toBeCloseTo(6, 6);
     });
+    expect(state.sleep.phase).toBe('awake');
   });
 
   it('settles into the sleeping posture and out of it without a jump', () => {
@@ -79,6 +81,39 @@ describe('sleep', () => {
     expect(hoursUntil(22, 6)).toBe(8);
     expect(hoursUntil(5, 6)).toBe(1);
     expect(hoursUntil(6, 6)).toBe(24);
+  });
+});
+
+describe('a night through to the waking', () => {
+  const sleepThrough = (world: World, hours: number, pressed: number) => {
+    const sleep = createSleep();
+    startSleep(sleep, world.clock, hours);
+    for (let i = 0; i < 20 * 30 && sleep.phase !== 'awake'; i++) {
+      if (i / 30 >= pressed) wake(sleep, world.clock);
+      restWorld(world, 'humpback', 14, () => 0, 1 / 30, sleep.phase === 'waking');
+      stepSleep(sleep, world.clock, 1 / 30);
+    }
+    expect(sleep.phase).toBe('awake');
+  };
+
+  it.each([1, 6, Infinity])('gets up at the hour chosen however fast the time goes, pressed after %f seconds', (pressed) => {
+    const world = createWorld();
+    setHour(world.clock, 20);
+    world.clock.speed = 20;
+    sleepThrough(world, 8, pressed);
+    expect(world.clock.hour).toBeCloseTo(4, 1);
+  });
+
+  it('leaves no aurora in the morning when woken early', () => {
+    const world = createWorld();
+    setHour(world.clock, 22);
+    world.weather.override = 'clear';
+    summonAurora(world.sky, { x: 1, z: 0 }, 1);
+    for (let i = 0; i < 300; i++) stepSkies(world, 1 / 30, () => 0);
+    expect(world.sky.aurora).toBeGreaterThan(0.5);
+    sleepThrough(world, 10, 1);
+    expect(world.clock.hour).toBeCloseTo(8, 1);
+    expect(world.sky.aurora).toBeLessThan(0.01);
   });
 });
 
