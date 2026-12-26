@@ -60,7 +60,6 @@ vec2 ripple(vec2 p, float period, vec2 speed) {
   return texture(detailMap, (p + speed * time) / period).ba - .5;
 }
 
-#if STYLE == 3
 /**
  * ripple を、タイルの繰り返しが軸に沿わない向きにずらして読む。軸に沿うと、遠くへ収束する筋に見える。
  * 整数の行列なので、原点が移っても模様は動かない
@@ -69,7 +68,6 @@ vec2 turned(vec2 p, float period, vec2 speed, mat2 turn) {
   vec2 q = turn * (p + speed * time) / (2. * period);
   return (texture(detailMap, q).ba - .5) * turn / sqrt(5.);
 }
-#endif
 
 #if STYLE == 1
 float bob(ivec2 id, int columns) {
@@ -132,21 +130,23 @@ float ripples(vec2 p, float cell, float speed, float footprint) {
 }
 
 /** 夜光虫の青い光。surf は波打ち際の泡の濃さ */
-vec3 seaLight(vec2 p, float surf, float dist) {
-  float glow = surf * .55;
+vec3 seaLight(vec2 p, float surf, float dist, float footprint) {
+  float wake = 0.;
   if (distance(vWorld.xz, seaGlowBounds.xy) < seaGlowBounds.z) {
     for (int i = 0; i < seaGlowCount; i++) {
       vec4 spot = seaGlow[i];
       vec2 d = (vWorld.xz - spot.xy) / spot.z;
       // 遠くの跡は地平線に強い筋になるので薄める
-      glow += spot.w * exp(-dot(d, d) * 2.2) * (1. - smoothstep(400., 1600., dist));
+      wake += spot.w * exp(-dot(d, d) * 2.2) * (1. - smoothstep(400., 1600., dist));
     }
   }
   // 群れの跡が重なると模様のないべた塗りになるので、頭打ちにする
-  glow = min(glow, 1.);
+  wake = min(wake, 1.);
+  float shore = surf * .55;
+  float glow = min(wake + shore, 1.);
   if (glow < .004) return vec3(0.);
   // 粒の光は升目の中で明滅させる。遠くは粒が 1 画素より細かくなるので、ならす
-  float cell = STYLE == 3 ? .5 : STYLE == 1 ? 2. : 1.;
+  float cell = STYLE == 3 ? .5 : 1.;
   vec2 q = p / cell;
   ivec2 id = ivec2(floor(q)) & ivec2(int(${PATTERN_PERIOD}. / cell) - 1);
   float spark = step(STYLE == 3 ? .9 : .93, hash2(id)) * (.5 + .5 * sin(time * 3. + 40. * hash2(id.yx)));
@@ -157,12 +157,19 @@ vec3 seaLight(vec2 p, float surf, float dist) {
   spark *= 1. - smoothstep(STYLE == 2 ? .1 : .25, .45, length(inCell));
 #endif
   spark *= 1. - smoothstep(40., 260., dist);
-  float swirl = texture(detailMap, (p + time * vec2(1.5, .8)) / 64.).g;
-  float body = glow * (.45 + 1.1 * swirl);
+  vec2 at = p;
+#if STYLE == 1
+  // 模様の値を三角の面ごとにそろえる
+  vec2 facetCell = floor(p / 4.);
+  vec2 facetWithin = p / 4. - facetCell;
+  at = (facetCell + (facetWithin.x + facetWithin.y < 1. ? 1. / 3. : 2. / 3.)) * 4.;
+#endif
+  // 跡の形そのままで塗ると一面の円盤になるので、模様の中ほどの値をたどる筋に集めて光らせる
+  float swirl = textureLod(detailMap, (at + time * vec2(1.5, .8)) / 64., log2(max(footprint * 4., 1.))).g;
+  float vein = 1. - min(abs(swirl - .5) * 3.5, 1.);
+  float body = min(wake * wake + shore, 1.) * (.16 + .5 * smoothstep(.3, .75, swirl) + .9 * vein * vein);
 #if STYLE == 0
-  body = mix(body, floor(min(body, 1.) * 3. + .5) / 3., .5);
-#elif STYLE == 1
-  body = floor(min(body, 1.) * 4. + .5) / 4.;
+  body = mix(body, floor(min(body, 1.) * 3. + .5) / 3., .3);
 #endif
   vec3 color = vec3(.02, .42, .72) * body + vec3(.35, .95, 1.) * spark * min(glow * 2., 1.);
   return color * seaDarkness * (STYLE == 3 ? .9 : .8);
@@ -204,6 +211,7 @@ void main() {
   float dist = length(toEye);
   vec3 V = toEye / dist;
   vec2 p = vWorld.xz + patternOffset;
+  vec2 dpdx = dFdx(p), dpdy = dFdy(p);
   float footprint = max(fwidth(p.x), fwidth(p.y));
   vec3 bed = texture(heightMap, vec3((vTexel + .5) / ${SAMPLES}., float(vLayer))).rgb;
   float h = bed.r;
@@ -220,11 +228,29 @@ void main() {
   vec2 slope = ripple(p, 256., vec2(2.4, 1.1)) * .16 * exp(-dist / 1500.) + ripple(p.yx, 1024., vec2(-2., 3.)) * .08;
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
 #endif
-
   if (underwaterPixel(vWorld)) {
-    outColor = vec4(applyWater(fromBelow(-V, p, dist, footprint) + (seaDarkness > 0. ? seaLight(p, 0., dist) * .7 : vec3(0)), vWorld), 1);
+    outColor = vec4(applyWater(fromBelow(-V, p, dist, footprint) + (seaDarkness > 0. ? seaLight(p, 0., dist, footprint) * .7 : vec3(0)), vWorld), 1);
     return;
   }
+#if STYLE != 1
+  // 浅瀬の網目の座標は、細かい波を足す前の法線でずらす。足した後だと網目が千切れる
+  vec3 swell = n;
+  // カメラの近くが一色の面に見えないように、細かい波を足す
+  float fine = exp(-dist / 160.);
+  vec2 wavelet = vec2(0.);
+  if (fine > .02) {
+    // 繰り返しが十数 m ごとの列に並んで見えるので、ゆるい模様で座標を曲げる
+    vec2 warp = textureLod(detailMap, mat2(2., 1., -1., 2.) * p / 1024., 0.).ba - .5;
+    mat2 turn = mat2(1., 2., -2., 1.);
+    vec2 bent = p + warp * 16. + vec2(.9, 1.6) * time;
+    vec2 read = textureGrad(detailMap, mat2(1., 2., -2., 1.) * bent / 32., turn * dpdx / 32., turn * dpdy / 32.).ba;
+    wavelet = (read - .5) * turn / sqrt(5.) * fine;
+  }
+  n = normalize(n - vec3(wavelet.x, 0., wavelet.y) * (STYLE == 3 ? .7 : .45));
+#else
+  vec3 swell = n;
+#endif
+
   // 水面より少し下のカメラでも、水面より上の画素には海面の表を描く
   if (cameraPosition.y < waterLevel) V.y = abs(V.y) + .03;
 
@@ -272,11 +298,14 @@ void main() {
   // 浅瀬は底の砂が透けて、光の網目が揺れる
   float shoal = exp(min(h, 0.) / 6.) * (1. - smoothstep(600., 1400., dist));
   if (shoal > .02) {
-    vec2 q = p + n.xz * 14. - sunDir.xz * h / max(sunDir.y, .35);
-    float spread = log2(max(footprint * 16., 1.));
+    vec2 q = p + swell.xz * 14. - sunDir.xz * h / max(sunDir.y, .35);
+    // 太陽が低いほど網目は薄く、線は太くぼやける。場所ごとのぼやけ方の差で、線の太さにむらを付ける
+    float high = smoothstep(.15, .9, sunDir.y);
+    float uneven = sin(dot(q, vec2(197., 83.)) * ${(Math.PI * 2) / PATTERN_PERIOD}) * sin(dot(q, vec2(-71., 233.)) * ${(Math.PI * 2) / PATTERN_PERIOD});
+    float spread = log2(max(footprint * 16., 1.)) + max(.8 + 1.7 * (1. - high) + uneven * 1.3, 0.);
     float a = textureLod(causticMap, q / 16. + vec2(.019, .027) * time, spread).r;
     float b = textureLod(causticMap, mat2(2., 1., -1., 2.) * q / 64. - vec2(.023, .014) * time, spread).r;
-    float web = (min(a, b) * 1.6 + a * b * .9) * smoothstep(.1, .7, sunDir.y) * lit * (1. - sunVeil);
+    float web = (min(a, b) * 1.6 + a * b * .9) * high * 1.1 * lit * (1. - sunVeil);
 #if STYLE == 3
     vec3 sand = vec3(.12, .23, .18);
 #else
@@ -284,6 +313,17 @@ void main() {
 #endif
     color = mix(color, sand * sunlight + sunColor * web * (STYLE == 3 ? .16 : .34), shoal * .68);
   }
+
+#if STYLE == 0
+  // 波の明るい面と暗い面を、塗り分けた筆の線にする
+  float crest = dot(wavelet, vec2(.6, .8));
+  color *= 1. + smoothstep(.04, .1, crest) * .24 - smoothstep(.03, .12, -crest) * .14;
+#elif STYLE == 2
+  float crest = dot(wavelet, vec2(.6, .8));
+  color *= 1. + smoothstep(.02, .16, crest) * .22 - (smoothstep(.01, .05, -crest) - smoothstep(.05, .14, -crest) * .5) * .2;
+#elif STYLE == 3
+  color *= 1. + clamp(dot(wavelet, vec2(.6, .8)) * 2.2, -.3, .4);
+#endif
 
   // 雲の影の中は、空の色だけが届くので冷たくする
   color *= mix(vec3(1.), vec3(.7, .86, 1.05), cover * cloudShadowFrame.w);
@@ -306,7 +346,14 @@ void main() {
   // 月の光は弱いので、色はそのままに明るさをそろえて帯が見えるようにする
   vec3 glint = sunColor / max(max(sunColor.r, max(sunColor.g, sunColor.b)), .35);
 #if STYLE == 1
-  color += glint * smoothstep(.985, .998, highlight) * .3 * unclouded;
+  // 面の傾きで照り返すと、三角の並びが梯子の形に光る。平らな海の照り返す道の中に、小さなひし形の粒を散らす
+  float road = smoothstep(.975, .999, normalize(V + sunDir).y);
+  vec2 diamond = vec2(p.x + p.y, p.x - p.y) / 4.;
+  float twinkle = hash2(ivec2(floor(diamond)) & ivec2(${PATTERN_PERIOD / 4 - 1}));
+  float spot = step(.55, fract(twinkle * 7. + time * (.25 + twinkle * .35))) * step(max(abs(fract(diamond).x - .3 - .4 * fract(twinkle * 13.)), abs(fract(diamond).y - .3 - .4 * fract(twinkle * 29.))), .28);
+  // 粒が画素より細かくなると明滅がちらつくので、ならした明るさに寄せる
+  float grainy = (1. - smoothstep(200., 900., dist)) * (1. - smoothstep(.8, 2.5, footprint));
+  color += glint * road * mix(.16, .05 + spot * .6, grainy) * unclouded;
 #else
   color += glint * smoothstep(.997, .999, highlight) * .35 * unclouded;
 #endif
@@ -346,7 +393,7 @@ void main() {
   color = mix(color, vec3(.95) * (sunColor * .9 * lit + ambientColor), surf * (STYLE == 1 ? .6 : .85));
 #endif
 
-  if (seaDarkness > 0.) color += seaLight(p, surf, dist);
+  if (seaDarkness > 0.) color += seaLight(p, surf, dist, footprint);
 
   vec3 shaded = applyFog(color, vWorld);
   // 音の波には、波紋と、海底の等高線が浮かぶ
