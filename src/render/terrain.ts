@@ -52,6 +52,7 @@ vec2 coarseNormalAt(ivec2 t, int layer, float size, vec2 baked) {
  * 陸は格子の間隔が step の三角形を 1 枚の平らな面にする。海の底は、上に置く物がずれないように元の高さのまま。
  * 面が大きいと谷や斜面で本当の地面より高くなり、地面に沿って泳ぐクジラやカメラが潜るので、
  * 持ち上げは 4m まで (超える所は面が折れる) にして、陸を少し低くする
+ * 高さの式は sim/lowPolyGround.ts の lowPolyGround と同じ
  */
 float faceted(ivec2 t, int layer, int step) {
   float h = heightAt(t, layer);

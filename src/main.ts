@@ -32,6 +32,7 @@ import { findStart, overrideStart, placeAt } from './sim/terrainStart';
 import { setHour } from './sim/time';
 import { gatherSleepers } from './sim/sleepCompany';
 import { lowPolyGround } from './sim/lowPolyGround';
+import { isDrawn } from './sim/rift';
 import { cameraFloorAt } from './sim/water';
 import { createWildlife, stepWildlife } from './sim/wildlife';
 import { createWaterStage, stepWaterStage } from './sim/waterStage';
@@ -87,11 +88,14 @@ placeAt(world, shared ? sceneStart(shared, terrain) : overrideStart(findStart(te
 const cameraFloor = (x: number, z: number) => cameraFloorAt(terrain.height(x + world.origin.x, z + world.origin.z), world.whale.position.y);
 /** 泳ぐ床。海の上では海底まで潜れる */
 const seabed = (x: number, z: number) => terrain.height(x, z);
-// ローポリの陸は面が本当の地面より高く描かれるので、写真モードのカメラは面の高さも床にする
-const photoFloor = (x: number, z: number) =>
-  shownStyle === 'lowPoly'
-    ? Math.max(cameraFloor(x, z), cameraFloorAt(lowPolyGround(seabed, x + world.origin.x, z + world.origin.z), world.whale.position.y))
-    : cameraFloor(x, z);
+// ローポリの陸は、面が本当の地面より高く描かれる
+const photoFloor = (x: number, z: number) => {
+  const absoluteX = x + world.origin.x;
+  const absoluteZ = z + world.origin.z;
+  const ground = terrain.height(absoluteX, absoluteZ);
+  const drawn = stage && isDrawn(stage.rift, 'lowPoly') ? Math.max(ground, lowPolyGround(seabed, absoluteX, absoluteZ)) : ground;
+  return cameraFloorAt(drawn, world.whale.position.y);
+};
 const water = createWaterStage(seabed);
 const wildlife = createWildlife(Number(query.get('herd') ?? Date.now()));
 if (options.hour !== null) setHour(world.clock, options.hour);

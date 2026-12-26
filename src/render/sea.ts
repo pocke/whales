@@ -524,7 +524,7 @@ void main() {
   // 月の光は弱いので、色はそのままに明るさをそろえて帯が見えるようにする
   vec3 glint = sunColor / max(max(sunColor.r, max(sunColor.g, sunColor.b)), .35);
 #if STYLE == 1
-  // 面の傾きで照り返すと三角の並びが梯子の形に光り、粒を散らすと面の中の点々に見えるので、道に入る面を丸ごと明るくする
+  // 面の傾きで照り返すと三角の並びが梯子の形に光るので、道に入る面を丸ごと明るくする
   float road = smoothstep(.975, .999, normalize(V + sunDir).y);
   color += glint * road * .2 * unclouded;
 #else
