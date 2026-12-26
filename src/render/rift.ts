@@ -437,15 +437,18 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
       next: RiftSide,
       /** false を返すようになったら打ち切る */
       wanted: () => boolean = () => true,
+      /** 描き終えた物の割合 (0〜1) を受け取る */
+      onProgress: (done: number) => void = () => {},
     ) {
       const buffer = createBuffer();
       const { passes, dispose } = passesOf(next);
       try {
         let slice = performance.now();
-        for (const item of passes) {
+        for (const [i, item] of passes.entries()) {
           if (!wanted()) return;
           const fresh = !materialsOf(item.object).every((m) => drawn.has(m));
           await warmOne(webgl, camera, item, buffer);
+          onProgress((i + 1) / passes.length);
           if (!fresh && performance.now() - slice < WARM_SLICE) continue;
           await new Promise(requestAnimationFrame);
           slice = performance.now();

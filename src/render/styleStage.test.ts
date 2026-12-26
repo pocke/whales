@@ -238,3 +238,39 @@ describe('preparing the other styles ahead', () => {
     expect(targets).not.toContain(target);
   });
 });
+
+describe('how far the preparation has come', () => {
+  it('rises from none to all while the chosen style is prepared', async () => {
+    const { stage, step } = setup();
+    stage.requestStyle('realistic');
+    expect(stage.progress).toBe(0);
+    const seen: number[] = [];
+    for (let i = 0; i < 80 && stage.rift.phase === 'preparing'; i++) {
+      await step();
+      seen.push(stage.progress);
+    }
+    expect(seen).toEqual([...seen].sort((a, b) => a - b));
+    expect(seen.filter((value) => value > 0.2 && value < 0.8).length).toBeGreaterThan(2);
+    expect(seen.at(-1)).toBe(1);
+  });
+
+  it('starts over for another style', async () => {
+    const { stage, step } = setup();
+    stage.requestStyle('realistic');
+    await step(12);
+    stage.requestStyle('watercolor');
+    expect(stage.progress).toBe(0);
+  });
+
+  it('expects no wait only for a style which has been prepared', async () => {
+    const { stage, world, herd, frames } = setup();
+    stage.requestStyle('realistic');
+    expect(stage.quick).toBe(false);
+    stage.requestStyle('pictureBook');
+    await frames(10);
+    stage.prewarm(world, herd);
+    await frames(600);
+    stage.requestStyle('lowPoly');
+    expect(stage.quick).toBe(true);
+  });
+});

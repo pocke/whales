@@ -139,6 +139,30 @@ test('gives up the switch when the current style is chosen during the preparatio
   await expect(page.locator('.rift-hint')).toBeHidden();
 });
 
+test('shows the chosen style in a ring which grows until the rift opens', async ({ page }) => {
+  await play(page);
+  // 用意の間は問い合わせも待たされるので、輪の様子はページの中で記録する
+  await page.evaluate(() => {
+    const hint = document.querySelector<HTMLElement>('.rift-hint')!;
+    const seen = { labels: new Set<string>(), progress: [] as number[] };
+    Object.assign(window, { seen });
+    new MutationObserver(() => {
+      if (hint.hidden) return;
+      seen.labels.add(`${hint.dataset.style} ${hint.textContent}`);
+      seen.progress.push(Number(hint.dataset.progress));
+    }).observe(hint, { attributes: true, childList: true, subtree: true });
+  });
+  await page.keyboard.press('2');
+  await expect(body(page)).toHaveAttribute('data-rift', 'idle lowPoly', SWITCH);
+  const { labels, progress } = await page.evaluate(() => {
+    const { seen } = window as unknown as { seen: { labels: Set<string>; progress: number[] } };
+    return { labels: [...seen.labels], progress: seen.progress };
+  });
+  expect(labels).toEqual(['lowPoly Low poly']);
+  expect(progress).toEqual([...progress].sort((a, b) => a - b));
+  expect(Math.max(...progress)).toBeGreaterThan(0.5);
+});
+
 test('switches the style from the menu and swims on right away', async ({ page }) => {
   await play(page);
   await page.keyboard.press('Escape');

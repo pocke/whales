@@ -62,7 +62,9 @@ export function createStyleStage(options: StageOptions) {
   let preparing: StyleId | null = null;
   let ready: StyleId | null = null;
   let seed = 1;
-  /** 一度用意し終えた画風 */
+  /** preparing の用意が済んだ割合 */
+  let progress = 0;
+  /** 一度用意し終えた画風。次に選ばれたときは、ほとんど待たない */
   const warmed = new Set<StyleId>([rift.style]);
   const wanted = (style: StyleId) => rift.phase === 'preparing' && rift.next === style;
 
@@ -73,12 +75,14 @@ export function createStyleStage(options: StageOptions) {
     await new Promise(requestAnimationFrame);
     await loading;
     if (!wanted(style)) return false;
+    progress = 0.05;
     const view = viewOf(style);
     view.update(world, herd, renderer.camera);
     portal.shape(seed++);
     await view.warmUp?.(renderer.webgl, renderer.camera);
     if (!wanted(style)) return false;
-    await portal.warmUp(renderer.webgl, renderer.camera, current, view, () => wanted(style));
+    progress = 0.2;
+    await portal.warmUp(renderer.webgl, renderer.camera, current, view, () => wanted(style), (done) => (progress = 0.2 + 0.75 * done));
     // 用意の描画は窓の外が無いので、雲の履歴に残さない
     view.restart?.();
     return wanted(style);
@@ -94,11 +98,13 @@ export function createStyleStage(options: StageOptions) {
   function prepare(style: StyleId, world: World, herd: Herd) {
     preparing = style;
     ready = null;
+    progress = 0;
     warm(style, world, herd).then(
       (completed) => {
         preparing = null;
         if (completed && rift.next === style) {
           ready = style;
+          progress = 1;
           warmed.add(style);
         }
         if (rift.next !== style) drop(style);
@@ -175,6 +181,15 @@ export function createStyleStage(options: StageOptions) {
     /** 先回りの用意が残っている */
     get prewarming() {
       return prewarming === 'running';
+    },
+    /** 選ばれている画風の用意が済んだ割合 (0〜1) */
+    get progress() {
+      if (ready !== null && ready === rift.next) return 1;
+      return preparing !== null && preparing === rift.next ? progress : 0;
+    },
+    /** 選ばれている画風は一度用意してあるので、すぐに開く */
+    get quick() {
+      return rift.next !== null && warmed.has(rift.next);
     },
     requestStyle(style: StyleId) {
       requestStyle(rift, style);
