@@ -7,6 +7,7 @@ import type { World } from '../sim/world';
 import { createCullViewReader } from './cullView';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
+import { LATTICE_NOISE, noiseLattice } from './noiseLattice';
 import { RIFT_CLIP_PARS } from './riftClip';
 import { styleDefines, type StyleId } from './style';
 
@@ -42,6 +43,7 @@ out vec4 outColor;
 /** 海の中に立つ物と魚の塗り。光は上から来る */
 const SOLID_FRAGMENT = /* glsl */ `
 ${FRAGMENT_PARS}
+${LATTICE_NOISE}
 in vec3 vColor, vNormal;
 /** 物ごとの座標。世界の座標で模様を付けると、原点の移動で跳び、泳ぐ魚の上を流れる */
 in vec3 vPaint;
@@ -64,17 +66,17 @@ void main() {
 #if STYLE == 0
   l = mix(smoothstep(.25, .45, l) * .7 + smoothstep(.7, .85, l) * .3, l, .3);
 #elif STYLE == 2
-  l = smoothstep(.3, .38, l + (noise3(vPaint * .45) - .5) * .5);
+  l = smoothstep(.3, .38, l + (latticeNoise(vPaint * .45) - .5) * .5);
 #endif
   float lit = 1. - cloudShadow(vWorld);
   vec3 albedo = vColor;
 #if STYLE == 3 && defined(KIND)
 #if KIND == 0
   // 藻や付着物のまだら
-  albedo *= .45 + 1.1 * (noise3(vPaint * 1.7) * .65 + noise3(vPaint * 6.) * .35);
+  albedo *= .45 + 1.1 * (latticeNoise(vPaint * 1.7) * .65 + latticeNoise(vPaint * 6.) * .35);
 #elif KIND == 3
   albedo *= mix(vec3(.55, .42, .4), vec3(1.5, 1.35, .75), smoothstep(.05, 1., vLeaf.y));
-  float vein = noise3(vec3(vLeaf.x * 7., vLeaf.y * 3., vPaint.x * 2.));
+  float vein = latticeNoise(vec3(vLeaf.x * 7., vLeaf.y * 3., vPaint.x * 2.));
   albedo *= .65 + .7 * vein + .45 * (1. - smoothstep(0., .25, abs(vLeaf.x)));
 #endif
 #endif
@@ -83,7 +85,7 @@ void main() {
   // 葉や扇は光が透けるので、影の側も真っ暗にしない
   color += albedo * waterBright * waterLight() * .35 * (1. - l);
 #if STYLE == 2
-  color *= mix(vec3(.6, .85, 1.35), vec3(1.4, 1., .75), smoothstep(.3, .7, noise3(vPaint * .22)));
+  color *= mix(vec3(.6, .85, 1.35), vec3(1.4, 1., .75), smoothstep(.3, .7, latticeNoise(vPaint * .22)));
 #endif
   outColor = vec4(applyFog(color, vWorld), 1);
 }`;
@@ -512,6 +514,7 @@ export function createUnderwater(
     return mesh;
   };
   const colorOf = (hex: number) => ({ value: new THREE.Color(hex) });
+  const solidLighting = { ...lighting, noiseLattice: { value: noiseLattice() } };
 
   const decor = KINDS.map((kind, index) => {
     const rock = style === 'realistic' ? smoothRockGeometry : rockGeometry;
@@ -532,7 +535,7 @@ export function createUnderwater(
       geometry,
       shader({
         defines: { ...defines, KIND: index },
-        uniforms: { ...lighting, colorA: colorOf(a), colorB: colorOf(b) },
+        uniforms: { ...solidLighting, colorA: colorOf(a), colorB: colorOf(b) },
         vertexShader: decorVertex,
         fragmentShader: SOLID_FRAGMENT,
         side: THREE.DoubleSide,
@@ -557,7 +560,7 @@ export function createUnderwater(
     new THREE.InstancedBufferAttribute(new Float32Array(SCHOOLS * FISH).map((_, i) => i % FISH), 1),
   );
   school.instanceCount = 0;
-  add(school, shader({ defines, uniforms: { ...lighting }, vertexShader: fishVertex, fragmentShader: SOLID_FRAGMENT, side: THREE.DoubleSide }));
+  add(school, shader({ defines, uniforms: { ...solidLighting }, vertexShader: fishVertex, fragmentShader: SOLID_FRAGMENT, side: THREE.DoubleSide }));
 
   const random = (salt: number) => (i: number, c: number) => cellHash(i, c, salt);
   const bubbles =
