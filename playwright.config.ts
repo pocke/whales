@@ -2,6 +2,8 @@ import { defineConfig } from '@playwright/test';
 
 const port = process.env.PORT ?? '4317';
 const gpu = Boolean(process.env.GPU);
+/** WSL2 では、ウィンドウの出し先が分かる状態で GPU を使うと、シェーダーの検証が失敗する */
+const { DISPLAY, WAYLAND_DISPLAY, ...windowless } = process.env;
 const url = `http://127.0.0.1:${port}/whales/`;
 
 export default defineConfig({
@@ -24,12 +26,13 @@ export default defineConfig({
       ] }],
     },
     viewport: { width: 640, height: 360 },
-    // ヘッドレスの Chromium は、WSL2 では GPU を使えずに CPU で描く
-    headless: !gpu,
+    // 既定の headless_shell は、WSL2 では GPU を使えずに CPU で描く
+    channel: gpu ? 'chromium' : undefined,
     launchOptions: {
+      env: gpu ? windowless : undefined,
       args: [
         ...(gpu
-          ? ['--ozone-platform=x11', '--use-gl=angle', '--use-angle=gl']
+          ? ['--use-gl=angle', '--use-angle=gl-egl']
           : ['--enable-unsafe-swiftshader', '--use-angle=swiftshader']),
         '--ignore-gpu-blocklist',
         // WSL2 の音声出力につなぐと、2 画面目から AudioContext が進まずにエラーになることがある
