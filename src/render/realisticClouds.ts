@@ -4,12 +4,14 @@ import {
   CLOUD_FADE,
   createRebuildCheck,
   DISTANCE_RANGE,
+  NOISE_PERIOD,
   REBUILD_DISTANCE,
   SKIP,
   VOLUME,
 } from '../sim/cloudMaps';
 import { CLOUD_SWELL, cloudSpaceOffset } from '../sim/clouds';
 import { NOISE_SIZE } from '../sim/noiseData';
+import { overcastAt } from '../sim/weather';
 import type { World } from '../sim/world';
 import { BAKE_WAIT, cloudBaker } from './cloudBaker';
 import type { CloudsView } from './clouds';
@@ -21,9 +23,11 @@ import { noiseReady, noiseTexture } from './noiseTexture';
 const RESOLUTION = 0.5;
 /** 積雲より上の、厚みの無い層。skyDistance はこれより手前に地形がある画素を除く距離で、描画の遠い端より少し手前 */
 const CIRRUS = { height: 4200, period: 20480, skyDistance: 35_000 };
+/** 遠くの積雲の模様が、カメラの移動に付いて動く割合 */
+const FAR_DRIFT = 0.125;
+/** 雨や曇りで空を覆う層の雲の高さ。カメラが昇れる高さより上にする */
+const OVERCAST_HEIGHT = 2500;
 const MAX_DISTANCE = 13_000;
-/** ノイズの繰り返しの周期 (m)。大きい方は小さい方の整数倍にする */
-const NOISE_PERIOD = { shape: 1280, detail: 256 };
 
 const SCENE_DISTANCE = /* glsl */ `
 uniform sampler2D depthMap;
@@ -43,14 +47,14 @@ ${COMMON}
 precision highp sampler3D;
 ${SCENE_DISTANCE}
 uniform sampler3D volumeMap, noiseMap;
-uniform sampler2D skipDistanceMap;
+uniform sampler2D skipDistanceMap, cloudBaseMap;
 uniform mat4 cameraMatrix;
 uniform vec4 lens;
 /** xy: テクスチャの角の位置 */
 uniform vec2 volumeCorner;
 uniform vec3 noiseShift;
-uniform vec2 cirrusShift;
-uniform float sunVeil;
+uniform vec2 cirrusShift, farShift;
+uniform float sunVeil, overcast;
 uniform float frame;
 in vec2 vUv;
 layout(location = 0) out vec4 outColor;
@@ -69,17 +73,43 @@ vec4 noiseAt(vec3 p, float period, float spacing) {
   return textureLod(noiseMap, (p + noiseShift) / period, log2(max(spacing * ${NOISE_SIZE * 0.6} / period, 1.)));
 }
 
-float shapeNoise(vec3 p, float spacing) {
+/** 底からの高さ h の点で、雲の表面を外へ押し出す長さ。セルノイズを足してもくもくさせ、底の近くは平らにする */
+float billows(vec3 p, float h, float spacing) {
   vec4 n = noiseAt(p, ${NOISE_PERIOD.shape}., spacing);
-  return (n.a - .5) * 200. + (n.r - .5) * 90.;
+  return ((n.a - .5) * 170. + (n.r - .5) * 60.) * mix(.25, 1., smoothstep(0., 250., h));
+}
+
+float puffs(vec3 p, float h, float spacing) {
+  return (noiseAt(p, ${NOISE_PERIOD.puff}., spacing).a - .45) * 140. * mix(.2, 1., smoothstep(0., 200., h));
 }
 
 /** detail は細かい凹凸を読むときの刻み。近くは 0 にして一番細かい段を読む */
-float density(vec3 p, float sd, float spacing, float detail) {
-  float erosion = shapeNoise(p, spacing);
+float density(vec3 p, float sd, float h, float bump, float spacing, float detail) {
   vec4 fine = noiseAt(p, ${NOISE_PERIOD.detail}., detail);
-  float edge = -sd + erosion + (fine.a - .45) * 70. + (fine.g - .5) * 40.;
-  return clamp(edge / 55., 0., 1.);
+  float erosion = billows(p, h, spacing) + bump
+    + ((fine.a - .45) * 60. + (fine.g - .5) * 30.) * mix(.3, 1., smoothstep(0., 150., h));
+  // 焼いた距離は内側へ ${-DISTANCE_RANGE.min}m で頭打ちなので、削りすぎると芯まで抜けて穴になる
+  float edge = -sd + max(erosion, -38.);
+  return clamp(edge / mix(60., 16., smoothstep(50., 350., h)), 0., 1.) * smoothstep(-10., 40., h);
+}
+
+/**
+ * レイマーチングする範囲より遠くの積雲の列。水平に distance だけ離れた壁との交点で、底が平らで頭の高さがまちまちな影を描く。
+ * 壁はカメラに付いて動くので、模様の位置をカメラの移動より小さくずらし、泳ぐ間に形が変わるのを遅くする。
+ * 戻り値の x は被覆率、y は底からの高さの割合
+ */
+vec2 farCumulus(vec3 ro, vec3 rd, float distance, float base, float slice) {
+  float level = length(rd.xz);
+  vec2 q = rd.xz / level * distance + farShift;
+  float y = ro.y + rd.y / level * distance;
+  if (y < base - 80. || y > base + 1300.) return vec2(0.);
+  // CIRRUS.period の整数分の一で割ると、原点が移っても模様が動かない
+  float tower = textureLod(noiseMap, vec3(q / ${CIRRUS.period / 2}., slice).xzy, 0.).a;
+  vec4 bumps = textureLod(noiseMap, vec3(q.x, y * 1.6, q.y) / ${CIRRUS.period / 16}., 1.);
+  float top = base + smoothstep(.34, .72, tower) * 1100. + (bumps.a - .5) * 420.;
+  base += (bumps.g - .5) * 110.;
+  float cover = smoothstep(0., 90., top - y) * smoothstep(-25., 35., y - base) * smoothstep(.34, .44, tower);
+  return vec2(cover, clamp((y - base) / max(top - base, 1.), 0., 1.));
 }
 
 /** 風に流れる筋の形の薄い雲。footprint は 1 画素が覆う長さ (m)。CIRRUS.period の整数分の一で割ると、原点が移っても模様が動かない */
@@ -89,7 +119,21 @@ float cirrus(vec2 p, float footprint) {
   float patchy = textureLod(noiseMap, vec3(q / ${CIRRUS.period}., .21).xzy, 0.).a;
   vec2 stretched = vec2((q.x + q.y) / ${CIRRUS.period}. + patchy * .5, (q.y - q.x) / ${CIRRUS.period / 4}.);
   float streak = textureLod(noiseMap, vec3(stretched, .63).xzy, lod).g;
-  return smoothstep(.42, .7, patchy) * smoothstep(.3, .75, streak) * .5;
+  // 進む向きに長い細い繊維を重ね、ぼけた帯に見えないようにする
+  vec2 fibres = vec2((q.x + q.y) / ${CIRRUS.period / 4}. + patchy * 2.5 + streak, (q.y - q.x) / ${CIRRUS.period / 32}.);
+  float fibreLod = log2(max(footprint / ${CIRRUS.period / 32 / NOISE_SIZE}., 1.));
+  float fibre = textureLod(noiseMap, vec3(fibres, .37).xzy, fibreLod).b;
+  return smoothstep(.5, .78, patchy) * smoothstep(.3, .75, streak) * smoothstep(.36, .66, fibre) * .32;
+}
+
+/** 層の下面の明暗。大きなうねりに、ちぎれた濃い所を重ねる */
+float overcastShade(vec2 p, float footprint) {
+  vec2 q = p + cirrusShift;
+  float lod = log2(max(footprint / ${CIRRUS.period / 8 / NOISE_SIZE}., 1.));
+  float swellLod = log2(max(footprint / ${CIRRUS.period / 2 / NOISE_SIZE}., 1.));
+  float swell = textureLod(noiseMap, vec3(q / ${CIRRUS.period / 2}., .55).xzy, swellLod).a;
+  float ragged = textureLod(noiseMap, vec3(q / ${CIRRUS.period / 8}. + swell * .4, .13).xzy, lod).g;
+  return clamp((swell - .5) * 1.3 + (ragged - .5) * 1.4 + .5, 0., 1.);
 }
 
 void main() {
@@ -117,7 +161,7 @@ void main() {
   float phase = mix(.55 + .45 * pow(max(m, 0.), 6.) * 2.2, 1., .3);
   float t = t0 + noise * 30.;
   for (int i = 0; i < 128; i++) {
-    if (t >= t1 || T < .02) break;
+    if (t >= t1 || T < .03) break;
     vec3 p = ro + rd * t;
     float step = max(26., t * .016);
     float sd = surface(p);
@@ -130,22 +174,41 @@ void main() {
       continue;
     }
     float fade = 1. - smoothstep(${CLOUD_FADE.start}., ${CLOUD_FADE.end}., length(p.xz - ro.xz));
-    float dense = fade > 0. ? density(p, sd, step, step * smoothstep(3000., 8000., t)) * fade : 0.;
+    float base = 0., h = 0., bump = 0., dense = 0.;
+    if (fade > 0.) {
+      base = textureLod(cloudBaseMap, (p.xz - volumeCorner) / ${VOLUME.size}., 0.).r * ${VOLUME.top - VOLUME.bottom}. + ${VOLUME.bottom}.;
+      h = p.y - base;
+      // 底より下は密度が 0 になるので、ノイズを読まない
+      if (h > -10.) {
+        bump = puffs(p, h, step);
+        dense = density(p, sd, h, bump, step, step * smoothstep(3000., 8000., t)) * fade;
+      }
+    }
     if (dense > .004) {
       float depth = 0.;
       float reach = 0.;
-      for (int k = 1; k <= 4; k++) {
-        float span = float(k * k) * 16.;
+      for (int k = 1; k <= 3; k++) {
+        float span = float(k * k) * 24.;
         vec3 q = p + sunDir * (reach + span * .5);
         reach += span;
-        depth += clamp((-surface(q) + shapeNoise(q, max(step, span))) / 80., 0., 1.) * span;
+        float above = q.y - base;
+        float edge = -surface(q);
+        // 一番遠い点は粗い形で足りるので、ノイズを読まない
+        if (k < 3) edge += billows(q, above, max(step, span));
+        // 近くの 1 点は小さいこぶも数え、こぶの間に陰を落とす
+        if (k == 1) edge += puffs(q, above, step);
+        depth += clamp(edge / 60., 0., 1.) * smoothstep(-10., 40., above) * span;
       }
       float powder = 1. - exp(-depth * .03 - dense * 2.5) * .5;
-      float height = clamp((p.y - 500.) / 900., 0., 1.);
+      float height = smoothstep(0., 450., h);
       // 雲の中で何度も散乱した光は、奥まで届き、向きの偏りも薄れる。減り方の違う 3 つを重ねて近似する
-      float scattered = exp(-depth * .022) * 1.1 * phase + exp(-depth * .008) * .2 * mix(phase, 1., .5) + exp(-depth * .002) * .09;
-      vec3 light = sunColor * scattered * powder + ambientColor * mix(.32, 1., height);
-      float e = exp(-dense * step * .024);
+      float scattered = exp(-depth * .03) * 1.25 * phase + exp(-depth * .009) * .24 * mix(phase, 1., .5) + exp(-depth * .002) * .13;
+      // 太陽の側を向いたとき、薄い縁が明るく光る
+      float rim = pow(max(m, 0.), 8.) * exp(-depth * .03) * (1. - dense) * 1.5;
+      vec3 light = sunColor * (scattered * powder + rim) * mix(.75, 1., height)
+        + ambientColor * vec3(.9, .96, 1.1) * mix(.6, 1.05, height);
+      light *= mix(.72, 1.12, smoothstep(-45., 40., bump));
+      float e = exp(-dense * step * .04);
       float w = T * (1. - e);
       sum += w * light * .62;
       weight += w;
@@ -159,10 +222,39 @@ void main() {
   vec3 cirrusColor = vec3(0.);
   float cirrusAlpha = 0.;
   // 透けきらない値は切り上げ、空が薄く残らないようにする
-  alpha = clamp(alpha / .98, 0., 1.);
+  alpha = clamp(alpha / .97, 0., 1.);
+  // 手前の壁から順に重ねる
+  vec3 farColor = vec3(0.);
+  float farAlpha = 0.;
+  if (rd.y > -.14 && rd.y < .14 && alpha < 1.) {
+    for (int i = 0; i < 2; i++) {
+      float away = i == 0 ? 15000. : 24000.;
+      if (clipDistance < away) break;
+      vec2 cloudiness = farCumulus(ro, rd, away, i == 0 ? 750. : 900., i == 0 ? .37 : .81);
+      float cover = cloudiness.x * (i == 0 ? .92 : .8) * (1. - farAlpha) * (1. - alpha);
+      if (cover <= 0.) continue;
+      vec3 lit = sunColor * mix(.22, .62, cloudiness.y) * (.8 + .2 * phase) + ambientColor * mix(.45, 1., cloudiness.y);
+      // 遠いほど空気の色に沈む
+      farColor += applyFog(mix(lit, skyColor(rd), i == 0 ? .2 : .45), ro + rd * away) * cover;
+      farAlpha += cover;
+    }
+  }
+
+  float ceilingDistance = (${OVERCAST_HEIGHT}. - ro.y) / rd.y;
+  float behind = (1. - alpha) * (1. - farAlpha);
+  if (overcast > 0. && rd.y > 0. && behind > 0. && clipDistance > min(ceilingDistance, ${CIRRUS.skyDistance}.)) {
+    float shade = overcastShade(ro.xz + rd.xz * ceilingDistance, ceilingDistance * .002 / rd.y);
+    vec3 lit = ambientColor * mix(.45, 1.1, shade) + sunColor * .2 * shade;
+    float cover = overcast * smoothstep(0., .1, rd.y) * mix(.75, 1., 1. - shade) * behind;
+    vec3 ceiling = mix(skyColor(rd), lit, smoothstep(.02, .3, rd.y));
+    if (mist.x > 0.) ceiling = mix(ceiling, mistColor(rd), mistAmount(ro, rd, ceilingDistance));
+    farColor += ceiling * cover;
+    farAlpha += cover;
+  }
+
   float high = (${CIRRUS.height}. - ro.y) / rd.y;
   if (rd.y > .03 && alpha < 1. && clipDistance > min(high, ${CIRRUS.skyDistance}.)) {
-    float veil = cirrus(ro.xz + rd.xz * high, high * .002 / rd.y) * smoothstep(.03, .2, rd.y) * (1. - alpha) * (1. - sunVeil);
+    float veil = cirrus(ro.xz + rd.xz * high, high * .002 / rd.y) * smoothstep(.03, .2, rd.y) * (1. - alpha) * (1. - farAlpha) * (1. - sunVeil) * (1. - overcast);
     vec3 lit = sunColor * (.5 + .5 * phase) + ambientColor * .7;
     cirrusColor = mix(lit, applyFog(lit, ro + rd * high), .5) * veil;
     cirrusAlpha = veil;
@@ -170,7 +262,7 @@ void main() {
   float distance = weight > 0. ? weighted / weight : min(clipDistance, ${MAX_DISTANCE}.);
   vec3 color = vec3(0.);
   if (weight > 0.) color = applyFog(sum / weight, ro + rd * distance) * alpha;
-  outColor = vec4(color + cirrusColor, alpha + cirrusAlpha);
+  outColor = vec4(color + cirrusColor + farColor, alpha + cirrusAlpha + farAlpha);
   // 半精度に収まるように km で持つ
   outInfo = vec4(distance / 1000., min(clipDistance, 60000.) / 1000., 0., 1.);
 }`;
@@ -283,6 +375,8 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
   volume.unpackAlignment = 1;
   const skip = new THREE.DataTexture(new Uint8Array(SKIP.texels * SKIP.texels), SKIP.texels, SKIP.texels, THREE.RedFormat);
   skip.magFilter = skip.minFilter = THREE.LinearFilter;
+  const bases = new THREE.DataTexture(new Uint8Array(SKIP.texels * SKIP.texels), SKIP.texels, SKIP.texels, THREE.RedFormat);
+  bases.magFilter = bases.minFilter = THREE.LinearFilter;
   const outdated = createRebuildCheck(REBUILD_DISTANCE);
   const volumeCenter = { x: 0, z: 0 };
   let baking = false;
@@ -299,13 +393,15 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
     baking = true;
     cloudBaker.bake(
       { kind: 'volume', field: world.clouds, x, z },
-      ([distances, sideways]) => {
+      ([distances, sideways, floors]) => {
         baking = false;
         built = true;
         volume.image.data = distances!;
         volume.needsUpdate = true;
         skip.image.data = sideways!;
         skip.needsUpdate = true;
+        bases.image.data = floors!;
+        bases.needsUpdate = true;
         volumeCenter.x = x;
         volumeCenter.z = z;
       },
@@ -327,10 +423,13 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
   const march = {
     volumeMap: { value: volume },
     skipDistanceMap: { value: skip },
+    cloudBaseMap: { value: bases },
     noiseMap: { value: noiseTexture() },
     volumeCorner: { value: new THREE.Vector2() },
     noiseShift: { value: new THREE.Vector3() },
     cirrusShift: { value: new THREE.Vector2() },
+    farShift: { value: new THREE.Vector2() },
+    overcast: { value: 0 },
     frame: { value: 0 },
   };
   const resolve = {
@@ -419,10 +518,13 @@ export function createRealisticClouds(lighting: Lighting, overlay: Overlay | nul
       }
       if (!built || !noiseReady()) return source.texture;
       march.volumeCorner.value.set(volumeCenter.x - VOLUME.size / 2 - offset.x, volumeCenter.z - VOLUME.size / 2 - offset.z);
-      // 大きい方の周期で割った余りにすると、どちらのノイズもずれない
+      // shape の周期で割った余りにすると、どのノイズもずれない
       const wrap = (v: number) => ((v % NOISE_PERIOD.shape) + NOISE_PERIOD.shape) % NOISE_PERIOD.shape;
       march.noiseShift.value.set(wrap(offset.x), 0, wrap(offset.z));
       march.cirrusShift.value.set(offset.x % CIRRUS.period, offset.z % CIRRUS.period);
+      const slowly = (v: number) => (v * FAR_DRIFT) % CIRRUS.period;
+      march.farShift.value.set(slowly(x), slowly(z));
+      march.overcast.value = overcastAt(world.weather.overcast, view.position.y);
       march.frame.value = (march.frame.value + 1) % 1024;
 
       const width = Math.max(1, Math.round(source.width * RESOLUTION));
