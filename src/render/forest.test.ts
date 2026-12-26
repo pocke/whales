@@ -8,6 +8,7 @@ import type { ForestRequest } from './forestWorker';
 import { createLighting } from './material';
 import { noiseLattice } from './noiseLattice';
 import { createRiftClip } from './riftClip';
+import { createTerrainView } from './terrain';
 import type { TerrainSource } from './terrainSource';
 
 afterEach(() => void vi.unstubAllGlobals());
@@ -100,6 +101,22 @@ describe('createForest', () => {
     for (const mesh of setup().meshes) {
       expect(mesh.material.uniforms.noiseLattice!.value).toBe(noiseLattice());
       expect(mesh.material.fragmentShader.split('void main')[1]).not.toContain('noise3(');
+    }
+  });
+
+  it('draws after the sea and before the terrain it hides', () => {
+    const forest = setup().meshes;
+    const source = { terrain: { seed: 1 }, splitFactor: 3, capacity: 4, draw: [], heights: new THREE.DataArrayTexture(), detail: new THREE.Texture() } as unknown as TerrainSource;
+    // 海、陸の順に並ぶ
+    const [sea, ...land] = createTerrainView(createLighting('realistic'), 'realistic', source).object.children.map((child) => {
+      const orders: number[] = [];
+      child.traverse((object) => (object as THREE.Mesh).isMesh && orders.push(object.renderOrder));
+      return orders;
+    });
+    expect(sea!.length * land.length).toBeGreaterThan(0);
+    for (const mesh of forest) {
+      expect(mesh.renderOrder).toBeGreaterThan(Math.max(...sea!));
+      expect(mesh.renderOrder).toBeLessThan(Math.min(...land.flat()));
     }
   });
 

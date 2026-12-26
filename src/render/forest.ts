@@ -421,6 +421,8 @@ export function createForest(lighting: Lighting, style: StyleId, terrain: Terrai
     });
     const mesh = new THREE.Mesh(batch.geometry, material);
     mesh.frustumCulled = false;
+    // 地形より先に描いて、木に隠れる地面の塗りを深度テストで省く
+    mesh.renderOrder = -0.2;
     object.add(mesh);
     return batch;
   };
