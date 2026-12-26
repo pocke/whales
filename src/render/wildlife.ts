@@ -258,7 +258,7 @@ vec3 swim(vec4 h, vec4 k, float later, out float along) {
  * 線の上を通る魚が反対側へ跳ぶので、上下の逃げ先 up を足して、中心の近くはなだらかにする
  */
 vec3 aside(vec3 off, float up, float reach) {
-  vec3 d = off + vec3(0., up * reach * .5, 0.);
+  vec3 d = off + vec3(0., up * reach * .8, 0.);
   return d / sqrt(dot(d, d) + reach * reach * .12) * reach;
 }
 
