@@ -228,7 +228,7 @@ const dispatch = (event: ScreenEvent) => {
   if (screen.name === 'menu' && previous === 'playing') menuOpened = performance.now();
   if (screen.name !== previous) screenShown = performance.now();
   if (screen.name === 'select') {
-    preview = { camera: createCamera(world.whale, camera.scale), swap: createSwap(player, { lookYaw: -2.3, swimPhase: world.whale.swimPhase }) };
+    preview = { camera: createCamera(world.whale, camera.scale), swap: createSwap(player, { lookYaw: -2.3, swimPhase: world.whale.swimPhase, calm: reducedMotion.matches }) };
     preview.camera.lookYaw = preview.swap.lookYaw;
   }
   if (event === 'toTitle' || (screen.name === 'select' && screen.from === 'menu')) showCurrentPlace();

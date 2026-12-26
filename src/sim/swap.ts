@@ -36,8 +36,9 @@ export interface Swap {
   /** カメラがクジラの周りを回る角度と速さ */
   lookYaw: number;
   lookRate: number;
-  /** 入れ替わりの間に回り込む先の、真横の角度 */
+  /** 入れ替わりの間に回り込む先の、真横の角度と、回り込む速さ (ばねの固有角振動数) */
   side: number;
+  turn: number;
   /** カメラの距離の倍率と、その変化の速さ */
   scale: number;
   scaleRate: number;
@@ -69,6 +70,8 @@ const FARTHEST = 2.5;
 const SOLIDIFY = 8;
 /** 真横へ回り込む速さと、距離を移す速さ (ばねの固有角振動数) */
 const TURN = 6;
+/** 動きを減らす設定で回り込む速さ */
+const CALM_TURN = 2.5;
 const ZOOM = 4;
 
 /** 定位置からこの距離 (m) で山を越える高さまで上がりきる */
@@ -138,11 +141,15 @@ const member = (individual: Individual, swimPhase: number): SwapMember => ({
   kick: createKick(),
 });
 
-export const createSwap = (individual: Individual, { lookYaw, swimPhase }: { lookYaw: number; swimPhase: number }): Swap => ({
+export const createSwap = (
+  individual: Individual,
+  { lookYaw, swimPhase, calm = false }: { lookYaw: number; swimPhase: number; calm?: boolean },
+): Swap => ({
   members: [member(individual, swimPhase)],
   lookYaw,
   lookRate: ORBIT,
   side: -Math.PI / 2,
+  turn: calm ? CALM_TURN : TURN,
   scale: scaleOf(individual),
   scaleRate: 0,
   halfTan: 1,
@@ -181,7 +188,7 @@ function unseen({ lookYaw, scale, halfTan }: Swap, { offset, individual }: SwapM
 function entryReach(swap: Swap, individual: Individual, delay: number) {
   // 次が出てくる頃のカメラは、前のクジラが去る間は今の距離のまま
   const scale = Math.max(scaleOf(individual), swap.scale, wantedScale(swap));
-  const [away] = spring(wrapAngle(swap.lookYaw - swap.side), swap.lookRate, 0, TURN, delay);
+  const [away] = spring(wrapAngle(swap.lookYaw - swap.side), swap.lookRate, 0, swap.turn, delay);
   const yaw = swap.side + away;
   // 手前や奥から見ていると、後ろへ離しても画面の上ではあまり横へ動かない
   const across = Math.abs(Math.sin(yaw)) + swap.halfTan * Math.cos(yaw) * Math.cos(ELEVATION);
@@ -202,7 +209,9 @@ export function chooseSwimmer(swap: Swap, individual: Individual) {
   }
   const leaving = members.at(-1);
   const next = member(individual, 0);
-  next.delay = leaving?.left != null ? Math.max(0, OVERLAP - leaving.left) : 0;
+  // ゆっくり回り込むときは、そのぶん待ってから出さないと、後ろが画面の中に見える向きで現れる
+  const overlap = (OVERLAP * TURN) / swap.turn;
+  next.delay = leaving?.left != null ? Math.max(0, overlap - leaving.left) : 0;
   next.reach = entryReach(swap, individual, next.delay);
   next.time = 0;
   next.offset = -next.reach;
@@ -284,7 +293,7 @@ export function stepSwap(swap: Swap, dt: number, halfTan: number, ground: Ground
   [swap.scale, swap.scaleRate] = spring(swap.scale, swap.scaleRate, wantedScale(swap), ZOOM, dt);
   if (swapping(swap)) {
     const away = wrapAngle(swap.lookYaw - swap.side);
-    const [next, rate] = spring(away, swap.lookRate, 0, TURN, dt);
+    const [next, rate] = spring(away, swap.lookRate, 0, swap.turn, dt);
     swap.lookYaw = wrapAngle(swap.side + next);
     swap.lookRate = rate;
   } else {

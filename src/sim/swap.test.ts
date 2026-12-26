@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { individualOf, type Individual } from '../whale/individual';
 import { SPECIES, type SpeciesId } from '../whale/species';
 import { cameraScaleFor, createCamera, stepCamera } from './camera';
+import { wrapAngle } from './math';
 import { createWhale } from './flight';
 import { chooseSwimmer, createSwap, stepSwap, swapping, type Swap, type SwapMember } from './swap';
 
@@ -243,9 +244,54 @@ describe('選択画面のクジラの入れ替わり', () => {
     expect(Math.abs(swap.lookYaw + Math.PI / 2)).toBeLessThan(0.3);
   });
 
-  it('前のクジラが去り切った後、次が出る前に選び直しても止まらない', () => {
+  describe('動きを減らす', () => {
+    const calm = (individual: Individual, lookYaw = -2.3) => {
+      const swap = createSwap(individual, { lookYaw, swimPhase: 0, calm: true });
+      stepSwap(swap, DT, WIDE);
+      return swap;
+    };
+
+    it('回り込みの一番速いところが、普段の半分より遅い', () => {
+      const fastest = (swap: Swap) => {
+        chooseSwimmer(swap, whale('orca'));
+        let { lookYaw } = swap;
+        let most = 0;
+        run(swap, 3, () => {
+          most = Math.max(most, Math.abs(wrapAngle(swap.lookYaw - lookYaw)) / DT);
+          ({ lookYaw } = swap);
+        });
+        return most;
+      };
+
+      expect(fastest(calm(whale('humpback')))).toBeLessThan(fastest(start(whale('humpback'))) / 2);
+    });
+
+    it.each(PAIRS)('%s から %s へは、次のクジラが画面の外に現れて定位置に着き、カメラを突き抜けない', (from, to) => {
+      for (let lookYaw = -3.1; lookYaw <= 3.1; lookYaw += 0.2) {
+        const swap = calm(whale(from), lookYaw);
+        chooseSwimmer(swap, whale(to, 2));
+        const arriving = swap.members.at(-1)!;
+        let shown: boolean | undefined;
+        run(swap, 4, () => {
+          if (shown === undefined && arriving.opacity > 0) shown = !offScreen(swap, arriving);
+          for (const member of swap.members) {
+            if (member.opacity === 0) continue;
+            const { length } = member.individual;
+            for (let at = -0.5; at <= 0.5; at += 0.25) {
+              expect(view(swap, member, at * length).distance).toBeGreaterThan(0.2 * length + 2);
+            }
+          }
+        });
+
+        expect(shown, `lookYaw ${lookYaw.toFixed(2)}`).toBe(false);
+        expect(swap.members).toEqual([arriving]);
+      }
+    });
+  });
+
+  it.each([false, true])('前のクジラが去り切った後、次が出る前に選び直しても止まらない (calm %s)', (calm) => {
     for (let wait = 0.5; wait <= 2.5; wait += 0.02) {
-      const swap = createSwap(whale('humpback'), { lookYaw: -2.3, swimPhase: 0 });
+      const swap = createSwap(whale('humpback'), { lookYaw: -2.3, swimPhase: 0, calm });
       stepSwap(swap, DT, WIDE);
       chooseSwimmer(swap, whale('orca'));
       run(swap, 1.25);
