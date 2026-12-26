@@ -1,5 +1,6 @@
 import './ui/style.css';
 import { createAbilityControls } from './abilityControls';
+import { swimSound } from './audio/ambience';
 import { createAudio } from './audio/audio';
 import { createRelay } from './audio/relay';
 import { loadLanguage, saveLanguage } from './i18n/language';
@@ -527,6 +528,7 @@ function start() {
       cruise.relocated();
       needsRender = true;
     }
+    const advancing = name === 'playing' || name === 'title' || name === 'sleeping' || (name === 'settings' && from === 'title');
     const resting = name === 'sleeping' && bedtime.rest(elapsed, rifts.rift.phase === 'idle', player);
     if (resting) {
       observe(surroundings, world, camera);
@@ -538,7 +540,7 @@ function start() {
       stepWildlife(wildlife, world, herd, player.length, dt, floor);
       for (const sound of stepWaterStage(water, world, herd, player.length, dt, null, ability.abilities.gestures, player.species)) audio.playEffect(sound.name, sound);
       needsRender = true;
-    } else if (name === 'playing' || name === 'title' || name === 'sleeping' || (name === 'settings' && from === 'title')) {
+    } else if (advancing) {
       const { mouseSensitivity, touchSensitivity, invertY } = settings.values;
       const read =
         name === 'playing'
@@ -602,9 +604,7 @@ function start() {
     const { whale, origin } = world;
     const { x, y, z } = camera.position;
     audio.update({
-      speed: whale.speed,
-      kick: kickSurge(whale, whale.tempo),
-      kickAmount: whale.kick.amount,
+      ...swimSound(whale, advancing),
       altitude: whale.position.y - SEA_LEVEL,
       cloud: cloudDensityAt(world, whale.position),
       underwater: y < waveHeight(x + origin.x, z + origin.z, world.time),

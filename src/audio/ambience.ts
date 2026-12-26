@@ -1,4 +1,5 @@
-import { DASH_SPEED, MAX_SPEED, MIN_SPEED } from '../sim/flight';
+import { CRUISE_SPEED, DASH_SPEED, MAX_SPEED, MIN_SPEED, type WhaleState } from '../sim/flight';
+import { kickSurge } from '../sim/kick';
 import { clamp, smoothstep } from '../sim/math';
 import { periodWeights } from './music';
 
@@ -23,6 +24,12 @@ export interface Surroundings {
  */
 export const ambienceTimeConstant = (name: string, kickAmount = 0) =>
   kickAmount > 0.05 && ['windGain', 'hissGain', 'deepGain'].includes(name) ? 0.08 : 0.6;
+
+/** 止まったクジラは速さも尾の打ちも途中で固まるので、ダッシュの音は残さない */
+export const swimSound = (whale: WhaleState, swimming: boolean) =>
+  swimming
+    ? { speed: whale.speed, kick: kickSurge(whale, whale.tempo), kickAmount: whale.kick.amount }
+    : { speed: Math.min(whale.speed, CRUISE_SPEED), kick: 0, kickAmount: 0 };
 
 export function ambienceLevels({ speed, altitude, cloud, underwater, hour, rain = 0, kick = 0 }: Surroundings) {
   const fast = clamp((speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED), 0, 1);
