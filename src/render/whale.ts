@@ -262,7 +262,7 @@ void main() {
 #endif
 
 #if STYLE == 3
-  k.bump += (noise3(q * 190.) - .5) * .0005 * (1. - faded(px, 190.));
+  k.bump += (noise3(q * 190.) - .5) * .0005 * (1. - faded(px, 280.));
 #endif
 #if STYLE >= 2
   {
@@ -354,22 +354,44 @@ void main() {
   color *= sun * (tone * .95 + bare * .25) + ambientColor * mix(.5 + bare * .5, .9 + bare * .3, up);
 #else
   float occlusion = mix(.55, 1., smoothstep(-1., .4, N.y));
-  color *= sun * max(l, 0.) + ambientColor * mix(.35, 1., up);
-  vec3 H = normalize(V + sunDir);
-  float fresnel = .03 + .6 * pow(clamp(1. - dot(N, V), 0., 1.), 5.);
-  vec3 R = reflect(-V, N);
-  color += skyColor(normalize(vec3(R.x, abs(R.y) + .02, R.z))) * fresnel * .5 * occlusion;
-  float nh = max(dot(N, H), 0.);
-  color += sun * step(0., l) * (pow(nh, 45.) * .08 + pow(nh, 160.) * .07);
+  float airborne = smoothstep(-.5, .5, vWorld.y - waterLevel);
+  // 空を泳ぐ体は、下を向いた面に海からの照り返しを受ける
+  vec3 sea = waterMid * waterLight() * 1.6 + ambientColor * .12;
+  // そのまま掛けると白い腹が水色に染まるので、照り返しの色は灰色へ寄せる
+  vec3 bounce = mix(vec3(dot(sea, vec3(.3, .55, .15))), sea, .15);
   float wet = max(
     wetAmount.x * (1. - smoothstep(.45, .6, distance(vWorld, wetBody[0].xyz) / max(wetBody[0].w, 1.))),
     wetAmount.y * (1. - smoothstep(.45, .6, distance(vWorld, wetBody[1].xyz) / max(wetBody[1].w, 1.))));
+  // 濡れた肌は地の色が少し沈んで、照り返しが際立つ
+  color *= 1. - .18 * wet;
+  vec3 albedo = color;
+  color *= sun * max(l, 0.) + ambientColor * mix(.35, 1., up) + bounce * (1. - up) * 1.5 * occlusion * airborne;
+  // 胸びれと尾びれの先の薄い所は、向こう側の光が透ける
+  float thin = max(vFin.x, vFin.y) * smoothstep(.25, 1., vFinEdge);
+  color += (albedo * .8 + vec3(.05, .025, .012)) * sun * thin * pow(max(dot(-V, sunDir), 0.), 3.) * airborne;
+  // 肌の細かな凹凸で照り返しを粒に割る。遠くではならす
+  float grainy = 1. - faded(px, 450.);
+  vec3 H = normalize(V + sunDir);
+  float fresnel = .03 + .75 * pow(clamp(1. - dot(N, V), 0., 1.), 4.);
+  vec3 R = reflect(-V, N);
+  vec3 sky = skyColor(normalize(vec3(R.x, abs(R.y) + .02, R.z)));
+  vec3 around = mix(sea + skyColor(normalize(vec3(R.x, .05, R.z))) * .25, sky, smoothstep(-.2, .15, R.y));
+  // 水中では空の代わりに、周りの水の色を映す
+  color += mix(waterColor(R), around, airborne) * fresnel * .65 * occlusion;
+  // 法線を揺らす代わりに内積を揺らす。ノイズを 3 回引かずに 1 回で済む
+  float nh = max(dot(N, H), 0.);
+  if (grainy > 0.) nh = clamp(nh + (noise3(q * 310.) - .5) * .22 * grainy * sqrt(max(1. - nh * nh, 0.)), 0., 1.);
+  color += sun * step(0., l) * (pow(nh, 30.) * .05 + pow(nh, 100.) * .13) * mix(.45, 1., airborne);
   if (wet > 0.) {
     // 表面を覆う水の膜は空をよく映し、背から脇へ筋になって流れる
-    float rill = smoothstep(.55, .85, noise3(vec3(q.x * 90., q.y * 9. + waterTime * 1.7, q.z * 90.)));
-    float film = wet * (.6 + 1.4 * rill);
-    color += skyColor(normalize(vec3(R.x, abs(R.y) + .02, R.z))) * fresnel * .55 * film * occlusion
-      + sun * step(0., l) * (pow(nh, 320.) * .9 + pow(nh, 40.) * rill * .12) * wet;
+    // 筋が等間隔の縞に見えないように、水平に揺らす
+    float sway = noise3(q * 28.) * 5.;
+    float rill = smoothstep(.55, .85, noise3(vec3(q.x * 70. + sway, q.y * 9. + waterTime * 1.7, q.z * 70. + sway)));
+    float film = wet * (.9 + .7 * rill);
+    // 水の膜の表面はなめらかなので、肌の粒で乱さない法線を使う
+    float flatNh = max(dot(N, H), 0.);
+    color += around * fresnel * .7 * film * occlusion
+      + sun * step(0., l) * (pow(flatNh, 320.) * 1.6 + pow(flatNh, 40.) * rill * .18) * wet;
   }
 #endif
   color = mix(color, sun * .4 + ambientColor * .5, eye * glint);
@@ -390,7 +412,14 @@ void main() {
 #endif
   color += ECHO_COLOR * echoBand(vWorld) * (.4 + 2.4 * pow(clamp(1. - dot(N, V), 0., 1.), 2.));
   color = mix(color, vec3(.3, .9, 1.) * 1.8, vExtra.y * step(.5, vFin.w));
-  if (vWorld.y < 0.) color *= 1. + caustic(vWorld) * lit * 1.6 * clamp(N.y, 0., 1.);
+  if (vWorld.y < 0.) {
+    float net = caustic(vWorld) * lit * clamp(N.y, 0., 1.);
+    color *= 1. + net * 1.6;
+#if STYLE == 3
+    // 暗い肌は掛け算だけだと網模様が見えないので、光を足す
+    color += sunColor * vec3(.3, .75, 1.) * net * .09;
+#endif
+  }
   float kept = riftKept(vWorld);
   vec3 shown = seeThroughSurface(vWorld, color);
   outColor = vec4(applyFog(color, shown) + riftGlow(kept), 1);

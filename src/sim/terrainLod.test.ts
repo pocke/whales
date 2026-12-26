@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { chunkSize } from './terrainChunk';
-import { MAX_LEVEL, morphRange, selectChunks, VIEW_RADIUS, type ChunkId } from './terrainLod';
+import { chunkKey, MAX_LEVEL, morphRange, selectChunks, VIEW_RADIUS, type ChunkId } from './terrainLod';
 
 const all = () => true;
 const distance = (c: ChunkId, x: number, z: number) => {
@@ -95,4 +95,17 @@ it('fits into 256 texture layers at the lowest split factor', () => {
     const { wanted } = selectChunks({ x: i * 977.7, z: i * 3313.1, forwardX: 1, forwardZ: 0 }, 1, () => true);
     expect(wanted.length).toBeLessThanOrEqual(256);
   }
+});
+
+describe('chunkKey', () => {
+  it('is a number which differs for every level and place, on both sides of the origin', () => {
+    const ids = [];
+    for (let level = 0; level <= MAX_LEVEL; level++) {
+      const edges = [-(2 ** 20), -1, 0, 1, 2 ** 20 - 1];
+      for (const ix of edges) for (const iz of edges) ids.push({ level, ix, iz });
+    }
+    const keys = ids.map(chunkKey);
+    expect(keys.every((key) => Number.isSafeInteger(key))).toBe(true);
+    expect(new Set(keys).size).toBe(ids.length);
+  });
 });
