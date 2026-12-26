@@ -5,6 +5,7 @@ import {
   CEILING,
   createWhale,
   CRUISE_SPEED,
+  DASH_SPEED,
   FLOOR_CLEARANCE,
   MAX_DT,
   MAX_SPEED,
@@ -12,10 +13,12 @@ import {
   NO_CONTROLS,
   PITCH_LIMIT,
   stepWhale,
+  swimAmplitude,
   type Controls,
   type FloorHeight,
   type WhaleState,
 } from './flight';
+import { createTerrain } from './terrain';
 
 const sea = () => 0;
 
@@ -108,7 +111,7 @@ describe('steering', () => {
     expect(steepest).toBeLessThanOrEqual(PITCH_LIMIT);
   });
 
-  it('rises with Space and sinks with Shift', () => {
+  it('rises with Q and sinks with Shift', () => {
     expect(run(createWhale(500), { climb: 1 }, 5).position.y).toBeGreaterThan(515);
     expect(run(createWhale(500), { climb: -1 }, 5).position.y).toBeLessThan(485);
   });
@@ -289,5 +292,110 @@ describe('terrain ahead', () => {
     let buried = false;
     run(whale, { throttle: 1 }, 5, 1 / 30, (w) => (buried ||= w.position.y < wall(w.position.x)), wall);
     expect(buried).toBe(false);
+  });
+});
+
+describe('dash', () => {
+  it('reaches the dash speed in about a second and settles back in about two', () => {
+    const whale = run(createWhale(500), { dash: 1 }, 1.2);
+    expect(whale.speed).toBeGreaterThan(DASH_SPEED - 4);
+    run(whale, {}, 2);
+    expect(whale.speed).toBeLessThan(CRUISE_SPEED + 3);
+    expect(whale.dash).toBeLessThan(0.05);
+  });
+
+  it('works without W, and the whale does not count as idle', () => {
+    const whale = run(createWhale(500), {}, 20);
+    run(whale, { dash: 1 }, 1.5);
+    expect(whale.speed).toBeGreaterThan(70);
+    expect(whale.idleTime).toBe(0);
+  });
+
+  it('carries the whale through the water at about 60 m/s', () => {
+    const floor = () => -2000;
+    const whale = run(createWhale(-500), { dash: 1 }, 3, 1 / 60, () => {}, floor);
+    const from = whale.position.x;
+    run(whale, { dash: 1 }, 1, 1 / 60, () => {}, floor);
+    expect(whale.position.x - from).toBeGreaterThan(56);
+    expect(whale.position.x - from).toBeLessThan(64);
+  });
+
+  /** 海の中から 60° で飛び出し、跳んだ高さと着水までを調べる */
+  const breach = (length: number, controls: Partial<Controls>, releaseAt = Infinity) => {
+    const whale = createWhale(-200);
+    whale.bodyLength = length;
+    whale.pitch = whale.targetPitch = PITCH_LIMIT;
+    const deep = () => -500;
+    for (let i = 0; i < 1200 && !whale.leap; i++) {
+      const dash = whale.position.y < releaseAt ? controls.dash : 0;
+      stepWhale(whale, { ...NO_CONTROLS, ...controls, dash }, 1 / 60, deep);
+    }
+    let highest = -Infinity;
+    let jolt = 0;
+    for (let i = 0; i < 1200 && whale.leap; i++) {
+      const dash = whale.dash;
+      stepWhale(whale, NO_CONTROLS, 1 / 60, deep);
+      highest = Math.max(highest, whale.position.y);
+      jolt = Math.max(jolt, Math.abs(whale.dash - dash));
+    }
+    return { whale, highest, jolt };
+  };
+
+  it.each([14, 26])('does not throw a whale %d m long higher than the fastest leap without it', (length) => {
+    const usual = breach(length, { throttle: 1, climb: 1 }).highest;
+    const dashed = breach(length, { dash: 1, climb: 1 }).highest;
+    expect(usual).toBeGreaterThan(length * 4.5);
+    expect(dashed).toBeLessThan(usual * 1.1);
+  });
+
+  it.each([30, 20, 10, 5])('does not leap higher when let go of %d m below the surface', (depth) => {
+    const usual = breach(14, { throttle: 1, climb: 1 }).highest;
+    expect(breach(14, { dash: 1, climb: 1 }, -depth).highest).toBeLessThan(usual * 1.1);
+  });
+
+  it('keeps the camera and the streaks steady on landing when let go of in mid-air', () => {
+    expect(breach(14, { dash: 1 }).jolt).toBeLessThan(0.1);
+  });
+
+  it('lands without a sudden change of pace and then slows down when let go of in the middle of a leap', () => {
+    const { whale } = breach(14, { dash: 1 });
+    const pace = () => {
+      const from = whale.position.x;
+      stepWhale(whale, NO_CONTROLS, 1 / 60, () => -500);
+      return (whale.position.x - from) * 60;
+    };
+    expect(pace()).toBeGreaterThan(30);
+    run(whale, {}, 2, 1 / 60, () => {}, () => -500);
+    expect(whale.speed).toBeLessThan(CRUISE_SPEED + 3);
+  });
+
+  it.each([1, 2, 3])('does not run into mountains or the sea floor (world %i)', (seed) => {
+    const terrain = createTerrain(seed);
+    const floor = (x: number, z: number) => terrain.height(x, z);
+    let closest = Infinity;
+    let steps = 0;
+    for (let i = 0; i < 24; i++) {
+      const [x, z] = [((i % 6) - 3) * 2500, (Math.floor(i / 6) - 2) * 2500];
+      for (const [altitude, pitch] of [[40, 0], [200, -0.6], [-20, -0.6]] as const) {
+        const ground = floor(x, z);
+        const whale = createWhale(Math.max(altitude, ground + 20));
+        if (altitude < 0 && ground > -40) continue;
+        Object.assign(whale.position, { x, z });
+        whale.yaw = whale.targetYaw = i;
+        whale.pitch = whale.targetPitch = pitch;
+        run(whale, { dash: 1 }, 10, 1 / 30, ({ position }) => {
+          closest = Math.min(closest, position.y - floor(position.x, position.z));
+          steps++;
+        }, floor);
+      }
+    }
+    expect(steps).toBeGreaterThan(10000);
+    // 地面から 4 m より近づくと、持ち上げられて画が跳ぶ
+    expect(closest).toBeGreaterThan(4.5);
+  });
+
+  it('beats the tail wider than at full speed, but not wildly', () => {
+    expect(swimAmplitude(DASH_SPEED)).toBeGreaterThan(swimAmplitude(MAX_SPEED));
+    expect(swimAmplitude(DASH_SPEED)).toBeLessThan(1.6);
   });
 });

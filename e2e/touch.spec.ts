@@ -69,6 +69,25 @@ for (const [name, viewport] of [
     test.use({ viewport });
     const middle = { x: viewport.width / 2, y: viewport.height / 2 };
 
+    test('dashes while the button is held, steering with another finger', async ({ page, touch }) => {
+      await start(page);
+      await expectButtonsLaidOut(page);
+      const dash = await center(page.getByRole('button', { name: 'ダッシュ' }));
+      const before = await state(page);
+
+      await touch('Start', [1, dash.x, dash.y]);
+      await expect.poll(async () => (await state(page)).speed).toBeGreaterThan(70);
+      await touch('Start', [1, dash.x, dash.y], [2, middle.x, middle.y]);
+      // ボタンの外へ指がずれても続く
+      await touch('Move', [1, dash.x - 80, dash.y - 80], [2, middle.x + 120, middle.y]);
+      await expect.poll(async () => (await state(page)).yaw).toBeGreaterThan(before.yaw + 0.2);
+      await expect(page.locator('#dash')).toHaveClass(/held/);
+      expect((await state(page)).speed).toBeGreaterThan(70);
+
+      await touch('End');
+      await expect.poll(async () => (await state(page)).speed).toBeLessThan(30);
+    });
+
     test('turns, rises, looks around and pauses by touch', async ({ page, touch }) => {
       await start(page);
       await expect(page.locator('#hud')).toContainText('左下のボタン');

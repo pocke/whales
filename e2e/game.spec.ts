@@ -29,6 +29,36 @@ const releasePointer = (page: Page) => page.evaluate(() => document.exitPointerL
 test.describe('in Japanese', () => {
   test.use({ locale: 'ja-JP' });
 
+  test('dashes while Space is held, also after a button was clicked', async ({ page }) => {
+    const speed = () =>
+      page.evaluate(() => (window as unknown as { whales: { world: { whale: { speed: number } } } }).whales.world.whale.speed);
+    await page.addInitScript(() => (Element.prototype.requestPointerLock = () => Promise.reject(new Error('refused'))));
+    await page.goto('./?debug');
+    await startButton(page).click();
+    await page.locator('#play-unlocked').click();
+    await expect(screen(page)).toHaveAttribute('data-screen', 'playing');
+    await page.locator('#auto').click();
+    await page.locator('#auto').click();
+
+    await page.keyboard.down('Space');
+    await expect.poll(speed).toBeGreaterThan(70);
+    await expect(screen(page)).toHaveAttribute('data-screen', 'playing');
+    await page.keyboard.up('Space');
+    await expect.poll(speed).toBeLessThan(30);
+
+    await page.keyboard.down('Space');
+    await expect.poll(speed).toBeGreaterThan(70);
+    await page.keyboard.press('Escape');
+    await expect(screen(page)).toHaveAttribute('data-screen', 'menu');
+    await page.keyboard.up('Space');
+    await expect(screen(page)).toHaveAttribute('data-screen', 'menu');
+    // ロックを断っているので、再開も固定せずに始める
+    await page.locator('#resume').click();
+    await page.locator('#play-unlocked').click();
+    await expect(screen(page)).toHaveAttribute('data-screen', 'playing');
+    await expect.poll(speed).toBeLessThan(30);
+  });
+
   test('starts, pauses in the menu, resumes and returns to the title', async ({ page }) => {
     await page.goto('./');
     await expect(startButton(page)).toHaveText('泳ぐ');

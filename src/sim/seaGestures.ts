@@ -186,7 +186,7 @@ export function stepSeaMoves(
   else if (moves.pushing === 0) moves.settled = 0;
   if (moves.settled < SETTLE_SECONDS || time < moves.ready || !free) return;
 
-  const lookingUp = whale.targetPitch > 0.55 && controls.climb === 0 && controls.throttle <= 0 && whale.speed < SLOW;
+  const lookingUp = whale.targetPitch > 0.55 && controls.climb === 0 && controls.throttle <= 0 && !controls.dash && whale.speed < SLOW;
   const raise = moves.pushing >= PUSH_SECONDS;
   if (!raise && !lookingUp) return;
   const gesture = raise ? fluke(length) : spyhop(length, side);
@@ -232,6 +232,7 @@ function hold(
   const cancelled =
     !controls ||
     controls.throttle > 0 ||
+    (controls.dash ?? 0) > 0 ||
     (raising ? controls.climb > 0 : controls.climb !== 0 || held.lowered < -0.25);
   if (cancelled) {
     startGesture(gestures, PLAYER_BODY, letGo(poseAt(gestures, PLAYER_BODY, time)), time - dt);

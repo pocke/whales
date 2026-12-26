@@ -123,3 +123,19 @@ describe('camera', () => {
     }
   });
 });
+
+describe('while dashing', () => {
+  it('falls a little behind the whale', () => {
+    const whale = createWhale(500);
+    const away = () => {
+      const camera = createCamera(whale);
+      run(camera, whale, 1);
+      const { x, y, z } = offset(camera, whale);
+      return Math.hypot(x, y, z);
+    };
+    const usual = away();
+    whale.dash = 1;
+    expect(away()).toBeGreaterThan(usual * 1.15);
+    expect(away()).toBeLessThan(usual * 1.35);
+  });
+});

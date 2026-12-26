@@ -128,6 +128,16 @@ describe('stepSeaMoves', () => {
     expect(pose()).toEqual(STILL);
     expect(world.whale.speed).toBeGreaterThan(8);
   });
+
+  it('lets go of the spyhop when dashing', () => {
+    const { world, run, pose } = sea();
+    run(1.5);
+    run(3, {}, (w) => (w.whale.targetPitch = 0.9));
+    world.whale.targetPitch = 0;
+    run(2, { dash: 1 });
+    expect(pose()).toEqual(STILL);
+    expect(world.whale.speed).toBeGreaterThan(60);
+  });
 });
 
 describe('the sea moves in awkward places', () => {

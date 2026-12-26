@@ -127,7 +127,7 @@ export function createTouchInput(surface: HTMLElement, actions: { isPlaying(): b
       const controls = { ...NO_CONTROLS };
       // 同じボタンに指が 2 本あっても、1 本分にする
       for (const { control, direction } of new Map([...holds.values()].map((h) => [h.button, h])).values()) {
-        controls[control] += direction;
+        controls[control] = (controls[control] ?? 0) + direction;
       }
       const input: PlayerInput = { ...controls, steerYaw, steerPitch, lookingAround, lookYaw, lookPitch, zoom };
       steerYaw = steerPitch = lookYaw = lookPitch = zoom = 0;
@@ -137,11 +137,12 @@ export function createTouchInput(surface: HTMLElement, actions: { isPlaying(): b
 }
 
 export function mergeInputs(a: PlayerInput, b: PlayerInput): PlayerInput {
-  const axis = (name: keyof Controls) => clamp(a[name] + b[name], -1, 1);
+  const axis = (name: keyof Controls) => clamp((a[name] ?? 0) + (b[name] ?? 0), -1, 1);
   return {
     turn: axis('turn'),
     climb: axis('climb'),
     throttle: axis('throttle'),
+    dash: axis('dash'),
     steerYaw: a.steerYaw + b.steerYaw,
     steerPitch: a.steerPitch + b.steerPitch,
     lookingAround: a.lookingAround || b.lookingAround,

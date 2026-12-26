@@ -169,6 +169,10 @@ export function createRenderer(canvas: HTMLCanvasElement, checkShaders = true) {
       size = { width, height };
       project();
     },
+    /** 画角を、画面の形で決まる値から degrees だけ広げる。setFraming で反映する */
+    widen(degrees: number) {
+      camera.fov = verticalFov(camera.aspect) + degrees;
+    },
     /** 画面の一部がパネルで隠れるときに、残りの場所へ被写体を寄せる */
     setFraming(next: Framing | null) {
       framing = next;

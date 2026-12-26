@@ -4,8 +4,9 @@ import type { PlayerInput } from '../sim/input';
 /** [正の向きのキー, 負の向きのキー] */
 const BINDINGS: Record<keyof Controls, readonly [readonly string[], readonly string[]]> = {
   turn: [['KeyD'], ['KeyA']],
-  climb: [['Space'], ['ShiftLeft', 'ShiftRight']],
+  climb: [['KeyQ'], ['ShiftLeft', 'ShiftRight']],
   throttle: [['KeyW'], ['KeyS']],
+  dash: [['Space'], []],
 };
 
 export class KeyState {
@@ -28,7 +29,7 @@ export class KeyState {
       const [positive, negative] = BINDINGS[name].map((codes) => codes.some((code) => this.pressed.has(code)));
       return Number(positive) - Number(negative);
     };
-    return { turn: axis('turn'), climb: axis('climb'), throttle: axis('throttle') };
+    return { turn: axis('turn'), climb: axis('climb'), throttle: axis('throttle'), dash: axis('dash') };
   }
 }
 
@@ -75,6 +76,8 @@ export function createDesktopInput(canvas: HTMLCanvasElement, actions: InputActi
     if (event.code === 'Space') {
       event.preventDefault();
       spaceHeldInPlay = true;
+      // ボタンにフォーカスがあるときの Space は、そのボタンへの操作のつもりかもしれないのでダッシュしない
+      if ((event.target as Element | null)?.closest?.('button')) return;
     }
     keys.press(event.code);
   });

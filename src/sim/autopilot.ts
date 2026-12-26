@@ -130,6 +130,7 @@ export function applyTakeover(takeover: Takeover, input: PlayerInput, dt: number
     input.turn !== 0 ||
     input.climb !== 0 ||
     input.throttle !== 0 ||
+    (input.dash ?? 0) !== 0 ||
     input.zoom !== 0 ||
     input.lookingAround ||
     Math.hypot(takeover.yaw, takeover.pitch) > DELIBERATE
