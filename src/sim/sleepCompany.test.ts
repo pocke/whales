@@ -414,6 +414,85 @@ describe.each(['orca', 'sperm'] as const)('%s company in harder places', (specie
     expect(slid).toEqual([]);
   });
 
+  it('turns back without sliding sideways when one nearby is ahead', () => {
+    const slid: string[] = [];
+    for (const degrees of [-75, -45, -15, 15, 45, 75]) {
+      for (const far of [2, 5]) {
+        for (const heading of [0, Math.PI]) {
+          const { herd, sleep, whales, run } = scene({ species });
+          const angle = (degrees * Math.PI) / 180;
+          const at = { x: Math.cos(angle) * far * length, y: 100, z: Math.sin(angle) * far * length };
+          createPod(herd, individualOf(species, 20), at, heading);
+          const npc = whales()[0]!;
+          let last: Vec3 | undefined;
+          let time = 0;
+          run(14, () => {
+            if (last) {
+              const dx = npc.position.x - last.x;
+              const dz = npc.position.z - last.z;
+              const off = Math.abs(wrapAngle(Math.atan2(dz, dx) - npc.yaw));
+              if (Math.hypot(dx, dz) > 5 * DT && off > 0.7) time += DT;
+            }
+            last = { ...npc.position };
+          });
+          const rest = sleep.company!.get(npc.individual)!.rest;
+          if (time > 0.35 || rest < 0.5) slid.push(`${degrees} ${far}L ${heading}: ${time.toFixed(2)}s rest ${rest.toFixed(1)}`);
+        }
+      }
+    }
+    expect(slid).toEqual([]);
+  });
+
+  it('gets to its place from whichever way it was heading', () => {
+    const stuck: string[] = [];
+    for (const degrees of [-165, -30, 0, 30, 165]) {
+      for (const far of [1.5, 2, 4]) {
+        for (const [heading, count] of [[Math.PI / 2, 1], [-Math.PI / 2, 1], [Math.PI / 2, 2], [-Math.PI / 2, 2]] as const) {
+          const { herd, sleep, whales, run } = scene({ species });
+          for (let i = 0; i < count; i++) {
+            const angle = (degrees * Math.PI) / 180 + i * 0.5;
+            const at = { x: Math.cos(angle) * far * length, y: 100, z: Math.sin(angle) * far * length };
+            createPod(herd, individualOf(species, 20 + i), at, heading);
+          }
+          const near = whales().slice();
+          run(14);
+          if (near.some((npc) => sleep.company!.get(npc.individual)!.rest < 0.5)) stuck.push(`${degrees} ${far}L ${heading.toFixed(2)} x${count}`);
+        }
+      }
+    }
+    expect(stuck).toEqual([]);
+  });
+
+  it('does not wag from side to side on its way to its place', () => {
+    const wagged: string[] = [];
+    for (const [degrees, far, heading] of [[-135, 3, -Math.PI / 2], [135, 1.5, 0]] as const) {
+      const { herd, whales, run } = scene({ species });
+      for (let i = 0; i < 2; i++) {
+        const angle = (degrees * Math.PI) / 180 + i * 0.5;
+        const at = { x: Math.cos(angle) * far * length, y: 100, z: Math.sin(angle) * far * length };
+        createPod(herd, individualOf(species, 20 + i), at, heading);
+      }
+      const near = whales().slice();
+      const turning = new Map<Npc, { way: number; flips: number[] }>();
+      let time = 0;
+      run(14, () => {
+        time += DT;
+        for (const npc of near) {
+          const state = turning.get(npc) ?? { way: 0, flips: [] };
+          turning.set(npc, state);
+          const way = Math.abs(npc.yawRate) > 0.3 ? Math.sign(npc.yawRate) : 0;
+          if (way !== 0 && state.way !== 0 && way !== state.way) state.flips.push(time);
+          if (way !== 0) state.way = way;
+        }
+      });
+      for (const { flips } of turning.values()) {
+        const most = Math.max(0, ...flips.map((at) => flips.filter((t) => t >= at && t < at + 1).length));
+        if (most > 3) wagged.push(`${degrees} ${far}L: ${most} flips in a second`);
+      }
+    }
+    expect(wagged).toEqual([]);
+  });
+
   it('brings the whole company whichever way the camera looks', () => {
     const short: string[] = [];
     for (let degrees = -180; degrees < 180; degrees += 30) {

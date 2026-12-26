@@ -15,6 +15,8 @@ const STAGGER = 0.7;
 const GIVE_UP = 10;
 const RETRY = 0.5;
 const TURN_RATE = 1.2;
+/** 向きを変えきれない間に、道を進む速さの割合 */
+const TURNING_PACE = 0.33;
 /** 定位置へ着くまでの秒数の下限と上限。道のりを PACE (m/s) で割って、この間に収める */
 const DURATION: [number, number] = [5, 9];
 const PACE = 11;
@@ -200,9 +202,9 @@ const bulges = (path: Path, length: number): Vec3[] => {
 };
 
 /** 体が道の向きに追いつけず、尾を先にして滑るように見える秒数。体は TURN_RATE より速く回れない */
-function slideSeconds(path: Path): number {
+function slideSeconds(path: Path, facing: number | null = null): number {
   const STEP_SECONDS = 0.1;
-  let yaw: number | null = null;
+  let yaw = facing;
   let slid = 0;
   for (let time = 0; time < path.duration; time += STEP_SECONDS) {
     const step = between(pointAt(path, time), pointAt(path, time + STEP_SECONDS));
@@ -290,13 +292,15 @@ function approachPath(session: Session, member: Member, around: Surroundings): P
   const heading = speed > 0.5 ? unit(moving) : unit(between(from, goal));
   const direct = bezier(from, heading, goal, forwardOf(around), speed);
   let best = direct;
-  let widest = -Infinity;
+  let highest = -Infinity;
   for (const stretch of [1, 1.3]) {
     for (const bulge of bulges(direct, length)) {
       const path = { ...direct, duration: direct.duration * stretch, bulge };
       const margin = marginOf(session, member, path, around, length);
-      if (margin >= 1) return path;
-      if (margin > widest) [best, widest] = [path, margin];
+      const slid = slideSeconds(path, npc.yaw);
+      if (margin >= 1 && slid <= 0.2) return path;
+      const score = Math.min(margin, 1) * 10 - slid;
+      if (score > highest) [best, highest] = [path, score];
     }
   }
   return best;
@@ -365,7 +369,11 @@ function swimToPlace(session: Session, member: Member, around: Surroundings, flo
     return;
   }
   const path = member.path!;
-  member.time += dt;
+  // 急な折り返しでは体の向きが道に追いつけないので、向きがそろうまで道を進むのを遅らせる
+  const ahead = between(pointAt(path, member.time), pointAt(path, member.time + 0.3));
+  const along = Math.hypot(ahead.x, ahead.z) > 1;
+  const behind = along ? Math.abs(wrapAngle(Math.atan2(ahead.z, ahead.x) - npc.yaw)) : 0;
+  member.time += dt * clamp(1 - (behind - 0.3) / 0.7, TURNING_PACE, 1);
   const settled = smoothstep(clamp(member.time / path.duration, 0, 1));
   // 同じ周期でそろって揺れないように、定位置の番号ごとに変える
   const sway = (period: number) => Math.sin((session.time * 2 * Math.PI) / period + sleeper.slot * 2.4) * settled;
@@ -381,7 +389,8 @@ function swimToPlace(session: Session, member: Member, around: Surroundings, flo
   const speed = Math.hypot(moved.x, moved.z) / dt;
   const resting = player.yaw + Math.sin(sleeper.slot * 2.1) * 0.12 + sway(11 + sleeper.slot) * 0.04;
   const swimming = speed > 0.1 ? Math.atan2(moved.z, moved.x) : resting;
-  const aim = resting + wrapAngle(swimming - resting) * smoothstep(clamp((speed - 1) / 3, 0, 1));
+  // ずれの大きさで目指す向きを切り替えると、境目で回る向きが行き来して体がばたつく
+  const aim = along ? Math.atan2(ahead.z, ahead.x) : resting + wrapAngle(swimming - resting) * smoothstep(clamp((speed - 1) / 3, 0, 1));
   const turn = clamp(wrapAngle(aim - npc.yaw), -TURN_RATE * dt, TURN_RATE * dt);
   npc.yaw = wrapAngle(npc.yaw + turn);
   npc.yawRate = turn / dt;
