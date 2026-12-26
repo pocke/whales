@@ -219,7 +219,7 @@ void main() {
     + turned(p, 1024., vec2(2., -1.), mat2(1., 2., -2., 1.)) * .12;
   vec2 stirred;
   float froth, aerated;
-  splashSea(vWorld.xz, p, footprint, stirred, froth, aerated);
+  splashSea(vWorld.xz, footprint, stirred, froth, aerated);
   slope += stirred;
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y));
 #else

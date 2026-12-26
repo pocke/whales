@@ -10,17 +10,17 @@ export const SEA_SPOTS = 16;
 /** createLighting に混ぜる uniform。模様のテクスチャは写実だけが作る */
 export const createSeaSplash = (style: StyleId) => ({
   splashAt: { value: Array.from({ length: SEA_SPOTS }, () => new THREE.Vector4()) },
-  splashForm: { value: Array.from({ length: SEA_SPOTS }, () => new THREE.Vector3()) },
+  splashForm: { value: Array.from({ length: SEA_SPOTS }, () => new THREE.Vector4()) },
   splashCount: { value: 0 },
   sprayNoise: { value: style === 'realistic' ? sprayTexture() : null },
 });
 
 export function writeSeaSplash(uniforms: ReturnType<typeof createSeaSplash>, fx: WaterFx, origin: { x: number; z: number }) {
   let count = 0;
-  for (const mark of fx.footprints) {
+  for (const [slot, mark] of fx.footprints.entries()) {
     if (mark.start < 0 || count >= SEA_SPOTS) continue;
     uniforms.splashAt.value[count]!.set(mark.x - origin.x, mark.z - origin.z, mark.yaw, fx.time - mark.start);
-    uniforms.splashForm.value[count]!.set(mark.radius, mark.strength, mark.wave ? 1 : 0);
+    uniforms.splashForm.value[count]!.set(mark.radius, mark.strength, mark.wave ? 1 : 0, slot);
     count++;
   }
   uniforms.splashCount.value = count;
@@ -28,13 +28,13 @@ export function writeSeaSplash(uniforms: ReturnType<typeof createSeaSplash>, fx:
 
 const f = (n: number) => n.toFixed(4);
 
-/** 式は sim/seaReaction.ts と同じ。泡の模様も足す。海面のシェーダーから呼ぶ */
+/** 高さの式は sim/seaReaction.ts の seaHeight と同じ。泡の模様も足す。海面のシェーダーから呼ぶ */
 export const SEA_SPLASH_PARS = /* glsl */ `
 #if STYLE == 3
 /** xy: 原点からの相対座標, z: 体の向き, w: 経った秒数 */
 uniform vec4 splashAt[${SEA_SPOTS}];
-/** x: 根元の半径, y: 強さ, z: 波を立てるなら 1 */
-uniform vec3 splashForm[${SEA_SPOTS}];
+/** x: 根元の半径, y: 強さ, z: 波を立てるなら 1, w: 枠の番号 (詰めた配列の添字は跡の出入りでずれる) */
+uniform vec4 splashForm[${SEA_SPOTS}];
 uniform int splashCount;
 uniform sampler2D sprayNoise;
 
@@ -50,11 +50,12 @@ float splashHeight(float r, float R, float strength, float age) {
 }
 
 /** slope は海面の傾き、foam は泡の濃さ (0〜1)、air は水に混じった泡の濃さ。footprint は 1 画素が覆う長さ */
-void splashSea(vec2 xz, vec2 p, float footprint, out vec2 slope, out float foam, out float air) {
+void splashSea(vec2 xz, float footprint, out vec2 slope, out float foam, out float air) {
   slope = vec2(0.);
   foam = air = 0.;
   for (int i = 0; i < splashCount; i++) {
     vec4 at = splashAt[i];
+    vec2 seed = splashForm[i].w * vec2(.37, .61);
     float R = splashForm[i].x, strength = splashForm[i].y, age = at.w;
     vec2 d = xz - at.xy;
     vec2 ahead = vec2(cos(at.z), sin(at.z)), side = vec2(-ahead.y, ahead.x);
@@ -67,19 +68,20 @@ void splashSea(vec2 xz, vec2 p, float footprint, out vec2 slope, out float foam,
       float e = max(.3, footprint);
       float dh = (splashHeight(r + e, R, strength, age) - splashHeight(r, R, strength, age)) / e;
       // 波の輪が定規で描いたようにそろわないように、場所ごとに強さを変える
-      float uneven = .25 + 1.5 * textureLod(sprayNoise, p / 23., 2.).r;
+      float uneven = .25 + 1.5 * textureLod(sprayNoise, d / 23. + seed, 2.).r;
       slope += (ahead * q.x / stretch + side * q.y) / max(r, 1e-3) * dh * uneven;
     }
     float reach = R * (1. + 1.1 * (1. - exp(-age / 5.)));
     float amount = (.5 + .5 * strength) * exp(-age / (waves ? ${f(SPLASH_FOAM_SECONDS)} : ${f(WAKE_FOAM_SECONDS)})) * smoothstep(0., .15, age) * smoothstep(0., 10., ${f(FOOTPRINT_LIFE)} - age);
     if (amount <= 0. || r > reach * 1.5) continue;
     // 泡は外へ押し流され、時間とともに大きな塊から消えて筋と網目が残る
-    vec2 drift = p - d * (1. - R / reach);
+    // 模様は跡の中心から読む。世界の座標で読むと、原点が移るときに飛ぶ
+    vec2 drift = d * (R / reach);
     // ループの中で飛ばすと微分が定まらないので、ミップの段は画素の大きさから決める
     float lod = log2(max(footprint * 256. / 3.3, 1.));
-    vec4 big = textureLod(sprayNoise, drift / (R * 1.9) + float(i) * .37, max(lod - log2(R * 1.9 / 3.3), 0.));
+    vec4 big = textureLod(sprayNoise, drift / (R * 1.9) + seed, max(lod - log2(R * 1.9 / 3.3), 0.));
     // 升目の形が出ないように、大きく歪ませて読む
-    vec4 swirl = textureLod(sprayNoise, drift.yx / 11. + big.gb * .4, max(lod - 1.7, 0.));
+    vec4 swirl = textureLod(sprayNoise, drift.yx / 11. + big.gb * .4 + seed.yx, max(lod - 1.7, 0.));
     vec4 small_ = textureLod(sprayNoise, drift / 3.9 + (swirl.gb - .5) * .9, lod);
     vec4 tiny = textureLod(sprayNoise, drift / 1.3 + (small_.gb - .5) * .5, lod + 1.5);
     // 輪郭は不規則にちぎる
