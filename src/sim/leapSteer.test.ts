@@ -258,6 +258,37 @@ describe('handing an arc back to swimming low over high land', () => {
   });
 });
 
+describe('coming down onto land with the sink key', () => {
+  it.each<[string, FloorHeight]>([
+    ['flat land', () => 40],
+    ['a slope', (x) => 20 + x * 0.3],
+    ['shallows', () => -3],
+  ])('brakes before it gets there instead of stopping at once, over %s', (_, floor) => {
+    const whale = createWhale(floor(0, 0) + 60);
+    whale.speed = 30;
+    whale.pitch = -0.8;
+    whale.leap = { x: 24, y: -32, z: 0, launch: 40 };
+    whale.verticalSpeed = whale.leap.y;
+    const seen = jolts(whale);
+    let lowest = Infinity;
+    fly(
+      whale,
+      4,
+      { climb: -1 },
+      () => {
+        seen.watch();
+        lowest = Math.min(lowest, whale.position.y - floor(whale.position.x, whale.position.z));
+      },
+      floor,
+    );
+
+    expect(whale.leap).toBeNull();
+    expect(seen.worst.vertical).toBeLessThan(2.5);
+    expect(seen.worst.pitch).toBeLessThan(0.07);
+    expect(lowest).toBeGreaterThan(3);
+  });
+});
+
 describe('arcs beside real coasts', () => {
   const terrain = createTerrain(1);
   const floor: FloorHeight = (x, z) => terrain.height(x, z);
@@ -276,6 +307,24 @@ describe('arcs beside real coasts', () => {
       if (leap.y - 12 * t < 0 && height < floor(position.x + leap.x * t, position.z + leap.z * t) + 12) return false;
     }
   }
+
+  it('does not sink into the land when braking at 10 fps', () => {
+    const whale = createWhale(-30);
+    Object.assign(whale.position, { x: -14831.9, z: 29551.87 });
+    whale.yaw = whale.targetYaw = 2.9663;
+    whale.pitch = whale.targetPitch = 0.85;
+    whale.speed = 60;
+    for (let i = 0; i < 100 && !whale.leap; i++) stepWhale(whale, { ...NO_CONTROLS, dash: 1 }, 0.1, floor);
+    expect(whale.leap).not.toBeNull();
+    whale.targetPitch = 0;
+    let depth = -Infinity;
+    for (let i = 0; i < 200; i++) {
+      whale.idleTime = 0;
+      stepWhale(whale, { ...NO_CONTROLS, dash: 1, climb: i < 10 ? 0 : -1 }, 0.1, floor);
+      depth = Math.max(depth, floor(whale.position.x, whale.position.z) - whale.position.y);
+    }
+    expect(depth).toBeLessThan(2);
+  });
 
   it('ends an arc in mid-air only when going on would reach land', () => {
     let state = 5;

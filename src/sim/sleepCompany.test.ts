@@ -543,6 +543,38 @@ describe.each(['orca', 'sperm'] as const)('%s company in harder places', (specie
     expect(short).toEqual([]);
   });
 
+  it('has everyone in place when the sleeper starts to wake by itself', () => {
+    const late: string[] = [];
+    for (let degrees = -180; degrees < 180; degrees += 30) {
+      for (const seed of [1, 2, 3, 4, 5, 6]) {
+        const { sleep, clock, whales, run } = scene({ species, seed, look: (degrees * Math.PI) / 180 });
+        let left: number | null = null;
+        run(15, () => {
+          stepClock(clock, DT);
+          stepSleep(sleep, clock, DT);
+          if (sleep.phase !== 'sleeping') left ??= arrivalSeconds(sleep, species);
+        });
+        if (left !== 0 || whales().length < COMPANIONS[species]) late.push(`${degrees} seed ${seed}: ${left}s, ${whales().length}`);
+      }
+    }
+    expect(late).toEqual([]);
+  });
+
+  it.runIf(species === 'sperm')('brings everyone when roused early, as it can wait for them', () => {
+    // この向きとシードでは、眠りの長さのうちに来られる道が 1 頭ぶん見つからない
+    for (const seed of [3, 5, 6]) {
+      const { sleep, clock, whales, run } = scene({ species, seed, look: (-165 * Math.PI) / 180 });
+      const tick = () => {
+        stepClock(clock, DT);
+        stepSleep(sleep, clock, DT, arrivalSeconds(sleep, species));
+      };
+      run(1, tick);
+      wake(sleep, clock, arrivalSeconds(sleep, species));
+      run(25, tick);
+      expect(whales(), `seed ${seed}`).toHaveLength(COMPANIONS[species]);
+    }
+  });
+
   it('keeps the bodies apart while they are on their way', () => {
     const touching: string[] = [];
     for (let seed = 1; seed <= 20; seed++) {
