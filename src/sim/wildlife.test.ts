@@ -1,0 +1,131 @@
+import { describe, expect, it } from 'vitest';
+import { BIRDS, createWildlife, moveWildlife, type Flock, type Swimmer } from './wildlife';
+
+const DT = 1 / 30;
+const whale = (x = 0, y = 100, z = 0, length = 14): Swimmer => ({ x, y, z, length });
+const flat = () => 0;
+
+function run(wildlife: ReturnType<typeof createWildlife>, seconds: number, player = whale(), others: Swimmer[] = [], each = () => {}) {
+  for (let t = 0; t < seconds; t += DT) {
+    moveWildlife(wildlife, player, others, flat, DT);
+    each();
+  }
+}
+
+/** 先頭から見た後ろと横のずれ */
+const inFlockFrame = (flock: Flock, i: number) => {
+  const bird = flock.birds[i];
+  const dx = bird.x - flock.x;
+  const dz = bird.z - flock.z;
+  const cos = Math.cos(flock.yaw);
+  const sin = Math.sin(flock.yaw);
+  return { back: -(dx * cos + dz * sin), side: -dx * sin + dz * cos };
+};
+
+describe('bird flocks', () => {
+  it('fly as a V behind the leader', () => {
+    const wildlife = createWildlife(1);
+    run(wildlife, 5, whale(0, -50, 0));
+    const flock = wildlife.flocks[0];
+    const places = flock.birds.map((_, i) => inFlockFrame(flock, i)).sort((a, b) => a.back - b.back);
+    expect(places).toHaveLength(BIRDS);
+    expect(places[0].back).toBeLessThan(0.5);
+    for (const { back, side } of places.slice(1)) {
+      expect(back).toBeGreaterThan(2);
+      expect(Math.abs(side) / back).toBeGreaterThan(0.4);
+    }
+    expect(places.filter((p) => p.side > 1).length).toBeGreaterThan(3);
+    expect(places.filter((p) => p.side < -1).length).toBeGreaterThan(3);
+  });
+
+  it('change the leader now and then', () => {
+    const wildlife = createWildlife(1);
+    const flock = wildlife.flocks[0];
+    run(wildlife, 1, whale(0, -50, 0));
+    const leader = flock.birds.findIndex((b) => b.slot === 0);
+    run(wildlife, 40, whale(0, -50, 0));
+    expect(flock.birds.findIndex((b) => b.slot === 0)).not.toBe(leader);
+    expect(flock.birds.map((b) => b.slot).sort((a, b) => a - b)).toEqual([...Array(BIRDS).keys()]);
+  });
+
+  it('give way to a whale without jumping', () => {
+    const wildlife = createWildlife(1);
+    run(wildlife, 2, whale(0, -50, 0));
+    const flock = wildlife.flocks[0];
+    const block = whale(flock.x + Math.cos(flock.yaw) * 60, flock.y, flock.z + Math.sin(flock.yaw) * 60);
+    let nearest = Infinity;
+    let longest = 0;
+    let before = flock.birds.map((b) => ({ ...b }));
+    run(wildlife, 12, whale(0, -50, 0), [block], () => {
+      flock.birds.forEach((b, i) => {
+        nearest = Math.min(nearest, Math.hypot(b.x - block.x, b.y - block.y, b.z - block.z));
+        longest = Math.max(longest, Math.hypot(b.x - before[i].x, b.y - before[i].y, b.z - before[i].z));
+      });
+      before = flock.birds.map((b) => ({ ...b }));
+    });
+    expect(nearest).toBeGreaterThan(block.length * 0.6);
+    expect(longest).toBeLessThan(2);
+  });
+
+  it('come back near the player once left far behind', () => {
+    const wildlife = createWildlife(1);
+    run(wildlife, 1);
+    const far = whale(20000, 100, -8000);
+    run(wildlife, 1, far);
+    for (const flock of wildlife.flocks) expect(Math.hypot(flock.x - far.x, flock.z - far.z)).toBeLessThan(900);
+  });
+});
+
+describe('fish schools', () => {
+  const nearSchool = () => {
+    const wildlife = createWildlife(3);
+    run(wildlife, 1);
+    const school = wildlife.schools[0];
+    return { wildlife, school, player: whale(school.x + 30, school.y, school.z) };
+  };
+
+  it('follow a whale which comes near, and leave it after a while', () => {
+    const { wildlife, school, player } = nearSchool();
+    run(wildlife, 8, player);
+    expect(school.following).toBe(true);
+    expect(Math.hypot(school.x - player.x, school.y - player.y, school.z - player.z)).toBeLessThan(25);
+    run(wildlife, 45, player);
+    expect(school.following).toBe(false);
+  });
+
+  it('keep up with a swimming whale', () => {
+    const { wildlife, school, player } = nearSchool();
+    run(wildlife, 3, player);
+    run(wildlife, 10, player, [], () => (player.x += 14 * DT));
+    expect(Math.hypot(school.x - player.x, school.z - player.z)).toBeLessThan(40);
+  });
+
+  it('stay in the air while the whale dives', () => {
+    const { wildlife, school, player } = nearSchool();
+    run(wildlife, 3, player);
+    player.y = -40;
+    run(wildlife, 5, player);
+    expect(school.y).toBeGreaterThan(5);
+  });
+
+  it('spread around a whale according to its size', () => {
+    const { wildlife, school, player } = nearSchool();
+    player.length = 25;
+    run(wildlife, 10, player);
+    expect(school.radius).toBeGreaterThan(16);
+  });
+});
+
+describe('whales near the fish', () => {
+  it('are handed to the schools with their headings, nearest first', () => {
+    const wildlife = createWildlife(3);
+    run(wildlife, 1);
+    const school = wildlife.schools[0];
+    const around = (distance: number) => ({ ...whale(school.x + distance, school.y, school.z), yaw: 1 });
+    const others = [around(80), around(20), around(2000), around(40), around(60), around(50)];
+    moveWildlife(wildlife, whale(school.x, school.y, school.z + 10), others, flat, DT);
+    expect(wildlife.near).toHaveLength(4);
+    expect(wildlife.near[0].z - school.z).toBeCloseTo(10, 0);
+    expect(wildlife.near[1].x - school.x).toBeCloseTo(20, 0);
+  });
+});
