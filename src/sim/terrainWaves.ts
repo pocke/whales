@@ -8,15 +8,38 @@ export const WAVES = [
   { kx: 27, kz: -138, amplitude: 0.12, speed: 1.4 },
 ] as const;
 
+const swell = (kx: number, kz: number, amplitude: number) => ({
+  kx,
+  kz,
+  amplitude,
+  speed: Math.sqrt((9.8 * 2 * Math.PI * Math.hypot(kx, kz)) / PATTERN_PERIOD),
+});
+
+/** 写実の海だけに重ねる、短いうねり */
+export const SWELLS = [swell(-123, -176, 0.17), swell(-26, -302, 0.11), swell(-366, -228, 0.08), swell(151, -565, 0.045)] as const;
+
+let swellGain = 0;
+
+/** 描いている海に合わせて、うねりの高さの倍率を決める。写実でない画風は 0 */
+export const setSwell = (gain: number) => (swellGain = gain);
+export const currentSwell = () => swellGain;
+
+/** 天気で決まる、写実の海の荒れ方。晴れが 1 */
+export const swellFor = ({ overcast, rain, fog }: { overcast: number; rain: number; fog: number }) =>
+  Math.min(1.8, Math.max(0.4, 1 + 0.3 * overcast + 0.55 * rain - 0.45 * fog));
+
 /** 時刻 time のときの各波の位相。GPU の float の精度で足りるように、CPU で 2π に折り返す */
 export const wavePhase = (speed: number, time: number) => (speed * time) % (Math.PI * 2);
 
 /** 海面 (0m) からの波の高さ。x, z はワールド座標。GPU の式は render/sea.ts */
 export function waveHeight(x: number, z: number, time: number) {
-  let height = 0;
-  for (const { kx, kz, amplitude, speed } of WAVES) {
-    const turns = (kx * (x % PATTERN_PERIOD) + kz * (z % PATTERN_PERIOD)) / PATTERN_PERIOD;
-    height += amplitude * Math.sin((turns % 1) * Math.PI * 2 + wavePhase(speed, time));
-  }
-  return height;
+  const sum = (waves: typeof WAVES | typeof SWELLS) => {
+    let height = 0;
+    for (const { kx, kz, amplitude, speed } of waves) {
+      const turns = (kx * (x % PATTERN_PERIOD) + kz * (z % PATTERN_PERIOD)) / PATTERN_PERIOD;
+      height += amplitude * Math.sin((turns % 1) * Math.PI * 2 + wavePhase(speed, time));
+    }
+    return height;
+  };
+  return sum(WAVES) + (swellGain > 0 ? swellGain * sum(SWELLS) : 0);
 }

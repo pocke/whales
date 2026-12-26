@@ -66,6 +66,7 @@ export function createPictureBook(
     settleFrames: clouds.settleFrames,
     prepare(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera) {
       sky.prepare(renderer, camera);
+      terrain.prepare(renderer);
       clouds.prepare(renderer, camera);
     },
     composite: clouds.composite,
@@ -82,6 +83,7 @@ export function createPictureBook(
           fx.warmUpTarget(),
           ...underwater.warmUpTargets(),
           ...sky.warmUpTargets(),
+          ...terrain.warmUpTargets(),
         ),
     preload: () => whales.preload(),
     update(state: World, herd: Herd, camera: THREE.Camera) {

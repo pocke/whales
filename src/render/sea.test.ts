@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PATTERN_PERIOD } from '../sim/terrainWaves';
+import { WAVE_READS } from './realisticSea';
 import source from './sea.ts?raw';
 
 /** 回転させて繰り返し模様を読んでいる所の、行列と繰り返しの幅 */
@@ -13,7 +14,8 @@ function turnedReads() {
     matrix: numbers(m[2]!),
     period: [2 * Number(m[1])],
   }));
-  return [...inline, ...ripples];
+  const tiles = Object.values(WAVE_READS).map(({ turn, scale }) => ({ matrix: [...turn], period: [scale] }));
+  return [...inline, ...ripples, ...tiles];
 }
 
 describe('sea patterns', () => {

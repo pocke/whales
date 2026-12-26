@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { chunkSize, SAMPLES, TEXELS } from '../sim/terrainChunk';
-import { PATTERN_PERIOD } from '../sim/terrainWaves';
+import { PATTERN_PERIOD, setSwell, swellFor } from '../sim/terrainWaves';
 import { MAX_LEVEL } from '../sim/terrainLod';
 import type { World } from '../sim/world';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
+import { createRealisticSea, type SeaQuality } from './realisticSea';
 import { createSea } from './sea';
 import { styleDefines, type StyleId } from './style';
 import { CHUNK_VERTEX, chunkGrid, createBatch, createTerrainUniforms, updateTerrainUniforms, type TerrainUniforms } from './terrainBatch';
@@ -273,16 +274,29 @@ function createLand(source: TerrainSource, origin: World['origin'], uniforms: Te
 }
 
 /** 地形と海。高さは source を画風の間で共有し、update は描く前に毎回呼ぶ */
-export function createTerrainView(lighting: Lighting, style: StyleId, source: TerrainSource) {
+export function createTerrainView(
+  lighting: Lighting,
+  style: StyleId,
+  source: TerrainSource,
+  quality: SeaQuality = () => ({ light: false }),
+) {
   const uniforms = createTerrainUniforms(lighting, source);
   const origin = { x: 0, z: 0 };
   const object = new THREE.Group();
-  object.add(createSea(source, origin, uniforms, style), ...createLand(source, origin, uniforms, style));
+  const sea = style === 'realistic' ? createRealisticSea(quality) : undefined;
+  object.add(createSea(source, origin, uniforms, style, sea), ...createLand(source, origin, uniforms, style));
   return {
     object,
+    warmUpTargets: () => (sea ? [sea.warmUpTarget] : []),
+    /** 描く前に呼ぶ。写実の海は、波のタイルを焼き直す */
+    prepare(renderer: THREE.WebGLRenderer) {
+      sea?.prepare(renderer, uniforms.time.value);
+    },
     update(state: World) {
       Object.assign(origin, state.origin);
       updateTerrainUniforms(uniforms, state);
+      setSwell(sea ? swellFor(state.weather) : 0);
+      sea?.update(state.time);
     },
   };
 }
