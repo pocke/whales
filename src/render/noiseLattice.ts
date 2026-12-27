@@ -26,8 +26,8 @@ export function noiseLattice() {
 
 /**
  * glsl.ts の noise3 と同じ分布の値ノイズを、格子の値をテクスチャから読んで作る。読む位置を smoothstep で寄せると、線形フィルタ 1 回で済む。
- * 何枚も重なる葉や海藻で noise3 を使うと、画素ごとに 8 つの hash を計算して内蔵 GPU で重い。
- * 値の並びは noise3 と違うので、模様の位置で個体を見分けるクジラの体には使わない
+ * 何枚も重なる葉や海藻、何重にも模様を引くクジラの肌で noise3 を使うと、画素ごとに 8 つの hash を計算して内蔵 GPU で重い。
+ * 線形フィルタの補間は 256 段なので、微分して凹凸にする値に使うと、近くで細かい粒が出る。凹凸には noise3 を使う
  */
 export const LATTICE_NOISE = /* glsl */ `
 uniform highp sampler3D noiseLattice;

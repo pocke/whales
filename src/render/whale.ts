@@ -14,6 +14,7 @@ import { shapeOf, SPECIES, SPECIES_IDS, type SpeciesId } from '../whale/species'
 import { tuskAxis } from '../whale/tusk';
 import { COMMON } from './glsl';
 import { shader, type Lighting } from './material';
+import { LATTICE_NOISE, noiseLattice } from './noiseLattice';
 import { orientBody } from './orientation';
 import { RIFT_CLIP_PARS } from './riftClip';
 import { SEE_THROUGH } from './seeThrough';
@@ -224,6 +225,7 @@ void main() {
 const fragmentShader = (species: SpeciesId) => /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 ${COMMON}
+${LATTICE_NOISE}
 ${RIFT_CLIP_PARS}
 ${skinGlsl(species)}
 uniform float bodyLength, eyeRadius;
@@ -290,10 +292,10 @@ void main() {
   color = mix(color, scarColor, clamp(k.scar, 0., 1.));
 #endif
 #if STYLE == 3
-  color *= .8 + .4 * noise3(q * 46. + vTraits.x * 37.);
+  color *= .8 + .4 * latticeNoise(q * 46. + vTraits.x * 37.);
   color *= 1. - .5 * clamp(k.line, 0., .8);
 #elif STYLE != 1
-  color *= .93 + .14 * noise3(q * 17. + vTraits.x * 37.);
+  color *= .93 + .14 * latticeNoise(q * 17. + vTraits.x * 37.);
   color *= 1. - .6 * clamp(k.line, 0., .8);
 #endif
 
@@ -329,7 +331,7 @@ void main() {
   color = mix(color, vec3(.008), eye);
   float shine = eyeRadius * (STYLE == 0 ? .42 : .3);
   float glint = (1. - vExtra.z) * onSide * (1. - smoothstep(shine - aa, shine + aa, length(at + vec2(eyeRadius * .3, -eyeRadius * .35))));
-  if (vFin.w > .5) color = scarColor * (.82 + .18 * noise3(q * vec3(40., 200., 200.)));
+  if (vFin.w > .5) color = scarColor * (.82 + .18 * latticeNoise(q * vec3(40., 200., 200.)));
 #endif
 
   float lit = 1. - cloudShadow(vWorld);
@@ -337,7 +339,7 @@ void main() {
   float l = dot(N, sunDir);
   float up = N.y * .5 + .5;
 #if STYLE == 0
-  float toon = smoothstep(.08, .14, l + (noise3(q * 30.) - .5) * .07);
+  float toon = smoothstep(.08, .14, l + (latticeNoise(q * 30.) - .5) * .07);
   color *= mix(ambientColor * vec3(.95, .92, 1.3) + sunColor * .12, ambientColor * .9 + sunColor * .8, toon);
   float rim = pow(clamp(1. - dot(N, V), 0., 1.), 3.);
   color += skyColor(vec3(0., .3, .95)) * smoothstep(.35, .42, rim) * .22;
@@ -345,10 +347,10 @@ void main() {
   color *= sun * max(l, 0.) * .85 + ambientColor * mix(.75, 1.05, up);
 #elif STYLE == 2
   // 藍を 3 段に塗り重ねる。境目と色味は体に貼り付いたノイズで揺らし、腹は紙の白を残す
-  float blot = noise3(q * 7. + vTraits.x * 37.), fleck = noise3(q * 19. + 5.);
+  float blot = latticeNoise(q * 7. + vTraits.x * 37.), fleck = latticeNoise(q * 19. + 5.);
   float washed = l + (blot - .5) * .9 + (fleck - .5) * .3;
   float tone = smoothstep(-.12, -.06, washed) * .45 + smoothstep(.42, .7, washed) * .55;
-  vec3 tint = mix(vec3(.72, .9, 1.3), vec3(1.25, .82, 1.1), smoothstep(.35, .65, noise3(q * 4. + 11.)));
+  vec3 tint = mix(vec3(.72, .9, 1.3), vec3(1.25, .82, 1.1), smoothstep(.35, .65, latticeNoise(q * 4. + 11.)));
   float bare = clamp(k.light, 0., 1.);
   color *= mix(tint, vec3(1.), bare);
   color *= sun * (tone * .95 + bare * .25) + ambientColor * mix(.5 + bare * .5, .9 + bare * .3, up);
@@ -380,13 +382,13 @@ void main() {
   color += mix(waterColor(R), around, airborne) * fresnel * .65 * occlusion;
   // 法線を揺らす代わりに内積を揺らす。ノイズを 3 回引かずに 1 回で済む
   float nh = max(dot(N, H), 0.);
-  if (grainy > 0.) nh = clamp(nh + (noise3(q * 310.) - .5) * .22 * grainy * sqrt(max(1. - nh * nh, 0.)), 0., 1.);
+  if (grainy > 0.) nh = clamp(nh + (latticeNoise(q * 310.) - .5) * .22 * grainy * sqrt(max(1. - nh * nh, 0.)), 0., 1.);
   color += sun * step(0., l) * (pow(nh, 30.) * .05 + pow(nh, 100.) * .13) * mix(.45, 1., airborne);
   if (wet > 0.) {
     // 表面を覆う水の膜は空をよく映し、背から脇へ筋になって流れる
     // 筋が等間隔の縞に見えないように、水平に揺らす
-    float sway = noise3(q * 28.) * 5.;
-    float rill = smoothstep(.55, .85, noise3(vec3(q.x * 70. + sway, q.y * 9. + waterTime * 1.7, q.z * 70. + sway)));
+    float sway = latticeNoise(q * 28.) * 5.;
+    float rill = smoothstep(.55, .85, latticeNoise(vec3(q.x * 70. + sway, q.y * 9. + waterTime * 1.7, q.z * 70. + sway)));
     float film = wet * (.9 + .7 * rill);
     // 水の膜の表面はなめらかなので、肌の粒で乱さない法線を使う
     float flatNh = max(dot(N, H), 0.);
@@ -461,6 +463,7 @@ function materialFor(lighting: Lighting, style: StyleId, species: SpeciesId, var
     defines: { ...styleDefines(style), SPECIES: Object.keys(SPECIES).indexOf(species) },
     uniforms: {
       ...lighting,
+      noiseLattice: { value: noiseLattice() },
       bodyLength: { value: L },
       eyeRadius: { value: EYE_RADIUS[species] * (style === 'realistic' ? 0.65 : style === 'pictureBook' ? 1.5 : 1) },
       parts: { value: new THREE.Vector4(dorsal.origin[1], dorsal.length, Math.abs(flipper.origin[2]), flipper.length) },
