@@ -6,6 +6,7 @@ import type { LoadedMesh, WhaleMeshes } from '../whale/loadMesh';
 import { createWhale } from '../sim/flight';
 import { createSwap } from '../sim/swap';
 import { createLighting } from './material';
+import { noiseLattice } from './noiseLattice';
 import { createInstance, createWhaleView, lodFor, writePlayer, writeSwimmer, type WhaleInstance } from './whale';
 
 const whale: WhaleInstance = {
@@ -42,6 +43,22 @@ function deletedOnDispose(geometry: THREE.BufferGeometry) {
 const OWN = ['iExtra', 'iPlace', 'iQuat', 'iShape', 'iSwim', 'iTraits'];
 
 describe('createWhaleView', () => {
+  it.each(['pictureBook', 'watercolor', 'realistic'] as const)(
+    'reads the %s skin patterns from the shared lattice texture, except for the bump height',
+    (style) => {
+      const height = /k\.bump|\b(cluster|barnacle|ripple|thin)\b/;
+      for (const { mesh } of createWhaleView(lighting(), style, loadedMeshes()).samples()) {
+        const { uniforms, fragmentShader } = mesh.material as THREE.ShaderMaterial;
+        expect(uniforms.noiseLattice!.value).toBe(noiseLattice());
+        const lines = fragmentShader.split('struct Skin')[1]!.split('\n');
+        // マッコウのしわの座標を揺らす bend は、名前が同じ傷の bend と違って凹凸に効く
+        const hashed = lines.filter((line) => line.includes('noise3(') && !line.includes('q * 23. + 3.'));
+        expect(hashed.filter((line) => !height.test(line))).toEqual([]);
+        expect(lines.filter((line) => line.includes('latticeNoise(') && height.test(line))).toEqual([]);
+      }
+    },
+  );
+
   it('keeps the shared vertex buffers when a batch grows', () => {
     const view = createWhaleView(lighting(), 'pictureBook', loadedMeshes());
     view.draw([whale], viewpoint);

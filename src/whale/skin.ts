@@ -41,20 +41,20 @@ const BODIES: Record<SpeciesId, string> = {
   blue: /* glsl */ `
   // 腹はやや淡く、胸びれの下面と縁は白っぽい
   k.mid = (1. - smoothstep(-.055, -.025, q.y + (n1 - .5) * .03)) * .55;
-  float blotch = noise3(q * vec3(34., 52., 52.) + seed) * .66 + noise3(q * vec3(85., 110., 110.) + seed) * .34;
+  float blotch = latticeNoise(q * vec3(34., 52., 52.) + seed) * .66 + latticeNoise(q * vec3(85., 110., 110.) + seed) * .34;
   float amount = .7 - .12 * tr.y;
 #if STYLE == 3
-  float fleck = mix(noise3(q * vec3(150., 190., 190.) + seed * 1.3), .5, faded(px, 190.));
+  float fleck = mix(latticeNoise(q * vec3(150., 190., 190.) + seed * 1.3), .5, faded(px, 190.));
   float mottle = smoothstep(amount - .24, amount + .12, blotch * .7 + fleck * .3);
   // 遠くでは、近くで見たときの平均の濃さ (個体差で変わる) へ寄せる
   float patches = mix(mottle, .15 + .29 * tr.y, faded(px, 85.));
   k.scar = patches * smoothstep(.1, .3, s) * (1. - smoothstep(.85, .97, s)) * smoothstep(-.06, .01, q.y) * (.4 + .4 * tr.y);
-  float cloudy = noise3(q * vec3(14., 22., 22.) + seed * 2.1);
+  float cloudy = latticeNoise(q * vec3(14., 22., 22.) + seed * 2.1);
   k.mid = max(k.mid, smoothstep(.3, .75, cloudy) * .6 * smoothstep(.1, .3, s));
 #else
   float patches = mix(smoothstep(amount - .02, amount + .02, blotch), (1. - amount) * .5, faded(px, 70.));
   k.scar = patches * smoothstep(.25, .42, s) * (1. - smoothstep(.85, .95, s)) * smoothstep(-.05, -.01, q.y) * (.35 + .5 * tr.y);
-  k.mid = max(k.mid, smoothstep(.45, .7, noise3(q * 11. + seed)) * .35 * smoothstep(.22, .4, s));
+  k.mid = max(k.mid, smoothstep(.45, .7, latticeNoise(q * 11. + seed)) * .35 * smoothstep(.22, .4, s));
 #endif
   k.light = fin.x * max(under, smoothstep(.55, .9, finEdge));
   k.line += grooves(q, s, .56, -.026, 34., px);`,
@@ -65,10 +65,10 @@ const BODIES: Record<SpeciesId, string> = {
   // 胸びれは下面が白く、上面の白さは個体で大きく違う
   float flipperWhite = max(under, smoothstep(-soft * 8., soft * 8., white * 1.3 - .25 - n1 * .7));
   k.light = mix(k.light, flipperWhite, smoothstep(.35, .65, fin.x));
-  float blot = noise3(q * vec3(30., 30., 22.) + seed);
+  float blot = latticeNoise(q * vec3(30., 30., 22.) + seed);
   float flukeWhite = under * smoothstep(-soft * 4., soft * 4., white * 1.15 - .2 - blot * .7 - abs(q.z) * 1.1 + .05);
   k.light = mix(k.light, flukeWhite, smoothstep(.35, .65, fin.y));
-  float spots = smoothstep(.73, .78, noise3(q * 130. + seed)) * (1. - faded(px, 130.));
+  float spots = smoothstep(.73, .78, latticeNoise(q * 130. + seed)) * (1. - faded(px, 130.));
   k.mid = spots * (1. - smoothstep(.2, .3, s)) * step(-.02, q.y);
   k.scar = scratches(q, seed, px) * tr.y * .35;
   float pleats = grooves(q, s, .5, -.034, 20., px) * (1. - fin.x);
@@ -77,7 +77,7 @@ const BODIES: Record<SpeciesId, string> = {
   k.bump -= pleats * .001;
   // ノイズの格子が体の軸にそろうと四角く見えるので、斜めに回して引く
   vec3 tilted = mat3(.36, .8, -.48, -.8, .52, .3, .48, .3, .82) * q;
-  k.mid = max(k.mid, smoothstep(.45, .8, noise3(tilted * 34. + seed * 1.9)) * .12 * (1. - faded(px, 26.) * .5) * (1. - k.light));
+  k.mid = max(k.mid, smoothstep(.45, .8, latticeNoise(tilted * 34. + seed * 1.9)) * .12 * (1. - faded(px, 26.) * .5) * (1. - k.light));
   // フジツボは、こぶの並ぶ頭と下顎、胸びれと尾びれの先に群れで付く。ザトウの胸びれの finEdge は先端でも .74 ほど
   float roots = max(max((1. - smoothstep(.14, .24, s)) * (1. - fin.x), fin.x * smoothstep(.45, .72, finEdge)),
     fin.y * smoothstep(.09, .13, abs(q.z)));
@@ -91,7 +91,7 @@ const BODIES: Record<SpeciesId, string> = {
   sperm: /* glsl */ `
   float lips = 1. - smoothstep(.004, .012 + .012 * tr.z, mouthDistance + (n1 - .5) * .012);
   k.light = lips * (1. - smoothstep(.27, .31, s));
-  float patchArea = length(vec2((s - .62) / .13, (q.y + .083) / .022)) + (noise3(q * 40. + seed) - .5) * .9;
+  float patchArea = length(vec2((s - .62) / .13, (q.y + .083) / .022)) + (latticeNoise(q * 40. + seed) - .5) * .9;
   k.light = max(k.light, (1. - smoothstep(1. - soft * 6., 1. + soft * 6., patchArea + .5 - tr.z)));
   // 頭の後ろのしわ
 #if STYLE == 3
@@ -113,7 +113,7 @@ const BODIES: Record<SpeciesId, string> = {
   k.line += crease * area * .85;
   // 線は描く側で凹みにも使われる。画素の細さの筋では四角い照り返しになるので打ち消し、凹みは上の浅いものだけにする
   k.bump += crease * area * .85 * .0012;
-  k.mid = smoothstep(.35, .75, noise3(q * vec3(12., 24., 24.) + seed)) * .45 * (1. - k.light);
+  k.mid = smoothstep(.35, .75, latticeNoise(q * vec3(12., 24., 24.) + seed)) * .45 * (1. - k.light);
 #else
   float wrinkled = smoothstep(.3, .42, s) * (1. - smoothstep(.78, .88, s)) * (1. - fin.x) * (1. - faded(px, 95.));
   float ripple = noise3(vec3(q.x * 34., (q.y + .012 * noise3(q * 30.)) * 190., q.z * 170.) + seed);
@@ -147,9 +147,9 @@ const BODIES: Record<SpeciesId, string> = {
   // 背びれの後ろの鞍形
   vec2 saddleAt = vec2((s - .53 - (q.y - .07) * .55) / (.052 + .015 * tr.y), (q.y - .095) / (.052 + .012 * tr.z));
 #if STYLE == 3
-  float saddle = length(saddleAt) + (noise3(q * 16. + seed) - .5) * (.2 + tr.y * .5);
+  float saddle = length(saddleAt) + (latticeNoise(q * 16. + seed) - .5) * (.2 + tr.y * .5);
 #else
-  float saddle = length(saddleAt) + (noise3(q * 28. + seed) - .5) * (.3 + tr.y * .7);
+  float saddle = length(saddleAt) + (latticeNoise(q * 28. + seed) - .5) * (.3 + tr.y * .7);
 #endif
   k.mid = (1. - smoothstep(.8, 1.1, saddle)) * (1. - fin.z) * (.45 + .55 * max(tr.w, 0.));
   k.scar = scratches(q, seed, px) * tr.y * .25;`,
@@ -160,11 +160,11 @@ const BODIES: Record<SpeciesId, string> = {
   float up = smoothstep(-.07, .1, q.y);
   float head = 1. - smoothstep(.05, .22, s);
   float cover = clamp((.1 + up * up * 1.15 + head * .6 * up + head * .2) * (1.5 - 1.05 * age), 0., 1.);
-  float blot = noise3(q * vec3(120., 150., 150.) + seed) * .6 + noise3(q * vec3(40., 52., 52.) + seed) * .4;
+  float blot = latticeNoise(q * vec3(120., 150., 150.) + seed) * .6 + latticeNoise(q * vec3(40., 52., 52.) + seed) * .4;
   float level = .2 + cover * .55;
 #if STYLE == 3
   // 境目のぼけた斑に細かい点を混ぜる。遠くでは早めに平均の濃さへ寄せて、粗い粒を出さない
-  float fleck = mix(noise3(q * vec3(300., 340., 340.) + seed * 1.6), .5, faded(px, 340.));
+  float fleck = mix(latticeNoise(q * vec3(300., 340., 340.) + seed * 1.6), .5, faded(px, 340.));
   float spotted = mix((1. - smoothstep(level - .1, level + .07, blot * .8 + fleck * .2)) * .9,
     smoothstep(.2, .9, cover) * .9, faded(px, 90.));
 #else
@@ -218,14 +218,14 @@ float scratches(vec3 q, float seed, float px) {
 #if STYLE == 3
   if (faded(px, 70.) >= 1.) return 0.;
   // 筋を横切る向きの座標を揺らすと、等高線が長さも向きもまちまちな曲がった傷になる
-  float bend = (noise3(q * 15. + seed) - .5) * .05;
-  float curve = noise3(vec3((q.x + q.y * .55) * 9., (q.y - q.x * .55 + bend) * 110., q.z * 30.) + seed);
+  float bend = (latticeNoise(q * 15. + seed) - .5) * .05;
+  float curve = latticeNoise(vec3((q.x + q.y * .55) * 9., (q.y - q.x * .55 + bend) * 110., q.z * 30.) + seed);
   float width = max(.012, px * 40.);
-  float some = smoothstep(.55, .75, noise3(q * 19. + seed * 1.7));
+  float some = smoothstep(.55, .75, latticeNoise(q * 19. + seed * 1.7));
   return (1. - smoothstep(width * .3, width, abs(curve - .5))) * min(.024 / width, 1.) * some * (1. - faded(px, 70.));
 #else
-  float n = noise3(vec3((q.x + q.y * .55) * 11., (q.y - q.x * .55) * 260., q.z * 26.) + seed);
-  float gaps = smoothstep(.45, .7, noise3(q * 24. + seed * 1.7));
+  float n = latticeNoise(vec3((q.x + q.y * .55) * 11., (q.y - q.x * .55) * 260., q.z * 26.) + seed);
+  float gaps = smoothstep(.45, .7, latticeNoise(q * 24. + seed * 1.7));
   return (1. - smoothstep(.012, .035, abs(n - .5))) * gaps * (1. - faded(px, 160.));
 #endif
 }
@@ -242,7 +242,7 @@ Skin skin(vec3 q, vec3 objectNormal, vec4 fin, float finEdge, vec4 tr, float px,
   Skin k = Skin(0., 0., 0., 0., 0.);
   float s = .5 - q.x;
   float seed = tr.x * 37.;
-  float n1 = noise3(q * vec3(13., 20., 20.) + seed) * .7 + noise3(q * vec3(37., 55., 55.) + seed) * .3;
+  float n1 = latticeNoise(q * vec3(13., 20., 20.) + seed) * .7 + latticeNoise(q * vec3(37., 55., 55.) + seed) * .3;
   float under = 1. - smoothstep(-.12, .12, objectNormal.y);
   vec2 mouth = mouthAt(s, q.y);
   float mouthDistance = mouth.x, mouthY = mouth.y;
