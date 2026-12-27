@@ -2,7 +2,7 @@ import type { StyleId } from '../render/style';
 import { AIM_HEIGHT, ELEVATION, stepCamera, type CameraState } from './camera';
 import { createWhale, MAX_DT, PITCH_LIMIT, stepWhale, type Controls, type FloorHeight, type Vec3, type WhaleState } from './flight';
 import { kickSeconds } from './kick';
-import { clamp, smoothstep, wrapAngle } from './math';
+import { approach, clamp, smoothstep, wrapAngle } from './math';
 
 /**
  * 画風を切り替える裂け目の進行。
@@ -37,6 +37,27 @@ export interface Rift {
   time: number;
   pose: RiftPose | null;
   entered: boolean;
+  /** 開くのを待つ間の輪 */
+  waiting: Waiting | null;
+  /** 裂け目が広がり始める形 */
+  from: RiftPose | null;
+}
+
+export interface Waiting {
+  /** 輪を出すと決めてからの秒数 */
+  time: number;
+  /** 出すまでの秒数 */
+  delay: number;
+  /** 用意の済んだ割合 (0〜1) を、なめらかに追う値 */
+  progress: number;
+  /** クジラの中心から前への距離と、上への高さ */
+  ahead: number;
+  above: number;
+  /** 本物の裂け目の半高 */
+  halfHeight: number;
+  length: number;
+  /** 最後に出したときの、現れる途中の大きさの割合 */
+  grow: number;
 }
 
 /** 座標はすべてワールド座標 */
@@ -48,6 +69,15 @@ export interface RiftInput {
   /** 次の画風の描画の用意ができた */
   ready: boolean;
   floor: FloorHeight;
+}
+
+export interface WaitInput extends Omit<RiftInput, 'ready'> {
+  /** 次の画風の用意が済んだ割合 (0〜1) */
+  progress: number;
+  /** すぐに開く見込み */
+  quick: boolean;
+  /** 動きを減らす設定。広がりながら現れたり、なめらかに大きくなったりしない */
+  calm?: boolean;
 }
 
 export const OPEN_SECONDS = 0.7;
@@ -62,6 +92,13 @@ const LOW_FLIGHT = 18;
 /** カメラの面がこれより裂け目に近づくと近クリップ面で欠けるので、その前に切り替える */
 const SWITCH_MARGIN = 3;
 const PREDICT_STEP = 1 / 30;
+/** 待っている間の輪の、本物の裂け目の半高に対する大きさ。用意の進みに合わせて大きくする */
+const WAITING_SIZE = [0.13, 0.18] as const;
+/** すぐに開く画風で、輪を出すまでの秒数 */
+const QUICK_DELAY = 0.3;
+/** 輪が広がりながら現れる秒数と、現れ始めの大きさ */
+const POP_SECONDS = 0.2;
+const POP_FROM = 0.35;
 
 export const createRift = (style: StyleId): Rift => ({
   style,
@@ -71,6 +108,8 @@ export const createRift = (style: StyleId): Rift => ({
   time: 0,
   pose: null,
   entered: false,
+  waiting: null,
+  from: null,
 });
 
 export function requestStyle(rift: Rift, style: StyleId): void {
@@ -86,12 +125,14 @@ export function requestStyle(rift: Rift, style: StyleId): void {
   }
   if (style === rift.style) return;
   rift.next = style;
+  rift.waiting = null;
   enterPhase(rift, 'preparing');
 }
 
 /** 次の画風の用意に失敗したときに、切り替えを取りやめる */
 export function cancelRift(rift: Rift): void {
   rift.next = rift.queued = rift.pose = null;
+  rift.waiting = rift.from = null;
   enterPhase(rift, 'idle');
 }
 
@@ -180,12 +221,12 @@ function widthAboveGround(
   return Math.max(halfWidth, narrowest);
 }
 
-function placeRift(input: RiftInput): RiftPose {
-  const { position, yaw } = input.whale;
-  const { length, camera, floor } = input;
+/** 裂け目を開く場所。斜面に合わせて形を整える前のもの */
+function aimRift({ whale, camera, length, floor }: Omit<RiftInput, 'ready'>): RiftPose {
+  const { position, yaw } = whale;
   const rise = cameraRise(camera);
   const baseHeight = baseHalfHeight(length, camera);
-  const distance = length / 2 + leadFor(input.whale);
+  const distance = length / 2 + leadFor(whale);
   const forward = { x: Math.cos(yaw), z: Math.sin(yaw) };
   const x = position.x + forward.x * distance;
   const z = position.z + forward.z * distance;
@@ -199,8 +240,13 @@ function placeRift(input: RiftInput): RiftPose {
   const whaleY = position.y < 0 && ground < 0
     ? Math.max(position.y, ground + 6)
     : Math.max(position.y, surface + LOW_FLIGHT, surface + baseHeight * 1.15 + 1 - rise / 2);
-  const pose = { x, y: whaleY + rise / 2, z, yaw, halfWidth: baseHeight * 1.4, halfHeight: baseHeight, whaleY, length };
+  return { x, y: whaleY + rise / 2, z, yaw, halfWidth: baseHeight * 1.4, halfHeight: baseHeight, whaleY, length };
+}
 
+function placeRift(input: RiftInput): RiftPose {
+  const { floor } = input;
+  const pose = aimRift(input);
+  const baseHeight = pose.halfHeight;
   // 斜面では地面に押し上げられて、狙いの高さを通らない。実際に通る 2 つの高さが収まる形にする
   const at = predictCrossing(pose, input);
   const low = Math.min(at.whale, at.camera);
@@ -209,6 +255,71 @@ function placeRift(input: RiftInput): RiftPose {
   const y = Math.max((at.whale + at.camera) / 2, clearOfGround);
   const halfWidth = widthAboveGround({ ...pose, y }, halfHeight, baseHeight, floor);
   return { ...pose, y, halfWidth, halfHeight };
+}
+
+/** クジラの向きと位置に、輪との位置の差を当てる。grow は現れる途中の大きさの割合 */
+function ringPose({ ahead, above, progress, halfHeight, length }: Waiting, { position, yaw }: WhaleState, grow: number): RiftPose {
+  const size = halfHeight * (WAITING_SIZE[0] + (WAITING_SIZE[1] - WAITING_SIZE[0]) * progress) * grow;
+  const y = position.y + above;
+  return {
+    x: position.x + Math.cos(yaw) * ahead,
+    y,
+    z: position.z + Math.sin(yaw) * ahead,
+    yaw,
+    halfWidth: size * 1.4,
+    halfHeight: size,
+    whaleY: y,
+    length,
+  };
+}
+
+function popped({ time, delay }: Waiting): number {
+  const t = clamp((time - delay) / POP_SECONDS, 0, 1);
+  return POP_FROM + (1 - POP_FROM) * (1 - (1 - t) ** 2);
+}
+
+/** いまの状態から決まる、輪の位置と本物の裂け目の大きさ */
+function aimWaiting(input: Omit<RiftInput, 'ready'>) {
+  const aim = aimRift(input);
+  const { position } = input.whale;
+  return {
+    ahead: Math.hypot(aim.x - position.x, aim.z - position.z),
+    above: aim.y - position.y,
+    halfHeight: aim.halfHeight,
+    length: input.length,
+  };
+}
+
+function followAim(waiting: Waiting, input: Omit<WaitInput, 'quick'>, dt: number): void {
+  const aim = aimWaiting(input);
+  // クジラが替わったら、前のクジラの距離では頭に重なることがある
+  const follow = waiting.length === aim.length;
+  waiting.ahead = follow ? approach(waiting.ahead, aim.ahead, dt, 0.2) : aim.ahead;
+  waiting.above = follow ? approach(waiting.above, aim.above, dt, 0.3) : aim.above;
+  waiting.halfHeight = aim.halfHeight;
+  waiting.length = aim.length;
+  waiting.progress = input.calm ? input.progress : approach(waiting.progress, input.progress, dt, 0.4);
+  waiting.time += dt;
+}
+
+const startWaiting = (input: Omit<WaitInput, 'quick'>, delay: number): Waiting =>
+  ({ time: 0, delay, grow: 1, progress: input.progress, ...aimWaiting(input) });
+
+/**
+ * 裂け目が開くのを待つ間の小さな輪の位置と大きさ。出さない間は null。
+ * 世界が止まっている画面でも現れて動くように、stepRift とは別に毎フレーム呼ぶ
+ */
+export function waitRift(rift: Rift, input: WaitInput, dt: number): RiftPose | null {
+  if (rift.phase !== 'preparing') return null;
+  if (rift.waiting) followAim(rift.waiting, input, dt);
+  const waiting = (rift.waiting ??= startWaiting(input, input.quick ? QUICK_DELAY : 0));
+  if (waiting.time < waiting.delay) return null;
+  waiting.grow = input.calm ? 1 : popped(waiting);
+  const ring = ringPose(waiting, input.whale, waiting.grow);
+  const { camera, whale, length } = input;
+  const distance = (p: Vec3) => Math.hypot(p.x - camera.position.x, p.y - camera.position.y, p.z - camera.position.z);
+  // 見回してカメラがクジラの向こう側へ回ると、輪がクジラより手前に来る
+  return distance(ring) > distance(whale.position) + length / 2 ? ring : null;
 }
 
 /** 体長が変わるとカメラの高さも変わるので、中心はそのままで、通る高さが収まるまで広げる */
@@ -227,6 +338,9 @@ export function stepRift(rift: Rift, input: RiftInput, frameTime: number): RiftE
   rift.time += dt;
   if (rift.phase === 'preparing') {
     if (!input.ready) return events;
+    const waiting = rift.waiting ?? startWaiting({ ...input, progress: 1 }, 0);
+    rift.from = ringPose(waiting, input.whale, waiting.grow);
+    rift.waiting = null;
     rift.pose = placeRift(input);
     rift.entered = false;
     enterPhase(rift, 'opening');
@@ -237,7 +351,7 @@ export function stepRift(rift: Rift, input: RiftInput, frameTime: number): RiftE
     if (rift.time < CLOSE_SECONDS) return events;
     events.push('close');
     const queued = rift.queued;
-    rift.queued = rift.pose = null;
+    rift.queued = rift.pose = rift.from = null;
     enterPhase(rift, 'idle');
     if (queued !== null) requestStyle(rift, queued);
     return events;

@@ -11,10 +11,12 @@ import {
   requestStyle,
   riftOpenness,
   stepRift,
+  waitRift,
   type RiftEvent,
+  type RiftPose,
 } from '../sim/rift';
 import type { World } from '../sim/world';
-import { createRiftPortal, type RiftSide, type ScreenShape } from './rift';
+import { createRiftPortal, type RiftSide } from './rift';
 import { setRiftClip, type RiftClip } from './riftClip';
 import type { SpeciesId } from '../whale/species';
 import { createPrewarmPace } from './prewarmPace';
@@ -58,9 +60,6 @@ export interface StageOptions {
   draws(): boolean;
 }
 
-/** 輪が出ていないときに窓が開き始める場所。輪が出る位置 (画面の幅の 50%、高さの 38%) と、出た直後の大きさ */
-const RING_PLACE = { x: 0, y: 0.24, halfHeight: 0.1 };
-
 /** 今の画風の場面を持ち、切り替えの裂け目を進める */
 export function createStyleStage(options: StageOptions) {
   const { renderer, createView, load, floor, onEvent, onChange, pacing = () => 'free', draws } = options;
@@ -78,8 +77,12 @@ export function createStyleStage(options: StageOptions) {
   let preparing: StyleId | null = null;
   let ready: StyleId | null = null;
   let seed = 1;
-  /** 裂け目が開き始める、画面の上の形 */
-  let opensFrom: ScreenShape | null = null;
+  portal.shape(seed);
+  /** いま出している、待っている間の輪 */
+  let ring: RiftPose | null = null;
+  let calm = false;
+  /** 前に wait を呼んだときの輪の見え方 */
+  let look: string | null = null;
   /** preparing の用意が済んだ割合 */
   let progress = 0;
   /** 一度用意し終えた画風。次に選ばれたときは、ほとんど待たない */
@@ -148,6 +151,11 @@ export function createStyleStage(options: StageOptions) {
     open?.whales?.hold(unreadyOf(open));
   }
 
+  const shownRing = () =>
+    ring && rift.next && rift.waiting
+      ? { pose: ring, style: rift.next, progress: rift.waiting.progress, seconds: rift.waiting.time }
+      : null;
+
   /** 途中で要らなくなったら打ち切って false を返す */
   async function warm(style: StyleId, world: World, herd: Herd) {
     settled = null;
@@ -172,7 +180,6 @@ export function createStyleStage(options: StageOptions) {
     first.dispose();
     view.whales?.hold(unreadyOf(view));
     view.update(world, herd, renderer.camera);
-    portal.shape(seed);
     await portal.requestAll(renderer.webgl, renderer.camera, view, () => wanted(style));
     if (!wanted(style)) return false;
     await view.warmUp?.(renderer.webgl, renderer.camera);
@@ -395,6 +402,17 @@ export function createStyleStage(options: StageOptions) {
     if (prewarming === 'done') prewarming = 'waiting';
   });
 
+  /** クジラとカメラを、原点の移動と無関係な座標にする */
+  function absoluteInput({ origin, whale }: World, camera: CameraState, length: number) {
+    const absolute = ({ x, y, z }: Vec3) => ({ x: x + origin.x, y, z: z + origin.z });
+    return {
+      whale: { ...whale, position: absolute(whale.position) },
+      camera: { ...camera, position: absolute(camera.position), target: absolute(camera.target) },
+      length,
+      floor,
+    };
+  }
+
   const active = () => rift.phase === 'opening' || rift.phase === 'diving';
 
   return {
@@ -437,13 +455,26 @@ export function createStyleStage(options: StageOptions) {
     get quick() {
       return rift.next !== null && warmed.has(rift.next);
     },
-    /** 次に開く裂け目の縁の形を決める値 */
-    get seed() {
-      return seed;
+    /** 待っている間の輪のメッシュ */
+    get waitingMeshes(): readonly THREE.Object3D[] {
+      return portal.waiting.children;
     },
-    /** 次に開く裂け目が広がり始める形。null なら、輪が出る位置の小さな形から */
-    openFrom(shape: ScreenShape | null) {
-      opensFrom = shape;
+    /**
+     * 待っている間の輪を進める。世界が止まっている画面でも毎フレーム呼ぶ。
+     * visible が false の画面では出さない。渦の回転を除く見え方が変われば true を返す
+     */
+    wait(world: World, camera: CameraState, length: number, dt: number, options: { visible: boolean; calm: boolean }) {
+      calm = options.calm;
+      const input = { ...absoluteInput(world, camera, length), progress: this.progress, quick: this.quick, calm };
+      const pose = waitRift(rift, input, dt);
+      ring = options.visible ? pose : null;
+      const before = look;
+      look = ring && [rift.next, ring.x, ring.y, ring.z, ring.halfHeight].map((v) => (typeof v === 'number' ? v.toFixed(2) : v)).join();
+      return look !== before;
+    },
+    /** いま出している輪の、画風と用意の進み具合 */
+    get waitingShown() {
+      return shownRing();
     },
     requestStyle(style: StyleId) {
       preferred = style;
@@ -468,23 +499,10 @@ export function createStyleStage(options: StageOptions) {
     step(world: World, herd: Herd, camera: CameraState, length: number, dt: number) {
       const next = rift.next;
       if (rift.phase === 'preparing' && next && preparing === null && ready !== next) prepare(next, world, herd);
-      const { origin, whale } = world;
-      const absolute = ({ x, y, z }: Vec3) => ({ x: x + origin.x, y, z: z + origin.z });
-      const events = stepRift(
-        rift,
-        {
-          whale: { ...whale, position: absolute(whale.position) },
-          camera: { ...camera, position: absolute(camera.position), target: absolute(camera.target) },
-          length,
-          ready: next !== null && ready === next,
-          floor,
-        },
-        dt,
-      );
+      const events = stepRift(rift, { ...absoluteInput(world, camera, length), ready: next !== null && ready === next }, dt);
       for (const event of events) {
-        if (event === 'open') opensFrom = null;
         if (event === 'switch') {
-          seed++;
+          portal.shape(++seed);
           current.release?.();
           current = viewOf(rift.style);
           hold();
@@ -499,18 +517,17 @@ export function createStyleStage(options: StageOptions) {
     update(world: World, herd: Herd, camera: THREE.Camera): { view: View; pass?: RiftPass } {
       hold();
       current.update(world, herd, camera);
-      const { pose } = rift;
-      if (!active() || !pose) return { view: current };
+      if (portal.waiting.parent !== current.scene) current.scene.add(portal.waiting);
+      const shown = shownRing();
+      portal.showWaiting(shown && { ...shown, origin: world.origin, calm, readsDepth: current.composite !== undefined });
+      const { pose, from } = rift;
+      if (!active() || !pose || !from) return { view: current };
       const next = viewOf(rift.next!);
       next.update(world, herd, camera);
       setRiftClip(current.clip, -1, pose, world.origin);
       setRiftClip(next.clip, 1, pose, world.origin);
       const passed = rift.phase === 'diving' ? rift.time : 0;
-      // 画面の上で、横が縦の 1.4 倍の輪
-      const projection = (camera as THREE.PerspectiveCamera).projectionMatrix.elements;
-      const from = opensFrom ?? { ...RING_PLACE, halfWidth: (RING_PLACE.halfHeight * 1.4 * projection[0]) / projection[5] };
-      camera.updateMatrixWorld();
-      portal.place(pose, world.origin, riftOpenness(rift), rift.phase === 'opening' ? rift.time : passed + OPEN_SECONDS, camera, from);
+      portal.place(pose, world.origin, riftOpenness(rift), rift.phase === 'opening' ? rift.time : passed + OPEN_SECONDS, from);
       return { view: current, pass: portal.pass(current, next) };
     },
   };

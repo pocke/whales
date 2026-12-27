@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { wrapAngle } from '../sim/math';
 import type { RiftPose } from '../sim/rift';
 import { riftCracks, riftOutline, type RiftPoint } from '../sim/riftShape';
 import { fullScreenTriangle, shader } from './material';
 import type { RiftPass, View } from './renderer';
+import type { StyleId } from './style';
 
 /** 裂け目の片側を描く画風の場面 */
 export interface RiftSide extends View {
@@ -21,16 +23,17 @@ export interface WarmPass {
 
 /**
  * 形の頂点は、半幅と半高を 1 とした平面上の点 point と、そこから across の向きへ offset (m) ずらした位置。
- * 開いている途中で横に潰れても、縁の太さは変わらない
+ * 開いている途中で横に潰れても、縁の太さは変わらない。小さい輪は thickness で縁を細くする
  */
 const PLACE = /* glsl */ `
 uniform vec2 halfSize;
+uniform float thickness;
 in vec2 point, across;
 in float offset;
 vec4 place() {
   vec2 n = across * halfSize.yx;
   float l = length(n);
-  vec2 p = point * halfSize + (l > 0. ? n / l * offset : vec2(0.));
+  vec2 p = point * halfSize + (l > 0. ? n / l * offset * thickness : vec2(0.));
   return projectionMatrix * viewMatrix * modelMatrix * vec4(p, 0., 1.);
 }`;
 
@@ -192,50 +195,113 @@ void main() {
   outColor = vec4(0.);
 }`;
 
-/** 画面の上の位置と大きさ。-1〜1 で画面の端から端 (上が正) */
-export interface ScreenShape {
-  x: number;
-  y: number;
-  halfWidth: number;
-  halfHeight: number;
-}
+/** 待っている間の輪の縁の太さ。本物の裂け目を 1 とする */
+const WAITING_THICKNESS = 0.3;
 
-/**
- * 開きかけの窓の、裂け目の面の上の形。画面の from の位置と大きさから、世界の裂け目の形へ広がる。
- * across は面に沿った横の向き、up は縦の、裂け目の中心からのずれ
- */
-export function windowShape(
-  pose: RiftPose,
-  origin: { x: number; z: number },
-  camera: THREE.Camera,
-  from: ScreenShape,
-  openness: number,
-) {
-  const center = new THREE.Vector3(pose.x - origin.x, pose.y, pose.z - origin.z);
-  const normal = new THREE.Vector3(Math.cos(pose.yaw), 0, Math.sin(pose.yaw));
-  const side = new THREE.Vector3(Math.sin(pose.yaw), 0, -Math.cos(pose.yaw));
-  const eye = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld);
-  /** 画面の点の先にある、裂け目の面の上の点 */
-  const cast = (x: number, y: number) => {
-    const ray = new THREE.Vector3(x, y, 0.5).unproject(camera).sub(eye);
-    const reach = center.clone().sub(eye).dot(normal) / ray.dot(normal);
-    if (!(reach > 0 && Number.isFinite(reach))) return null;
-    const hit = ray.multiplyScalar(reach).add(eye).sub(center);
-    return { across: hit.dot(side), up: hit.y };
-  };
-  const at = cast(from.x, from.y);
-  const right = cast(from.x + from.halfWidth, from.y);
-  const top = cast(from.x, from.y + from.halfHeight);
-  const start = at && right && top
-    ? { across: at.across, up: at.up, halfWidth: Math.abs(right.across - at.across), halfHeight: Math.abs(top.up - at.up) }
-    : { across: 0, up: 0, halfWidth: pose.halfHeight * 0.14, halfHeight: pose.halfHeight * 0.1 };
+/** 開きかけの窓の形。待っていた輪 from から、世界の裂け目 pose へ広がる */
+export function windowShape(pose: RiftPose, from: RiftPose, openness: number) {
   const mix = (a: number, b: number) => a * (1 - openness) + b * openness;
   return {
-    across: mix(start.across, 0),
-    up: mix(start.up, 0),
-    halfWidth: mix(start.halfWidth, pose.halfWidth),
-    halfHeight: mix(start.halfHeight, pose.halfHeight),
+    x: mix(from.x, pose.x),
+    y: mix(from.y, pose.y),
+    z: mix(from.z, pose.z),
+    yaw: from.yaw + wrapAngle(pose.yaw - from.yaw) * openness,
+    halfWidth: mix(from.halfWidth, pose.halfWidth),
+    halfHeight: mix(from.halfHeight, pose.halfHeight),
+    thickness: mix(WAITING_THICKNESS, 1),
   };
+}
+
+/** 渦の内側、中ほど、外側の色 */
+const SWIRLS: Record<StyleId, [string, string, string]> = {
+  pictureBook: ['#ffd9a0', '#ff9fb2', '#9fd8ff'],
+  lowPoly: ['#f6e27a', '#7fe0c0', '#2fa8d8'],
+  watercolor: ['#f3c4e6', '#b9c8ff', '#9ee6e0'],
+  realistic: ['#bcd9f5', '#3f7fc4', '#0d2b57'],
+};
+
+const swirlVertex = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+${PLACE}
+out vec2 vPoint;
+void main() {
+  vPoint = point;
+  gl_Position = place();
+  #include <logdepthbuf_vertex>
+}`;
+
+const swirlFragment = /* glsl */ `
+#include <logdepthbuf_pars_fragment>
+uniform float time;
+uniform vec3 inner, middle, outer;
+in vec2 vPoint;
+out vec4 outColor;
+void main() {
+  #include <logdepthbuf_fragment>
+  float radius = length(vPoint);
+  float turn = fract((atan(vPoint.y, vPoint.x) + radius * 3. - time * 4.) / 6.2831853) * 3.;
+  vec3 color = turn < 1. ? mix(inner, middle, turn) : turn < 2. ? mix(middle, outer, turn - 1.) : mix(outer, inner, turn - 2.);
+  color = mix(vec3(.04, .03, .16), color, .25 + .45 * smoothstep(0., 1., radius));
+  outColor = vec4(color, 1.);
+}`;
+
+/** 待っている間の小さな輪。裂け目が開く前の画風の場面に置く */
+function createWaitingRing() {
+  const uniforms = {
+    halfSize: { value: new THREE.Vector2() },
+    thickness: { value: WAITING_THICKNESS },
+    time: { value: 0 },
+  };
+  const colors = { inner: { value: new THREE.Color() }, middle: { value: new THREE.Color() }, outer: { value: new THREE.Color() } };
+  const inside = new THREE.Mesh(
+    new THREE.BufferGeometry(),
+    shader({
+      uniforms: { ...uniforms, ...colors },
+      vertexShader: swirlVertex,
+      fragmentShader: swirlFragment,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const edge = new THREE.Mesh(
+    new THREE.BufferGeometry(),
+    shader({
+      uniforms,
+      vertexShader: edgeVertex,
+      fragmentShader: edgeFragment,
+      side: THREE.DoubleSide,
+      transparent: true,
+      depthWrite: false,
+    }),
+  );
+  // 不透明の物として描くと、後から描く奥の物が芯の所で落ちて穴になるので、透ける物として縁の色の後に描く
+  const edgeDepth = new THREE.Mesh(
+    edge.geometry,
+    shader({
+      uniforms,
+      vertexShader: edgeVertex,
+      fragmentShader: edgeDepthFragment,
+      side: THREE.DoubleSide,
+      transparent: true,
+      colorWrite: false,
+    }),
+  );
+  edgeDepth.renderOrder = 1;
+  const group = new THREE.Group().add(inside, edge, edgeDepth);
+  group.visible = false;
+  for (const mesh of [inside, edge, edgeDepth]) mesh.frustumCulled = false;
+  return { group, inside, edge, edgeDepth, uniforms, colors };
+}
+
+export interface WaitingDraw {
+  pose: RiftPose;
+  origin: { x: number; z: number };
+  style: StyleId;
+  seconds: number;
+  /** 動きを減らす設定 */
+  calm: boolean;
+  /** 描いた後で深度を読む画風 */
+  readsDepth: boolean;
 }
 
 /** root 以下の材質のうち change が戻し方を返したものだけを変え、描いた後で戻す */
@@ -320,10 +386,21 @@ function compilesAside(webgl: THREE.WebGLRenderer) {
   return /Direct3D/.test(String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
 }
 
+/** 鉛直の面を yaw の向きに立てる。縁は面と同じ深度にならないように、手前に置く */
+function stand(faces: THREE.Mesh[], edges: THREE.Mesh[], x: number, y: number, z: number, yaw: number) {
+  for (const mesh of [...faces, ...edges]) {
+    const lift = edges.includes(mesh) ? 0.15 : 0;
+    mesh.position.set(x - Math.cos(yaw) * lift, y, z - Math.sin(yaw) * lift);
+    mesh.rotation.y = Math.PI / 2 - yaw;
+  }
+}
+
 /** 裂け目の窓と縁。裂け目が開いている間の描画を受け持つ */
 export function createRiftPortal(reversedDepth: boolean, samples: () => number = () => 4) {
   const halfSize = { value: new THREE.Vector2() };
+  const thickness = { value: 1 };
   const time = { value: 0 };
+  const ring = createWaitingRing();
   const near = reversedDepth ? 1 : -1;
   const far = reversedDepth ? 0 : 1;
   // 画面の中間バッファ (renderer.ts) と同じ形式。描画の状態は出力先の形式ごとに作られるので揃える
@@ -348,7 +425,7 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
   const punch = new THREE.Mesh(
     new THREE.BufferGeometry(),
     shader({
-      uniforms: { halfSize },
+      uniforms: { halfSize, thickness },
       vertexShader: depthVertex,
       fragmentShader: clearFragment,
       side: THREE.DoubleSide,
@@ -371,7 +448,7 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
     punch.geometry,
     shader({
       ...depthOnly,
-      uniforms: { halfSize },
+      uniforms: { halfSize, thickness },
       vertexShader: `${PLACE}\nvoid main() { gl_Position = place(); gl_Position.z = ${far}. * gl_Position.w; }`,
       // 奥が 1 の深度では、頂点で z = w にしても補間で 1 をわずかに下回る画素ができ、深度 1 で描く空がそこで落ちる
       fragmentShader: /* glsl */ `
@@ -389,7 +466,7 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
   const edge = new THREE.Mesh(
     new THREE.BufferGeometry(),
     shader({
-      uniforms: { halfSize, time },
+      uniforms: { halfSize, thickness, time },
       vertexShader: edgeVertex,
       fragmentShader: edgeFragment,
       side: THREE.DoubleSide,
@@ -402,7 +479,7 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
   const edgeDepth = new THREE.Mesh(
     edge.geometry,
     shader({
-      uniforms: { halfSize, time },
+      uniforms: { halfSize, thickness, time },
       vertexShader: edgeVertex,
       fragmentShader: edgeDepthFragment,
       side: THREE.DoubleSide,
@@ -419,8 +496,8 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
   function shape(seed: number) {
     const outline = riftOutline(seed);
     for (const mesh of meshes) mesh.geometry.dispose();
-    punch.geometry = opening.geometry = openingGeometry(outline);
-    edge.geometry = edgeDepth.geometry = edgeGeometry(outline, riftCracks(seed, outline));
+    punch.geometry = opening.geometry = ring.inside.geometry = openingGeometry(outline);
+    edge.geometry = edgeDepth.geometry = ring.edge.geometry = ring.edgeDepth.geometry = edgeGeometry(outline, riftCracks(seed, outline));
   }
 
   function pass(current: RiftSide, next: RiftSide): RiftPass {
@@ -543,6 +620,23 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
   return {
     shape,
     pass,
+    waiting: ring.group,
+    /** 待っている間の輪を置く。null なら隠す */
+    showWaiting(draw: WaitingDraw | null) {
+      ring.group.visible = draw !== null;
+      if (!draw) return;
+      const { pose, origin, style, seconds, calm, readsDepth } = draw;
+      const time = calm ? 0 : seconds;
+      const sway = calm ? 0 : 0.04 * Math.sin(time * 7);
+      ring.uniforms.halfSize.value.set(pose.halfWidth * (1 + sway), pose.halfHeight * (1 - sway));
+      ring.uniforms.time.value = time;
+      const [inner, middle, outer] = SWIRLS[style];
+      ring.colors.inner.value.set(inner);
+      ring.colors.middle.value.set(middle);
+      ring.colors.outer.value.set(outer);
+      ring.edgeDepth.visible = readsDepth;
+      stand([ring.inside], [ring.edge, ring.edgeDepth], pose.x - origin.x, pose.y, pose.z - origin.z, pose.yaw);
+    },
     /** 用意したシェーダーが失われたときに、記録を捨てる */
     forget() {
       drawn = new WeakSet();
@@ -753,28 +847,12 @@ export function createRiftPortal(reversedDepth: boolean, samples: () => number =
         dispose();
       }
     },
-    place(
-      pose: RiftPose,
-      origin: { x: number; z: number },
-      openness: number,
-      seconds: number,
-      camera: THREE.Camera,
-      from: ScreenShape,
-    ) {
-      const { across, up, halfWidth, halfHeight } = windowShape(pose, origin, camera, from, openness);
-      const x = pose.x - origin.x + Math.sin(pose.yaw) * across;
-      const z = pose.z - origin.z - Math.cos(pose.yaw) * across;
-      halfSize.value.set(halfWidth, halfHeight);
+    place(pose: RiftPose, origin: { x: number; z: number }, openness: number, seconds: number, from: RiftPose) {
+      const shaped = windowShape(pose, from, openness);
+      halfSize.value.set(shaped.halfWidth, shaped.halfHeight);
+      thickness.value = shaped.thickness;
       time.value = seconds;
-      for (const mesh of meshes) {
-        mesh.position.set(x, pose.y + up, z);
-        mesh.rotation.y = Math.PI / 2 - pose.yaw;
-      }
-      // 面と同じ深度にならないように、縁は少し手前に置く
-      for (const mesh of [edge, edgeDepth]) {
-        mesh.position.x -= Math.cos(pose.yaw) * 0.15;
-        mesh.position.z -= Math.sin(pose.yaw) * 0.15;
-      }
+      stand([punch, opening], [edge, edgeDepth], shaped.x - origin.x, shaped.y, shaped.z - origin.z, shaped.yaw);
     },
     /** 切り替えていない間は、奥の画風を描くバッファを持たない */
     release() {
