@@ -681,6 +681,16 @@ describe('the small ring which waits for the rift', () => {
     expect(first).toBeGreaterThan(0);
   });
 
+  it.each(SPECIES_IDS)('stays small beside the rift which opens for the %s whale', (species) => {
+    const sim = swimmer(species, 120, sea, CRUISE_SPEED);
+    requestStyle(sim.rift, 'lowPoly');
+    for (let i = 0; i < 180; i++) ringOf(sim, { progress: 1 });
+    const { halfHeight } = ringOf(sim, { progress: 1 })!;
+    step(sim);
+    expect(halfHeight).toBeLessThanOrEqual(0.2 * sim.rift.pose!.halfHeight);
+    expect(halfHeight).toBeGreaterThanOrEqual(0.1 * sim.rift.pose!.halfHeight);
+  });
+
   it('appears and grows without moving in between when motion is to be reduced', () => {
     const sim = createSim();
     requestStyle(sim.rift, 'lowPoly');

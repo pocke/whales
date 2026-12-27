@@ -93,7 +93,7 @@ const LOW_FLIGHT = 18;
 const SWITCH_MARGIN = 3;
 const PREDICT_STEP = 1 / 30;
 /** 待っている間の輪の、本物の裂け目の半高に対する大きさ。用意の進みに合わせて大きくする */
-const WAITING_SIZE = [0.35, 0.7] as const;
+const WAITING_SIZE = [0.13, 0.18] as const;
 /** すぐに開く画風で、輪を出すまでの秒数 */
 const QUICK_DELAY = 0.3;
 /** 輪が広がりながら現れる秒数と、現れ始めの大きさ */
