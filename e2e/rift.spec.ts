@@ -44,15 +44,14 @@ test('switches the style with a number key and starts with it next time', async 
   await play(page);
   // 用意の間は問い合わせも待たされるので、合図が出たことはページの中で記録する
   await page.evaluate(() => {
-    const hint = document.querySelector<HTMLElement>('.rift-hint')!;
     new MutationObserver(() => {
-      if (!hint.hidden) document.body.dataset.hinted = document.body.dataset.rift ?? 'before opening';
-    }).observe(hint, { attributes: true });
+      if (document.body.dataset.waiting) document.body.dataset.hinted = document.body.dataset.rift ?? 'before opening';
+    }).observe(document.body, { attributeFilter: ['data-waiting'] });
   });
   await page.keyboard.press('2');
   await expect(body(page)).toHaveAttribute('data-hinted', 'before opening');
   await expect(body(page)).toHaveAttribute('data-rift', 'idle lowPoly', SWITCH);
-  await expect(page.locator('.rift-hint')).toBeHidden();
+  await expect(body(page)).not.toHaveAttribute('data-waiting');
   await page.reload();
   await expect(body(page)).toHaveAttribute('data-terrain', /chunks/);
   expect(await rift(page)).toMatchObject({ style: 'lowPoly', phase: 'idle' });
@@ -136,31 +135,28 @@ test('gives up the switch when the current style is chosen during the preparatio
       return { phase, style, next, queued };
     }))
     .toEqual({ phase: 'idle', style: 'pictureBook', next: null, queued: null });
-  await expect(page.locator('.rift-hint')).toBeHidden();
+  await expect(body(page)).not.toHaveAttribute('data-waiting');
 });
 
-test('grows a ring without the name of the chosen style until the rift opens', async ({ page }) => {
+test('grows a ring toward the chosen style until the rift opens', async ({ page }) => {
   await play(page);
   // 用意の間は問い合わせも待たされるので、輪の様子はページの中で記録する
   await page.evaluate(() => {
-    const hint = document.querySelector<HTMLElement>('.rift-hint')!;
-    const seen = { labels: new Set<string>(), progress: [] as number[] };
-    Object.assign(window, { seen });
+    const seen: string[] = [];
+    Object.assign(window, { seen, named: false });
     new MutationObserver(() => {
-      if (hint.hidden) return;
-      seen.labels.add(`${hint.dataset.style} "${hint.textContent}"`);
-      seen.progress.push(Number(hint.dataset.progress));
-    }).observe(hint, { attributes: true, childList: true, subtree: true });
+      if (document.body.dataset.waiting && document.body.innerText.includes('Low poly')) Object.assign(window, { named: true });
+      if (document.body.dataset.waiting) seen.push(document.body.dataset.waiting);
+    }).observe(document.body, { attributeFilter: ['data-waiting'] });
   });
   await page.keyboard.press('2');
   await expect(body(page)).toHaveAttribute('data-rift', 'idle lowPoly', SWITCH);
-  const { labels, progress } = await page.evaluate(() => {
-    const { seen } = window as unknown as { seen: { labels: Set<string>; progress: number[] } };
-    return { labels: [...seen.labels], progress: seen.progress };
-  });
-  expect(labels).toEqual(['lowPoly ""']);
+  const seen = await page.evaluate(() => (window as unknown as { seen: string[] }).seen);
+  const progress = seen.map((entry) => Number(entry.split(' ')[1]));
+  expect([...new Set(seen.map((entry) => entry.split(' ')[0]))]).toEqual(['lowPoly']);
   expect(progress).toEqual([...progress].sort((a, b) => a - b));
-  expect(Math.max(...progress)).toBeGreaterThan(0.5);
+  expect(Math.max(...progress)).toBeGreaterThan(progress[0]!);
+  expect(await page.evaluate(() => (window as unknown as { named: boolean }).named)).toBe(false);
 });
 
 test('switches the style from the menu and swims on right away', async ({ page }) => {

@@ -15,6 +15,7 @@ import {
   type Rift,
   type RiftEvent,
   type RiftInput,
+  waitRift,
 } from './rift';
 import { riftCracks, riftOutline } from './riftShape';
 import { SPECIES, SPECIES_IDS, type SpeciesId } from '../whale/species';
@@ -608,5 +609,160 @@ describe('diving in with a dash', () => {
     expect(offset(sim.world.whale.position.y)).toBeLessThan(0.75);
     runUntil(sim, () => sim.events.includes('switch'));
     expect(offset(inputOf(sim).camera.position.y)).toBeLessThan(0.75);
+  });
+});
+
+describe('the small ring which waits for the rift', () => {
+  const PLACES = [['air', 120, 0], ['low', 13, 0], ['sea', -40, -200]] as const;
+
+  function swimmer(species: SpeciesId, altitude: number, floor: FloorHeight, speed: number) {
+    const sim = createSim(floor, altitude);
+    const { whale } = sim.world;
+    const { length, swim } = SPECIES[species];
+    Object.assign(whale, { bodyLength: length, tempo: swim.tempo, speed });
+    sim.length = length;
+    sim.camera = createCamera(whale, cameraScaleFor(length));
+    return sim;
+  }
+
+  const ringOf = (sim: Sim, { dt = 1 / 60, progress = 0, quick = false, calm = false } = {}) =>
+    waitRift(sim.rift, { ...inputOf(sim), progress, quick, calm }, dt);
+
+  /** クジラの中心から、輪の面までの前向きの距離 */
+  const ahead = (sim: Sim, ring: NonNullable<ReturnType<typeof ringOf>>) => -riftDistance(ring, inputOf(sim).whale.position);
+
+  it('is there only while the next style is being prepared', () => {
+    const sim = createSim();
+    expect(ringOf(sim)).toBeNull();
+    requestStyle(sim.rift, 'lowPoly');
+    expect(ringOf(sim)).not.toBeNull();
+    step(sim);
+    expect(ringOf(sim)).toBeNull();
+  });
+
+  it.each(SPECIES_IDS.flatMap((species) =>
+    PLACES.flatMap(([place, y, ground]) =>
+      [MIN_SPEED, CRUISE_SPEED, DASH_SPEED].flatMap((speed) =>
+        [0, 1].map((turn) => [species, place, speed, turn, y, ground] as const))),
+  ))('stays beyond the head of the %s whale in the %s at %d, turning %d', (species, _, speed, turn, y, ground) => {
+    const sim = swimmer(species, y, () => ground, speed);
+    sim.dashHeld = speed === DASH_SPEED ? 1 : 0;
+    requestStyle(sim.rift, 'lowPoly');
+    // イッカクの牙は、体長の半分より 3 m 先まで届く
+    const head = sim.length / 2 + 3;
+    for (let i = 0; i < 90; i++) {
+      sim.world.whale.targetYaw = sim.world.whale.yaw + turn;
+      if (i === 45) sim.dashHeld = 1;
+      step(sim, 1 / 60, false);
+      const ring = ringOf(sim)!;
+      expect(ahead(sim, ring)).toBeGreaterThan(head);
+      expect(ring.yaw).toBeCloseTo(sim.world.whale.yaw);
+    }
+  });
+
+  it('moves smoothly over ground which changes all at once', () => {
+    const sim = createSim((x) => (x > 100 ? 80 : 0), 20);
+    requestStyle(sim.rift, 'lowPoly');
+    let last: number | null = null;
+    for (let i = 0; i < 300; i++) {
+      step(sim, 1 / 60, false);
+      const height = ringOf(sim)!.y - sim.world.whale.position.y;
+      if (last !== null) expect(Math.abs(height - last)).toBeLessThan(6);
+      last = height;
+    }
+  });
+
+  it('grows out from a small size as it appears', () => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'lowPoly');
+    const first = ringOf(sim)!.halfHeight;
+    for (let i = 0; i < 30; i++) ringOf(sim);
+    expect(first).toBeLessThan(ringOf(sim)!.halfHeight * 0.6);
+    expect(first).toBeGreaterThan(0);
+  });
+
+  it('appears and grows without moving in between when motion is to be reduced', () => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'lowPoly');
+    const first = ringOf(sim, { calm: true })!.halfHeight;
+    for (let i = 0; i < 30; i++) ringOf(sim, { calm: true });
+    expect(ringOf(sim, { calm: true })!.halfHeight).toBe(first);
+    const grown = ringOf(sim, { calm: true, progress: 1 })!.halfHeight;
+    expect(ringOf(sim, { calm: true, progress: 1 })!.halfHeight).toBe(grown);
+    expect(grown).toBeGreaterThan(first);
+  });
+
+  it('grows as the preparation advances', () => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'lowPoly');
+    for (let i = 0; i < 60; i++) ringOf(sim);
+    const small = ringOf(sim)!.halfHeight;
+    for (let i = 0; i < 120; i++) ringOf(sim, { progress: 1 });
+    expect(ringOf(sim)!.halfHeight).toBeGreaterThan(small);
+  });
+
+  it('shows only after a while for a style which opens at once', () => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'lowPoly');
+    for (let t = 0; t < 0.28; t += 1 / 60) expect(ringOf(sim, { quick: true })).toBeNull();
+    for (let t = 0; t < 0.1; t += 1 / 60) ringOf(sim, { quick: true });
+    expect(ringOf(sim, { quick: true })).not.toBeNull();
+  });
+
+  it('is hidden while the camera looks back from beyond the whale', () => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'lowPoly');
+    for (const [lookYaw, shown] of [[0, true], [Math.PI / 2, true], [Math.PI, false]] as const) {
+      sim.camera.lookYaw = lookYaw;
+      sim.camera.distance = sim.camera.targetDistance = 90;
+      stepCamera(sim.camera, sim.world.whale, { freeLook: true, title: false }, 0, sea);
+      expect(ringOf(sim) !== null).toBe(shown);
+    }
+  });
+
+  it('is where the rift starts to open from', () => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'lowPoly');
+    for (let i = 0; i < 60; i++) {
+      step(sim, 1 / 60, false);
+      ringOf(sim, { progress: 0.5 });
+    }
+    const ring = ringOf(sim, { dt: 0, progress: 0.5 })!;
+    const before = ahead(sim, ring);
+    step(sim);
+    const { from } = sim.rift;
+    expect(ahead(sim, from!)).toBeCloseTo(before, 0);
+    expect(from!.halfHeight).toBeCloseTo(ring.halfHeight, 1);
+    expect(from!.y).toBeCloseTo(ring.y, 0);
+  });
+
+  it.each([
+    ['a ring which has just appeared', false, 6],
+    ['a ring shown late', true, 22],
+  ])('opens from the size which was shown when motion is to be reduced, from %s', (_, quick, frames) => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'lowPoly');
+    let shown = 0;
+    for (let i = 0; i < frames; i++) shown = ringOf(sim, { quick, calm: true })?.halfHeight ?? 0;
+    step(sim);
+    expect(sim.rift.from!.halfHeight).toBeCloseTo(shown, 1);
+  });
+
+  it('gives the rift somewhere to open from though it has never appeared', () => {
+    const sim = createSim();
+    requestStyle(sim.rift, 'lowPoly');
+    step(sim);
+    expect(sim.rift.from!.halfHeight).toBeLessThan(sim.rift.pose!.halfHeight);
+  });
+
+  it('keeps its place in the world across a rebase of the origin', () => {
+    const sim = createSim();
+    sim.world.whale.position.x = 1020;
+    sim.camera = createCamera(sim.world.whale);
+    requestStyle(sim.rift, 'lowPoly');
+    const before = ahead(sim, ringOf(sim)!);
+    for (let i = 0; i < 120; i++) step(sim, 1 / 60, false);
+    expect(sim.world.origin.x).toBeGreaterThan(0);
+    expect(ahead(sim, ringOf(sim, { dt: 0 })!)).toBeCloseTo(before, -1);
   });
 });

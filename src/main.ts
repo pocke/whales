@@ -1,4 +1,5 @@
 import './ui/style.css';
+import type * as THREE from 'three';
 import { createAbilityControls } from './abilityControls';
 import { swimSound } from './audio/ambience';
 import { createAudio } from './audio/audio';
@@ -48,7 +49,6 @@ import { createAutoCruise } from './ui/autoCruise';
 import { createBedtime } from './ui/bedtime';
 import { sideHalfTan } from './ui/framing';
 import { createSharing } from './ui/sharing';
-import { createRiftHint } from './ui/riftHint';
 import { loadStyle, saveStyle, styleOfKey } from './styleChoice';
 import { createDebugPanel } from './ui/debug';
 import { loadDrawInterval, loadPrewarm, loadShaderCheck, parseOptions } from './ui/debugOptions';
@@ -66,7 +66,6 @@ const storage = () => window.localStorage;
 const shared = decodeScene(query.get(PARAM));
 const terrainSeed = loadWorld(storage, query, shared?.world ?? null);
 const terrain = createTerrain(terrainSeed);
-const riftHint = createRiftHint(canvas);
 const options = parseOptions(location.search);
 const drawInterval = loadDrawInterval(storage);
 const prewarms = loadPrewarm(storage, drawInterval);
@@ -78,11 +77,12 @@ function leaveSharedView() {
   if (shared) history.replaceState(null, '', keptUrl(location.href, terrainSeed));
 }
 let stage: ReturnType<typeof createStyleStage> | undefined;
-function showRiftHint() {
-  if (!stage) return;
-  const { phase, next } = stage.rift;
-  const visible = screen.name !== 'photo' && screen.name !== 'select';
-  riftHint.show({ phase, next, progress: stage.progress, quick: stage.quick, seed: stage.seed }, visible);
+/** 画面テストが、待っている間の輪の様子を読む */
+function showWaitingState(shown: { style: StyleId; progress: number } | null) {
+  const value = shown ? `${shown.style} ${shown.progress.toFixed(2)}` : undefined;
+  if (value === document.body.dataset.waiting) return;
+  if (value) document.body.dataset.waiting = value;
+  else delete document.body.dataset.waiting;
 }
 function requestStyle(next: StyleId) {
   // 眠る長さを数字キーで選べるように、眠る画面でも切り替えない
@@ -90,7 +90,6 @@ function requestStyle(next: StyleId) {
   stage.requestStyle(next);
   if (next !== shownStyle) leaveSharedView();
   shownStyle = next;
-  showRiftHint();
   ui.showPreparing(stage.rift.phase === 'preparing');
   saveStyle(storage, next);
   ui.showStyle(next);
@@ -451,7 +450,10 @@ function start() {
     document.body.dataset.quality = `${settings.values.quality} ${quality.current.scale}`;
     needsRender = true;
   };
+  /** 待っている間の輪を描いておく。最初に出すフレームで、コンパイルが止まらないように */
+  let warmWaiting = () => Promise.resolve();
   canvas.addEventListener('webglcontextrestored', () => {
+    void warmWaiting();
     terrainSource.restore();
     needsRender = true;
   });
@@ -475,10 +477,7 @@ function start() {
     initial: style,
     floor: seabed,
     onEvent(event) {
-      if (event === 'open') {
-        audio.playEffect('riftOpen');
-        rifts.openFrom(riftHint.shape());
-      }
+      if (event === 'open') audio.playEffect('riftOpen');
       if (event === 'enter') audio.playEffect('riftPass');
       if (event === 'switch' && quality.style(rifts.rift.style)) resize();
       if (query.has('debug')) document.body.dataset.rift = `${rifts.rift.phase} ${rifts.rift.style}`;
@@ -492,7 +491,9 @@ function start() {
   if (query.has('debug')) Object.assign((window as unknown as { whales: object }).whales, { rift: rifts.rift });
   rifts.view.preload();
   // 予熱に失敗しても、最初に描くときにコンパイルされるので遊べる
-  warmed = renderer.warmUp(rifts.view.warmUpTargets()).catch((error: unknown) => console.error(error));
+  const warm = (object: THREE.Object3D) => renderer.warmUp(object).catch((error: unknown) => console.error(error));
+  warmWaiting = async () => void (await Promise.all(rifts.waitingMeshes.map(warm)));
+  warmed = Promise.all([warm(rifts.view.warmUpTargets()), warmWaiting()]);
   const draw = () => {
     const { name } = screen;
     const { whale } = world;
@@ -614,7 +615,9 @@ function start() {
       stepCamera(preview.camera, { ...world.whale, yaw: preview.yaw, dash: 0, kick: createKick() }, { freeLook: true, title: false }, dt, cameraFloor);
       needsRender = true;
     }
-    showRiftHint();
+    const hidden = screen.name === 'photo' || screen.name === 'select';
+    if (rifts.wait(world, camera, player.length, elapsed, { visible: !hidden, calm: reducedMotion.matches })) needsRender = true;
+    if (query.has('debug')) showWaitingState(rifts.waitingShown);
     ui.showPreparing(rifts.rift.phase === 'preparing');
     terrainSource.stream(world, camera);
     if (!terrainReady && terrainSource.isReady()) {

@@ -98,7 +98,15 @@ function setup(
     gate.held.clear();
     for (const resolve of gate.waiting.splice(0)) resolve();
   };
-  return { stage, world, herd, step, frames, compiled, count, targets, log, canvas, screen, gate, open };
+  const view3 = new THREE.PerspectiveCamera();
+  /** main.ts の 1 フレームと同じく、待っている間の輪を進めて、描く場面を合わせる */
+  const show = (visible = true) => {
+    const changed = stage.wait(world, camera, 14, 1 / 60, { visible, calm: false });
+    const { view } = stage.update(world, herd, view3);
+    const ring = (view as StyleView).scene.children.find((child) => child.type === 'Group');
+    return { changed, ring };
+  };
+  return { show, stage, world, herd, step, frames, compiled, count, targets, log, canvas, screen, gate, open };
 }
 
 beforeEach(() => {
@@ -860,5 +868,43 @@ describe('the shaders of whales which are not on the screen', () => {
     await step(60);
     expect(stage.rift.phase).not.toBe('preparing');
     expect(log).toContain('draw lowPoly orca');
+  });
+});
+
+describe('the waiting ring', () => {
+  it('stands in the scene of the current style, and is gone from a screen which hides it', () => {
+    const { stage, show } = setup();
+    stage.requestStyle('realistic');
+    expect(show().ring!.visible).toBe(true);
+    const hidden = show(false);
+    expect(hidden.ring!.visible).toBe(false);
+    // 消えた画を 1 回描き直す
+    expect(hidden.changed).toBe(true);
+    expect(show(false).changed).toBe(false);
+  });
+
+  it('asks for a redraw only while its look changes', () => {
+    const { stage, show } = setup();
+    stage.requestStyle('realistic');
+    expect(show().changed).toBe(true);
+    for (let i = 0; i < 300; i++) show();
+    expect(show().changed).toBe(false);
+    stage.requestStyle('watercolor');
+    expect(show().changed).toBe(true);
+    expect(stage.waitingShown?.style).toBe('watercolor');
+  });
+
+  it('is hidden once the rift opens, and moves to the next style after the switch', async () => {
+    const { stage, step, show } = setup();
+    stage.requestStyle('realistic');
+    const before = show().ring!;
+    await step(60);
+    expect(stage.rift.phase).toBe('opening');
+    expect(show().ring!.visible).toBe(false);
+    for (let i = 0; i < 2000 && stage.rift.phase !== 'idle'; i++) await step();
+    stage.requestStyle('watercolor');
+    const after = show();
+    expect(after.ring).toBe(before);
+    expect(after.ring!.visible).toBe(true);
   });
 });

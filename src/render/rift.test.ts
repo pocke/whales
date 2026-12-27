@@ -72,53 +72,78 @@ describe('punching', () => {
 });
 
 describe('windowShape', () => {
-  // 画面の正面 100m 先に、こちらを向いた裂け目
-  const pose = { x: 100, y: 20, z: 5, yaw: 0, halfWidth: 70, halfHeight: 50, whaleY: 0, length: 14 };
-  const origin = { x: 0, z: 0 };
-  const camera = new THREE.PerspectiveCamera(90, 2, 0.1, 1000);
-  camera.position.set(0, 0, 0);
-  camera.lookAt(1, 0, 0);
-  camera.updateMatrixWorld();
-  const from = { x: 0, y: 0.1, halfWidth: 0.05, halfHeight: 0.1 };
+  const pose = { x: 100, y: 20, z: 5, yaw: 0.1, halfWidth: 70, halfHeight: 50, whaleY: 0, length: 14 };
+  const from = { x: 98, y: 16, z: 4, yaw: -0.1, halfWidth: 2.8, halfHeight: 2, whaleY: 16, length: 14 };
 
-  /** 開き具合 openness の窓の中心と端が、画面のどこに映るか */
-  function onScreen(openness: number) {
-    const { across, up, halfWidth, halfHeight } = windowShape(pose, origin, camera, from, openness);
-    const project = (a: number, u: number) => new THREE.Vector3(pose.x, pose.y + u, pose.z - a).project(camera);
-    const center = project(across, up);
-    return {
-      x: center.x,
-      y: center.y,
-      halfWidth: Math.abs(project(across + halfWidth, up).x - center.x),
-      halfHeight: project(across, up + halfHeight).y - center.y,
-    };
-  }
-
-  it('starts where the ring is on the screen, as large as it', () => {
-    const shape = onScreen(0);
-    for (const key of ['x', 'y', 'halfWidth', 'halfHeight'] as const) expect(shape[key]).toBeCloseTo(from[key]);
+  it('starts as the waiting ring, with its thin edge', () => {
+    const { x, y, z, yaw, halfWidth, halfHeight, thickness } = windowShape(pose, from, 0);
+    expect({ x, y, z, yaw, halfWidth, halfHeight }).toEqual({ x: 98, y: 16, z: 4, yaw: -0.1, halfWidth: 2.8, halfHeight: 2 });
+    expect(thickness).toBeLessThan(0.5);
   });
 
   it('ends as the rift in the world', () => {
-    expect(windowShape(pose, origin, camera, from, 1)).toEqual({ across: 0, up: 0, halfWidth: 70, halfHeight: 50 });
+    const { yaw, ...shape } = windowShape(pose, from, 1);
+    expect(yaw).toBeCloseTo(0.1);
+    expect(shape).toEqual({ x: 100, y: 20, z: 5, halfWidth: 70, halfHeight: 50, thickness: 1 });
   });
 
-  it('grows in both directions from the start, never as a thin crack', () => {
-    for (const openness of [0.05, 0.2, 0.5]) {
-      const { halfWidth, halfHeight } = windowShape(pose, origin, camera, from, openness);
-      expect(halfWidth / halfHeight).toBeGreaterThan(0.9);
-      expect(halfWidth / halfHeight).toBeLessThan(1.5);
+  it('turns the short way round', () => {
+    const turned = windowShape({ ...pose, yaw: -3.1 }, { ...from, yaw: 3.1 }, 0.5);
+    expect(Math.cos(turned.yaw)).toBeLessThan(-0.99);
+  });
+});
+
+describe('the waiting ring', () => {
+  const pose = { x: 130, y: 20, z: 5, yaw: 0, halfWidth: 2.8, halfHeight: 2, whaleY: 20, length: 14 };
+  const meshesOf = (portal: ReturnType<typeof createRiftPortal>) => portal.waiting.children as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[];
+
+  function shown(readsDepth = false) {
+    const portal = createRiftPortal(true);
+    portal.shape(1);
+    portal.showWaiting({ pose, origin: { x: 100, z: 0 }, style: 'lowPoly', seconds: 2, calm: false, readsDepth });
+    return portal;
+  }
+
+  it('is hidden until there is a pose, and again without one', () => {
+    const portal = createRiftPortal(true);
+    expect(portal.waiting.visible).toBe(false);
+    portal.showWaiting({ pose, origin: { x: 0, z: 0 }, style: 'lowPoly', seconds: 0, calm: false, readsDepth: false });
+    expect(portal.waiting.visible).toBe(true);
+    portal.showWaiting(null);
+    expect(portal.waiting.visible).toBe(false);
+  });
+
+  it('stands in the world, so that the whale can hide it', () => {
+    for (const mesh of meshesOf(shown())) {
+      expect(mesh.material.depthTest).toBe(true);
+      expect(mesh.position.x).toBeCloseTo(30, 0);
+      expect(mesh.position.y).toBe(20);
     }
   });
 
-  it('grows from a small ring around its center when the camera looks away from the rift', () => {
-    const away = camera.clone();
-    away.lookAt(-1, 0, 0);
-    away.updateMatrixWorld();
-    const shape = windowShape(pose, origin, away, from, 0);
-    expect(shape).toMatchObject({ across: 0, up: 0 });
-    expect(shape.halfWidth / shape.halfHeight).toBeCloseTo(1.4);
-    expect(shape.halfHeight).toBeLessThan(10);
+  // 写実の雲などは深度を読んで合成する
+  it('writes the depth of its inside and of the core of its edge for a style which reads the depth', () => {
+    const writing = (portal: ReturnType<typeof createRiftPortal>) =>
+      meshesOf(portal).filter((mesh) => mesh.visible && mesh.material.depthWrite).length;
+    expect(writing(shown(true))).toBe(2);
+    expect(writing(shown(false))).toBe(1);
+  });
+
+  it('has nothing but the swirl and the edge, so no name of the style', () => {
+    for (const mesh of meshesOf(shown())) {
+      expect(mesh).toBeInstanceOf(THREE.Mesh);
+      expect(Object.values(mesh.material.uniforms).filter((u) => u.value instanceof THREE.Texture)).toEqual([]);
+    }
+  });
+
+  it('holds its swirl still when motion is to be reduced', () => {
+    const portal = shown();
+    const times = () => meshesOf(portal).map((mesh) => mesh.material.uniforms.time!.value);
+    const at = (seconds: number) => {
+      portal.showWaiting({ pose, origin: { x: 0, z: 0 }, style: 'lowPoly', seconds, calm: true, readsDepth: false });
+      return times();
+    };
+    expect(at(1)).toEqual(at(5));
   });
 });
 

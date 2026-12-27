@@ -37,7 +37,7 @@ const results = [0, 0.3, 0.7, -0.5].flatMap((yaw) =>
   [31, 57.3, 143.7].map((distance) => {
     // カメラの正面に、面の向きを振って置く
     const pose = { x: 0, y: 0, z: -distance, yaw: -Math.PI / 2 + yaw, halfWidth: distance * 0.6, halfHeight: distance * 0.35, whaleY: 0, length: 14 };
-    portal.place(pose, { x: 0, z: 0 }, 1, 0, camera, { x: 0, y: 0, halfWidth: 0.1, halfHeight: 0.1 });
+    portal.place(pose, { x: 0, z: 0 }, 1, 0, pose);
     const opened = draw(reference);
     const painted = draw(sky);
     return { yaw, distance, opened: opened.filter(Boolean).length, missed: opened.filter((inside, i) => inside && !painted[i]).length };
