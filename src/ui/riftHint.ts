@@ -1,6 +1,4 @@
 import './riftHint.css';
-import { DICTIONARY } from '../i18n/dictionary';
-import type { Language } from '../i18n/language';
 import type { StyleId } from '../render/style';
 import type { RiftPhase } from '../sim/rift';
 import { riftCracks, riftOutline, type RiftPoint } from '../sim/riftShape';
@@ -49,7 +47,7 @@ export function createRiftHint(after: Element) {
   const element = document.createElement('div');
   element.className = 'rift-hint';
   element.hidden = true;
-  element.innerHTML = '<div class="spot"><div class="ring"><div class="creep"><i><s></s></i><b></b></div></div><span></span></div>';
+  element.innerHTML = '<div class="spot"><div class="ring"><div class="creep"><i><s></s></i><b></b></div></div></div>';
   const edge = element.querySelector('b')!;
   const inside = element.querySelector('i')!;
   let seed: number | null = null;
@@ -60,7 +58,6 @@ export function createRiftHint(after: Element) {
     edge.style.backgroundImage = ringImage(seed, outline);
     inside.style.clipPath = insideClip(outline);
   };
-  const label = element.querySelector('span')!;
   after.after(element);
   element.addEventListener('animationend', (event) => {
     if (event.animationName !== 'rift-leave') return;
@@ -86,8 +83,6 @@ export function createRiftHint(after: Element) {
       }
       if (element.dataset.style !== next) {
         element.dataset.style = next;
-        label.dataset.i18n = next;
-        label.textContent = DICTIONARY[document.documentElement.lang as Language][next];
       }
       const progress = String(Number(state.progress.toFixed(2)));
       if (element.dataset.progress !== progress) {

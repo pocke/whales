@@ -91,22 +91,6 @@
   animation: rift-swirl 1.6s linear infinite;
 }
 
-.rift-hint span {
-  position: absolute;
-  left: 0;
-  top: 0;
-  /* 縁の上の端より上に置く */
-  translate: -50% calc(var(--height) * var(--size) * -0.35 - 100%);
-  transition: translate 1.2s ease-out;
-  white-space: nowrap;
-  font-size: 1.15rem;
-  font-weight: bold;
-  color: #fff;
-  -webkit-text-stroke: 4px #14205a;
-  paint-order: stroke fill;
-  text-shadow: 0 1px 8px #14205a;
-}
-
 @keyframes rift-open {
   from {
     scale: 0;
@@ -142,7 +126,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rift-hint span,
   .rift-hint .ring {
     transition: none;
   }
